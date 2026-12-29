@@ -519,6 +519,49 @@ let test_no_measure () =
        measure: F* cannot prove it ends";
     ]
 
+(* A value of a fold cut where it is handed, a mask of a shifted load, has
+   the fact of each operation in it: the shift is the byte it keeps. *)
+let test_cut_facts () =
+  let rec subst (v : Ir.var) x (e : Ir.t) : Ir.t =
+    match e with Var u when u.id = v.id -> x | e -> Ir.map (subst v x) e
+  in
+  let rec cut (e : Ir.t) : Ir.t =
+    match e with
+    | Let (t, Load l, b) ->
+        let x : Ir.t =
+          Op
+            ( Int,
+              And,
+              Op
+                ( Int,
+                  Shr,
+                  Load { l with endian = Little; into = Int },
+                  Int (Int, 8L) ),
+              Int (Int, 7L) )
+        in
+        subst t (Conv { from = Int; into = I64; sign = Unsigned; e = x }) b
+    | e -> Ir.map cut e
+  in
+  let eth = Trees.ethernet in
+  let m =
+    {
+      eth with
+      items =
+        List.map
+          (function
+            | Ir.Fn (f : Ir.fn) -> Ir.Fn { f with body = cut f.body } | i -> i)
+          eth.items;
+    }
+  in
+  let fs = get (files ~codec:"Ethernet" [ (Target.ocaml, m) ]) in
+  has ~what:"Ethernet.StepProof.fst"
+    (file "Ethernet.StepProof.fst" fs)
+    [
+      "(ensures ((P.lsr (R.u16le buf (P.add o0 12)) 8) == be buf (o0 + 13) 1))";
+      "(ensures ((P.land (P.lsr (R.u16le buf (P.add o0 12)) 8) 7) == P.bits \
+       (P.lsr (R.u16le buf (P.add o0 12)) 8) 0 3))";
+    ]
+
 (* A little-endian writer of a word of several values, the lowest first,
    reads each back at its bytes: little-endian, or as a byte; on OxCaml,
    each value as the bits of the bytes from its own up to the next's. *)
@@ -1225,6 +1268,7 @@ let suite =
       Alcotest.test_case "refused" `Quick test_refused;
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
+      Alcotest.test_case "cut facts" `Quick test_cut_facts;
       Alcotest.test_case "little-endian stores" `Quick test_le_stores;
       Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
