@@ -1184,6 +1184,29 @@ let test_checked_lists () =
       if not (contains ~sub:"whose start and size the bytes decide" e) then
         Alcotest.failf "refused for %s" e
 
+(* A 64-bit literal is its unsigned value, as 3D's [uL] one is, and a
+   shift right and a mask of a power of two less one of 64 bits are a
+   quotient and a remainder, each mask with its lemma. *)
+let test_wide_literals () =
+  let w =
+    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+        Wire.Expr.(Wire.Field.int64 v <= Wire.Expr.int64 1000L))
+  in
+  let g = Wire.Field.v "g" ~where:Wire.is_finite Wire.float64 in
+  let c =
+    Wire.Codec.(
+      v "Wide"
+        (fun v g -> (v, g))
+        [ (w $ fun (v, _) -> v); (g $ fun (_, g) -> g) ])
+  in
+  let fs = codec_files "Wide" c [ "v"; "g" ] in
+  has ~what:"Wide.Flat.fsti" (file "Wide.Flat.fsti" fs)
+    [
+      "let logand_2047 (a:FStar.UInt.uint_t 64)";
+      "if not ((f_v1 <= 1000)) then invalid () else";
+      "if not ((((f_g2 / pow2 52) % 2048) <> 2047)) then invalid () else";
+    ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -1221,4 +1244,5 @@ let suite =
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;
+      Alcotest.test_case "64-bit literals and shifts" `Quick test_wide_literals;
     ] )
