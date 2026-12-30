@@ -1,5 +1,9 @@
 # Timing design of the Hardcaml streaming core
 
+Not shipped: the `wire_hardcaml` library has no `public_name`, so
+`opam install wire` does not install it. It builds only with
+`BUILD_HARDCAML=1`.
+
 The streaming core validates a frame as it arrives in 64-byte beats and
 publishes one metadata record per frame three cycles after its last beat. Its
 target clock is the 250 MHz main clock of the F2 shell

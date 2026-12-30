@@ -133,10 +133,16 @@ let () =
   Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Codec.[ apid ] ] packet ])
 ```
 
-A dune rule runs that executable, and a library holds the module it writes.
-The module links `wire.runtime` and does not need `wire`.
+Here `gen.ml` holds the codec of the first section and that line. A dune
+rule runs the executable, and a library holds the module it writes. The
+module links `wire.runtime` and does not need `wire`.
 
 ```
+(executable
+ (name gen)
+ (modules gen)
+ (libraries wire wire.gen wire.ocaml))
+
 (rule
  (targets space_packet.ml space_packet.mli)
  (action (run ./gen.exe %{targets})))
@@ -153,12 +159,18 @@ the fold of the previous section over it:
 ```ocaml
 let reroute buf ~off ~from ~to_ =
   match Space_packet.check buf ~off with
-  | Ok v -> if Space_packet.apid v = from then Space_packet.set_apid v to_
-  | Error _ -> ()
+  | Error e -> Error e
+  | Ok v ->
+      if Space_packet.apid v = from then Space_packet.set_apid v to_;
+      Ok ()
 
 let apids buf =
   Space_packet.fold buf ~init:[] ~f:(fun acc ~apid -> apid :: acc)
 ```
+
+`Space_packet.set_apid` answers `unit` where `View.set` answers a result,
+because the generator writes a setter only for a field that no check reads,
+so a store cannot make the record invalid.
 
 The fold reads the `apid` that `reroute` wrote above, in two copies of `buf`:
 
@@ -194,6 +206,26 @@ them up to date:
 ```ocaml
 let () = Wire_3d.main ~mode:`Ffi ~package:"space" [ Wire_3d.pack packet ]
 ```
+
+Run with `dune`, the executable writes `dune.inc`, the rules that run
+EverParse and build the C. Start from an empty `dune.inc` and include it:
+
+```
+(executable
+ (name gen_3d)
+ (modules gen_3d)
+ (libraries wire wire.3d))
+
+(rule
+ (mode promote)
+ (alias 3d)
+ (targets dune.inc)
+ (action (run %{exe:gen_3d.exe} dune)))
+
+(include dune.inc)
+```
+
+`dune build @3d` then writes the rules again from the codecs.
 
 The F\* proof covers the C validator against the 3D schema. It does not
 cover the schema, or the C and OCaml that hand the fields to the caller,
