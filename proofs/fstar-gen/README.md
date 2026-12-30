@@ -75,6 +75,30 @@ parser's, which the proof excludes. The sign of one `logor` that tests
 `off` and `len` in its `fold_step_within` rejects exactly the windows that
 leave the buffer.
 
+### Every width of `int`
+
+A generated module that holds no integer of more than 31 bits loads where
+an `int` has 63 bits, on a 64-bit host, 32, under js_of_ocaml, and 31,
+under wasm_of_ocaml and on a 32-bit host; any other refuses to load where
+`Sys.int_size <= 32`, so its `int` is the one of a 64-bit host, which
+`WireGen.OCaml` states. `WireGen.Width.int_size` is that width, declared
+as 31, 32 or 63 and never defined, and `WireGen.Narrow` is OCaml's `int`
+at it: its range, `Sys.max_string_length` of that host (2^57 - 9 at 63
+bits, `max_int - 4` at 31 and 32, which also bounds the buffers of a 32-bit
+native host), `+`, `-`, `*` and `lsl` that require their exact result to
+fit, and `land`, `lsr` and `Int64.to_int` on patterns of that many bits.
+`WireGen.NarrowRuntime` states the same of the operators of
+`WireGen.Runtime` that answer an `int`.
+
+For a module that loads on every width, `M.NarrowStep` is `M.Step` again,
+each `int`, buffer and operation the width decides taken from
+`WireGen.Narrow`, and each bound on a position stated from its
+`max_string_length`. That it is typable is the proof, at 31, 32 and 63
+bits at once, that no `+`, `-`, `*` or `lsl` of the module wraps, that no
+load leaves a buffer of that host, and that each function ends. It states
+no equation: that the functions answer what 3d.exe's parser answers is
+proved of `M.Step`, with the `int` of a 64-bit host.
+
 ### The walk of a frame of the frame loops
 
 The loops of `fold_step_frames` (over slots) and `fold_step_index` (over
@@ -128,6 +152,7 @@ those it reads, which `prove.sh` checks in that order:
 | `M.Flat.fsti`, `M.Flat.fst` | per 3D type `T` of the projection (the entry, a nested codec, an optional one, the struct of the region it lies in): `read_T`, its record read field by field, the value of each type it holds read by that type's reading, and `node_T`, the lemma that `read_T` answers as `T`'s parser, with the parsers of the types it holds left folded; `flat`, the same record read field by field down to its leaves, which the step proofs unfold; and `flat_is_3d`: `flat` is `answer` of 3d.exe's parser. It depends on the schema alone |
 | `M.Visitor.fsti` | the module the step functions call by name: an abstract `t`, `invalid` and `valid` (an `int64` per output, a `bool` per presence), none defined, so the proof holds of every module |
 | `M.Step.fst` | the functions of the OCaml module F* has a model of, `fold_step_within` and `fold_step` with each function the walk is cut into among them, values held as `int64` in the walks: F* checks a function on its own, without the tests on the path to its call |
+| `M.NarrowStep.fst` | `M.Step` with the `int` of `WireGen.Narrow`, for a module that loads on every width of `int` |
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
 | `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
@@ -196,6 +221,10 @@ promote` writes it again.
   `Int64.add`, `sub` and `mul` are modulo 2^64, a comparison of two
   `int64` is signed). `WireGen.Vectors` checks it on the operands it
   lists, not for all.
+- `WireGen.Narrow` and `WireGen.NarrowRuntime`: that an `int` has 31, 32
+  or 63 bits where a module loads, that a buffer there is no longer than
+  `max_string_length`, and that each operation is OCaml's on two's
+  complement patterns of that width.
 - The OxCaml primitives' meaning, read as `WireGen.OCaml`'s on the 64-bit
   pattern of an `int64_u`: that `Int64_u`'s operations, conversions and
   comparisons are those of `Int64` on the same pattern, `Target.offset`
@@ -279,6 +308,46 @@ mutants of the IPv4 step walk (a mask, an operator, a shift, an `int64`
 comparison, two labels swapped) and three of the OxCaml one (a literal, a
 comparison, an output given another field's value) must fail it.
 
+## The properties, member by member
+
+What F* proves of each member of a generated module, and what it does
+not yet. `all`: at 31, 32 and 63 bits for a module that loads on every
+width, at 63 for one that requires a 64-bit host. `63`: with the `int` of
+a 64-bit host alone. `open`: not stated in F*. A blank: the property does
+not apply to the member.
+
+The properties: (1) no load or store leaves the buffer; (2) no `int`
+operation wraps; (3) the member answers what 3d.exe's parser answers, with
+its values; (4) each byte is read once, as a trace of the loads; (5) the
+error names the field and the reason the parser fails for; (6) the bytes
+accepted are the only encoding of the value read; (7) the member ends; (8)
+it raises nothing but the `Invalid_argument` its interface documents; (9)
+it makes no test another test on its path implies; (10) what a writer
+writes reads back; (11) an accessor answers the field of the parser's
+value; (12) a loop answers `f` folded over the parse of each frame in
+order; (13) the work is linear in the bytes read; (14) the OxCaml member
+allocates nothing.
+
+| member | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|--------|---|---|---|---|---|---|---|---|---|----|----|----|----|----|
+| `fold_step`, `fold_step_within` and the functions the walk is cut into | all | all | 63 | open | | open | all | all | open | | | | open | open |
+| `fold_step_index_frame`, the walk of a frame a loop knows | all | all | 63 | open | | open | all | all | open | | | | open | open |
+| `check`, `validate`, `decode`, `refused` | all | all | 63 | open | open | open | all | 63 | open | | | | open | open |
+| the accessors of a view | all | all | open | open | | | all | all | open | | open | | open | open |
+| the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
+| `fold_step_frames`, `fold_step_frames_short`, `fold_step_index`, `fold_step_back`, `fold_step_seq`: the loops | open | open | open | open | | open | open | open | open | | | open | open | open |
+| `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
+| `window_error`, `slot_error`, `frame_error` | open | open | | | open | | open | open | | | | | | |
+| `of_view`, `encode_at`, `size`, `decode`, `encode` of a module whose record holds a nested codec's | open | open | open | | open | | open | open | | open | | | | |
+
+A row is `all` for (1), (2) and (7) because `M.NarrowStep` types it; (8)
+is `63` where the member raises under a precondition, `check_pre` or
+`write_pre`, that `M.CheckProof` and `M.WriteProof` prove of every input
+with the `int` of `WireGen.OCaml` only. `test/fstar/lowered.expected`
+lists, per codec and target, each member that is not printed and the
+node of the tree that keeps it out; the loops and the members that call
+them are those of the last four rows.
+
 ## Scope
 
 The F* rendering covers records of integers of up to 64 bits, signed or
@@ -329,6 +398,9 @@ with `ihl` masked with three bits instead of four, and `ClcwStepMutant`
 the CLCW step walk with `vcid` shifted out of its word by 17 bits instead
 of 18: their `StepProof` fails. `TinyOxMutant` is Tiny's OxCaml step walk
 with `a` read from the byte after it: its `OxStepProof` fails.
+`TinyNarrowMutant` is Tiny's step walk handing the visitor `b`, a 16-bit
+field, times 2^16, which fits an `int` of 63 bits and none of 31 or 32:
+its `Step` verifies and its `NarrowStep` does not.
 `RegionFramesMutant` is Region's OxCaml `fold_step_index_frame` with the
 16-bit load whose high byte is `len` moved two bytes on, past the two the
 frame knows: its `OxStep` does not verify, as the load's type refuses it

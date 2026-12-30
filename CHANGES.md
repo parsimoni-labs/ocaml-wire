@@ -247,6 +247,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   accept what EverParse's parser accepts and read the same values, for the
   codecs `proofs/fstar-gen` lists (#571, #655, #664, @samoht)
 
+- `make prove` proves that a generated module that loads under js_of_ocaml and
+  wasm_of_ocaml overflows no `int` and reads nothing outside its buffer where an
+  `int` has 31 or 32 bits (#711, @samoht)
+
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing where its check is inlined, keeps integers unboxed and with
   `~simd:true` uses NEON or SSE (#492, #493, #498, #501, #504, #618, @samoht)
