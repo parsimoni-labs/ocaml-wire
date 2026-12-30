@@ -1175,7 +1175,7 @@ let variants name cases base =
 
 type ('a, 'k) case_def =
   | Case_def : {
-      cd_index : 'k option;
+      cd_index : 'k;
       cd_inner : 'w typ;
       cd_inject : 'w -> 'a;
       cd_project : 'a -> 'w option;
@@ -1188,7 +1188,7 @@ type ('a, 'k) case_def =
     }
       -> ('a, 'k) case_def
 
-let case ?index inner ~inject ~project =
+let case ~index inner ~inject ~project =
   Case_def
     {
       cd_index = index;
@@ -1244,13 +1244,7 @@ let resolve_case : type a k.
   | Case_def { cd_index; cd_inner; cd_inject; cd_project } ->
       reject_decoration ~combinator cd_inner;
       reject_greedy_case_body cd_inner;
-      let tag_val =
-        match cd_index with
-        | Some k -> k
-        | None ->
-            Fmt.invalid_arg
-              "Wire.%s: every case must supply an explicit [~index]" combinator
-      in
+      let tag_val = cd_index in
       Case_branch
         {
           cb_tag = Some tag_val;

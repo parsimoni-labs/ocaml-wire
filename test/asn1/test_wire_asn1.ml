@@ -61,17 +61,20 @@ let with_fake ?(home = "") mode f =
     ]
     (fun () -> f ~prefix ~exe ~outdir ~args)
 
+(* The run of a tool that must succeed. *)
+let ok = function Ok () -> () | Error e -> Alcotest.fail e
+
 let fails_with ~msgs f =
   match f () with
-  | () ->
-      Alcotest.failf "expected Failure mentioning %a"
+  | Ok () ->
+      Alcotest.failf "expected an error mentioning %a"
         Fmt.(Dump.list string)
         msgs
-  | exception Failure m ->
+  | Error m ->
       List.iter
         (fun msg ->
           if not (Re.execp (Re.compile (Re.str msg)) m) then
-            Alcotest.failf "Failure %S does not mention %S" m msg)
+            Alcotest.failf "error %S does not mention %S" m msg)
         msgs
 
 let lines file = String.split_on_char '\n' (String.trim (read file))
@@ -100,7 +103,7 @@ let test_tool_missing () =
 
 let test_run () =
   with_fake "ok" (fun ~prefix ~exe:_ ~outdir ~args ->
-      Wire_asn1.run ~outdir [ schema () ];
+      ok (Wire_asn1.run ~outdir [ schema () ]);
       let l = lines args in
       Alcotest.(check string)
         "EVERPARSE_HOME is the tool's prefix"
@@ -132,7 +135,7 @@ let test_run () =
 
 let test_home_set () =
   with_fake ~home:"/opt/everparse" "ok" (fun ~prefix:_ ~exe:_ ~outdir ~args ->
-      Wire_asn1.run ~outdir [ schema () ];
+      ok (Wire_asn1.run ~outdir [ schema () ]);
       Alcotest.(check string)
         "EVERPARSE_HOME as set" "EVERPARSE_HOME=/opt/everparse"
         (List.hd (lines args)))

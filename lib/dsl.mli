@@ -951,7 +951,7 @@ type ('a, 'k) case_def
 (** A casetype branch definition. ['k] is the discriminator type. *)
 
 val case :
-  ?index:'k ->
+  index:'k ->
   'w typ ->
   inject:('w -> 'a) ->
   project:('a -> 'w option) ->

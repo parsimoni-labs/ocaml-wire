@@ -292,18 +292,19 @@ let test_output_name_validation () =
   List.iter
     (fun name ->
       rejects "FFI" name (fun outdir ->
-          Wire.Everparse.write ~mode:`Ffi ~outdir [ schema valid; schema name ]);
+          Wire.Everparse.write ~layout:`Separate ~outdir
+            [ schema valid; schema name ]);
       rejects "standalone" name (fun outdir ->
-          Wire.Everparse.write ~mode:(`Standalone name) ~outdir [ schema valid ]))
+          Wire.Everparse.write ~layout:(`Merged name) ~outdir [ schema valid ]))
     invalid;
   let expected = "MIxEd_Case9.3d" in
   with_tmp (fun outdir ->
-      Wire.Everparse.write ~mode:`Ffi ~outdir [ schema valid ];
+      Wire.Everparse.write ~layout:`Separate ~outdir [ schema valid ];
       Alcotest.(check bool)
         "FFI accepts mixed-case identifier" true
         (Sys.file_exists (Filename.concat outdir expected)));
   with_tmp (fun outdir ->
-      Wire.Everparse.write ~mode:(`Standalone valid) ~outdir [ schema valid ];
+      Wire.Everparse.write ~layout:(`Merged valid) ~outdir [ schema valid ];
       Alcotest.(check bool)
         "standalone accepts mixed-case identifier" true
         (Sys.file_exists (Filename.concat outdir expected)))

@@ -31,10 +31,6 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     selected one: a constructor of its variant carrying the view of its body,
     which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
-val fold_paths : ?name:string -> string list -> 'r fold
-(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name by their
-    accessors joined with ['.'], for fuzzers that build codecs at run time. *)
-
 type reduce = Parts.reduce
 (** The type for the reductions of a module. *)
 
@@ -83,6 +79,10 @@ val name : t -> string
 (**/**)
 
 (** {1:backends For backends} *)
+
+val fold_paths : ?name:string -> string list -> 'r fold
+(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name by their
+    accessors joined with ['.'], for fuzzers that build codecs at run time. *)
 
 module Plan = Plan
 module Doc = Doc

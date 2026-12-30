@@ -168,26 +168,26 @@ let test_relative_oid_strings () =
     [ "0"; "5"; "99.1"; "1.2.3"; "2147483648" (* 2^31 *); "4294967295" ];
   Alcotest.(check string)
     "v" "8571.3.2"
-    (Asn1.Relative_oid.to_string (Asn1.Relative_oid.v [ 8571; 3; 2 ]));
+    (Asn1.Relative_oid.to_string (Asn1.Relative_oid.make [ 8571; 3; 2 ]));
   Alcotest.(check string)
     "pp" "1.2"
-    (Fmt.str "%a" Asn1.Relative_oid.pp (Asn1.Relative_oid.v [ 1; 2 ]));
+    (Fmt.str "%a" Asn1.Relative_oid.pp (Asn1.Relative_oid.make [ 1; 2 ]));
   List.iter
     (fun s ->
       Alcotest.(check (option reloid)) s None (Asn1.Relative_oid.of_string s))
     [ ""; "."; "1."; ".1"; "1..2"; "01"; "-1"; "a"; "4294967296" (* 2^32 *) ];
   Alcotest.(check bool)
     "compare" true
-    (Asn1.Relative_oid.(compare (v [ 1; 2 ]) (v [ 1; 2; 0 ])) < 0)
+    (Asn1.Relative_oid.(compare (make [ 1; 2 ]) (make [ 1; 2; 0 ])) < 0)
 
 let test_relative_oid_v_rejects () =
   rejects ~msg:"a RELATIVE-OID has at least one arc" (fun () ->
-      Asn1.Relative_oid.v []);
-  rejects ~msg:"Relative_oid.v -1: an arc is between 0 and 2^32 - 1" (fun () ->
-      Asn1.Relative_oid.v [ 1; -1 ]);
+      Asn1.Relative_oid.make []);
+  rejects ~msg:"Relative_oid.make -1: an arc is between 0 and 2^32 - 1"
+    (fun () -> Asn1.Relative_oid.make [ 1; -1 ]);
   if Sys.int_size > 32 then
     rejects ~msg:"an arc is between 0 and 2^32 - 1" (fun () ->
-        Asn1.Relative_oid.v [ 1 lsl 32 ])
+        Asn1.Relative_oid.make [ 1 lsl 32 ])
 
 (* Positive shapes the rejections must not catch *)
 
@@ -386,7 +386,7 @@ let test_default_on_oid () =
 
 let test_default_on_relative_oid () =
   rejects ~msg:"DEFAULT on a RELATIVE-OID" (fun () ->
-      Asn1.default "d" (Asn1.Relative_oid.v [ 1 ]) Asn1.relative_oid)
+      Asn1.default "d" (Asn1.Relative_oid.make [ 1 ]) Asn1.relative_oid)
 
 (* everparse-asn1 checks that a time or IRI DEFAULT is a DER value of its type
    (src/ASN1/tool/README.md:431-434). *)
@@ -473,7 +473,7 @@ let test_key_constrained () =
 let test_key_relative_oid () =
   let k = Asn1.required "k" Asn1.relative_oid in
   rejects ~msg:"the key \"k\" is a RELATIVE-OID" (fun () ->
-      Asn1.defined_by "d" ~on:k [ case_int (Asn1.Relative_oid.v [ 1 ]) ]);
+      Asn1.defined_by "d" ~on:k [ case_int (Asn1.Relative_oid.make [ 1 ]) ]);
   (* An IRI or a DATE is a key (src/ASN1/tool/README.md:308-311). *)
   let k = Asn1.required "k" Asn1.oid_iri in
   builds (fun () -> Asn1.defined_by "d" ~on:k [ case_int "/ISO" ]);

@@ -63,7 +63,7 @@ let sweep_schemas ~mode ~tag =
 let standalone_check schemas =
   let job (s : Wire.Everparse.t) dir =
     Wire.Everparse.write
-      ~mode:(`Standalone (Wire.Everparse.name s))
+      ~layout:(`Merged (Wire.Everparse.name s))
       ~outdir:dir [ s ];
     match
       Wire_3d.parse_3d ~batch:true ~outdir:dir (Wire.Everparse.filename s)

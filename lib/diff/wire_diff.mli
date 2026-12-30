@@ -38,7 +38,7 @@ val roundtrip : t -> string -> outcome
 val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints a summary of [t] on [ppf]. *)
 
-val harness :
+val make :
   name:string ->
   codec:'r Wire.Codec.t ->
   read:(string -> 'a option) ->
@@ -48,9 +48,8 @@ val harness :
   ?ocaml_read:(string -> 'a option) ->
   unit ->
   t
-(** [harness ~name ~codec ~read ~write ~project ~equal ~ocaml_read ()] is the
-    diff test [name] of [codec] against the external functions [read] and
-    [write].
+(** [make ~name ~codec ~read ~write ~project ~equal ~ocaml_read ()] is the diff
+    test [name] of [codec] against the external functions [read] and [write].
 
     The test compares both implementations in a single semantic domain ['a]:
     [project] maps OCaml-decoded values into that domain, [read] extracts an

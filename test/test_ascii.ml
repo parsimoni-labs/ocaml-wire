@@ -219,7 +219,7 @@ let test_label_height () =
    flags are drawn one letter per line; "Reserved", one word wider than its
    3-bit box, takes a key where the RFC abbreviates it "Rsrvd". *)
 let test_tcp () =
-  let output = Ascii.of_codec Net.tcp_codec in
+  let output = Ascii.to_string Net.tcp_codec in
   let expected =
     ruler
     ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
@@ -329,7 +329,7 @@ let test_int64_operators () =
 (* Codec rendering *)
 
 let test_of_codec () =
-  let output = Ascii.of_codec multi_record_codec in
+  let output = Ascii.to_string multi_record_codec in
   let expected =
     ruler
     ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
@@ -343,13 +343,13 @@ let test_of_codec () =
 let test_pp_codec () =
   let buf = Buffer.create 128 in
   let ppf = Format.formatter_of_buffer buf in
-  Ascii.pp_codec ppf multi_record_codec;
+  Ascii.pp ppf multi_record_codec;
   Format.pp_print_flush ppf ();
   let output = Buffer.contents buf in
   Alcotest.(check bool) "pp_codec non-empty" true (String.length output > 0);
   Alcotest.(check string)
     "pp_codec matches of_codec"
-    (Ascii.of_codec multi_record_codec)
+    (Ascii.to_string multi_record_codec)
     output
 
 let test_pp_struct () =

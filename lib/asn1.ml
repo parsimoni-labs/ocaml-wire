@@ -915,7 +915,7 @@ let zero_prim : type a. a prim -> a = function
   | Enumerated cases -> ( match cases with (_, v) :: _ -> v | [] -> 0)
   | Null -> ()
   | Oid -> Oid.base 0 0
-  | Relative_oid -> Relative_oid.v [ 0 ]
+  | Relative_oid -> Relative_oid.make [ 0 ]
   | Bit_string -> (0, "")
   | Octet_string -> ""
   | Chars _ -> ""

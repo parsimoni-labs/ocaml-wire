@@ -22,7 +22,7 @@ let mock_c_write buf = if String.length buf < 3 then None else Some buf
 
 let make ~name ?(codec = simple_codec) ~read ~write ~project ~equal ?ocaml_read
     () =
-  Wire_diff.harness ~name ~codec ~read ~write ~project ~equal ?ocaml_read ()
+  Wire_diff.make ~name ~codec ~read ~write ~project ~equal ?ocaml_read ()
 
 let mk_schema () =
   make ~name:"Simple" ~read:mock_c_read ~write:mock_c_write
@@ -120,7 +120,7 @@ let projection_write version =
   Some (Bytes.unsafe_to_string buf)
 
 let mk_projection () =
-  Wire_diff.harness ~name:"Projection" ~codec:projection_codec
+  Wire_diff.make ~name:"Projection" ~codec:projection_codec
     ~read:projection_read ~write:projection_write ~project:Fun.id
     ~equal:UInt8.equal ()
 
@@ -138,7 +138,7 @@ let test_projection_roundtrip () =
 
 let test_harness () =
   let s =
-    Wire_diff.harness ~name:"Simple" ~codec:simple_codec ~read:mock_c_read
+    Wire_diff.make ~name:"Simple" ~codec:simple_codec ~read:mock_c_read
       ~write:mock_c_write ~project:encode_simple ~equal:String.equal ()
   in
   Alcotest.(check string) "name" "Simple" (Wire_diff.name s);

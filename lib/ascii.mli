@@ -36,11 +36,11 @@
 val of_struct : Types.struct_ -> string
 (** Render a struct as an RFC-style bit diagram. *)
 
-val of_codec : 'r Codec.t -> string
+val to_string : 'r Codec.t -> string
 (** Render a codec as an RFC-style bit diagram. *)
 
 val pp_struct : Format.formatter -> Types.struct_ -> unit
 (** Pretty-print a struct as an RFC-style bit diagram. *)
 
-val pp_codec : Format.formatter -> 'r Codec.t -> unit
+val pp : Format.formatter -> 'r Codec.t -> unit
 (** Pretty-print a codec as an RFC-style bit diagram. *)

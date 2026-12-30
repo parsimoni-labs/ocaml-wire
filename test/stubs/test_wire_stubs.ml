@@ -1230,7 +1230,7 @@ let test_e2e_output_parse () =
     let s = Wire.Private.Everparse.Raw.struct_of_codec codec in
     (* 2. Generate 3D with output pattern and run EverParse *)
     let schema = Wire.Everparse.project ~mode:`Ffi codec in
-    Wire.Everparse.write ~mode:`Ffi ~outdir:dir [ schema ];
+    Wire.Everparse.write ~layout:`Separate ~outdir:dir [ schema ];
     Wire_3d.Private.run_everparse ~outdir:dir [ schema ];
     (* 3. Emit the default ExternalTypedefs and the [_Fields] visitor, which
        [wire_ffi.c] allocates on the stack. *)

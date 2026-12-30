@@ -142,7 +142,7 @@ let generate () =
      alias compiles to C. *)
   List.iter
     (fun (name, ts) ->
-      Wire.Everparse.write ~mode:(`Standalone name) ~outdir:"." ts)
+      Wire.Everparse.write ~layout:(`Merged name) ~outdir:"." ts)
     Wire.Everparse.
       [
         ( "net",

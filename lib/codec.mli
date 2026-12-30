@@ -275,11 +275,11 @@ module View : sig
     ?stride:int ->
     ?offs:int array ->
     ?lens:int array ->
-    'r codec ->
-    'a Reduce.t ->
     ?off:int ->
     ?len:int ->
     ?init:'a ->
+    'r codec ->
+    'a Reduce.t ->
     bytes ->
     ('a, Error.t * 'a) result
   (** [reduce c r buf] is [Wire.View.reduce]. *)

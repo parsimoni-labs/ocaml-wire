@@ -10,7 +10,7 @@ let write dir file contents =
       output_string oc contents)
 
 let spec dir name codec =
-  Wire.Everparse.write ~mode:(`Standalone name) ~outdir:dir
+  Wire.Everparse.write ~layout:(`Merged name) ~outdir:dir
     [ Wire.Everparse.project codec ]
 
 let () =

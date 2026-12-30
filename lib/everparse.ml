@@ -817,10 +817,12 @@ let write_standalone ~outdir ~name (ts : t list) =
     (Filename.concat outdir (String.capitalize_ascii name ^ ".3d"))
     (merge ~name ts).module_
 
-let write ~mode ~outdir (ts : t list) =
-  match mode with
-  | `Ffi -> write_ffi ~outdir ts
-  | `Standalone name -> write_standalone ~outdir ~name ts
+type layout = [ `Separate | `Merged of string ]
+
+let write ~layout ~outdir (ts : t list) =
+  match layout with
+  | `Separate -> write_ffi ~outdir ts
+  | `Merged name -> write_standalone ~outdir ~name ts
 
 type struct_ = Types.struct_
 type decl = Types.decl

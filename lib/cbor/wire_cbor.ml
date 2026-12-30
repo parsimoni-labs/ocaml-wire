@@ -63,5 +63,9 @@ let run_everparse ?quiet ~outdir ss =
     (List.map (fun s -> (Wire.Cbor.name s, job ~exe ~postlude ~outdir s)) ss)
 
 let run ?quiet ~outdir ss =
-  Wire.Cbor.write ~outdir ss;
-  run_everparse ?quiet ~outdir ss
+  match
+    Wire.Cbor.write ~outdir ss;
+    run_everparse ?quiet ~outdir ss
+  with
+  | () -> Ok ()
+  | exception Failure msg -> Error msg

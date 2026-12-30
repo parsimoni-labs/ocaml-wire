@@ -1753,18 +1753,21 @@ module View = struct
           in
           go init 0
 
-  let reduce ?env ?stride ?offs ?lens (t : 'r codec) r =
+  let reduce ?env ?stride ?offs ?lens ?off ?len ?init (t : 'r codec) r =
     require_env ~op:"View.reduce" t env;
     let readers = (compiled t).field_readers in
-    Reduce.over ?stride ?offs ?lens r ~op:"View.reduce" ~struct_:(to_struct t)
-      ~accept:(fun buf off stop -> check_end env t buf off stop)
-      ~refuse:(fun buf off len -> error env t buf off len)
-      ~outside:(fun buf off -> outside t buf off)
-      ~read:(fun n ->
-        let rd = List.assoc (Some n) readers in
-        fun buf off stop ->
-          let input_end = Input_end.narrow (Input_end.of_bytes buf) stop in
-          rd (runtime ?env ()) input_end buf off)
+    let run =
+      Reduce.over ?stride ?offs ?lens r ~op:"View.reduce" ~struct_:(to_struct t)
+        ~accept:(fun buf off stop -> check_end env t buf off stop)
+        ~refuse:(fun buf off len -> error env t buf off len)
+        ~outside:(fun buf off -> outside t buf off)
+        ~read:(fun n ->
+          let rd = List.assoc (Some n) readers in
+          fun buf off stop ->
+            let input_end = Input_end.narrow (Input_end.of_bytes buf) stop in
+            rd (runtime ?env ()) input_end buf off)
+    in
+    fun buf -> run ?off ?len ?init buf
 end
 
 let name (t : _ t) = t.name

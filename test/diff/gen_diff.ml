@@ -21,8 +21,9 @@ let generate_schemas schema_dir schemas =
     (List.length schemas)
     (Wire_3d.Private.max_jobs ());
   match Wire_3d.run ~outdir:schema_dir schemas with
-  | () -> None
-  | exception (Failure msg | Invalid_argument msg) -> Some msg
+  | Ok () -> None
+  | Error msg -> Some msg
+  | exception Invalid_argument msg -> Some msg
 
 (* The OCaml that reads a codec's field values back from the C visitor.
    [decode_k] passes one argument per named field, in declaration order and of

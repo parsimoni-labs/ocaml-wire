@@ -119,7 +119,7 @@ here.
 
 `scripts/fstar-gen/gen.exe` declares each codec with `Wire_gen.make`, a fold
 of every scalar its views reach, and writes the files `Wire_fstar.files`
-prints of it with `M.3d` (``Wire.Everparse.write ~mode:(`Standalone "M")``)
+prints of it with `M.3d` (``Wire.Everparse.write ~layout:(`Merged "M")``)
 and `M.modules`, the files in the order `Wire_fstar` lists them, each after
 those it reads, which `prove.sh` checks in that order:
 
