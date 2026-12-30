@@ -3,6 +3,25 @@ open Fstar_case
 let proved = Fstar_proofs.run
 let not_indexed = "not in the index"
 
+(* A module of the OxCaml tree is named Ox after its codec's prefix:
+   C12.OxStepProof.fst. *)
+let ox_module m =
+  match String.split_on_char '.' m with
+  | _ :: name :: _ -> String.starts_with ~prefix:"Ox" name
+  | _ -> false
+
+let unproved ~ox =
+  List.filter (fun (m, _) -> ox_module m = ox) Fstar_proofs.failures
+
+let require_proved ~ox =
+  match unproved ~ox with
+  | [] -> ()
+  | failures ->
+      List.iter (fun (m, e) -> Fmt.epr "%s: %s@." m e) failures;
+      Fmt.epr "F* fails to verify %d of the modules it was handed@."
+        (List.length failures);
+      exit 1
+
 (* Why the F* form refuses an operation it would prove. *)
 let no_prover = "the F* proofs run only with BUILD_EVERPARSE=1"
 

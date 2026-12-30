@@ -10,5 +10,8 @@ module Fuzz =
        end))
 
 let () =
-  if Diff_fstar.proved then Fuzz.run ()
+  if Diff_fstar.proved then begin
+    Diff_fstar.require_proved ~ox:false;
+    Fuzz.run ()
+  end
   else Fmt.pr "fstar: skipped, F* runs only with BUILD_EVERPARSE=1@."

@@ -15,6 +15,12 @@ let results =
 let run = true
 let elsewhere m = List.assoc_opt m results = Some (Some "elsewhere")
 
+let failures =
+  List.filter_map
+    (fun (m, r) ->
+      match r with None | Some "elsewhere" -> None | Some e -> Some (m, e))
+    results
+
 let failed m =
   match List.assoc_opt m results with
   | Some r -> r
