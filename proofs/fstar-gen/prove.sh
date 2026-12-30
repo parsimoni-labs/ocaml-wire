@@ -176,8 +176,10 @@ one)
     if log=$(verify "$dir/$m" "$dir" "$out" 2>&1); then
       echo "$m ok"
     else
-      echo "$m failed: $(printf '%s\n' "$log" |
-        grep -m1 -A3 -e '^\* Error' -e 'timeout' -e 'memory' | tr -s ' \n' ' ')"
+      why=$(printf '%s\n' "$log" |
+        grep -m1 -A3 -e '^\* Error' -e 'timeout' -e 'memory' | tr -s ' \n' ' ')
+      echo "$m failed: $why"
+      echo "$m failed: $why" >&2
     fi
     printf '%s\n' "$log" | grep "^$m: wall" >&2 || true
   done
