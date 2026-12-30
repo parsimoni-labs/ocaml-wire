@@ -58,7 +58,8 @@ let max_string_length
 type buf = b:O.buf{FStar.Seq.length b <= max_string_length}
 
 (* The pattern of an int of [int_size] bits, and back. *)
-let pattern (a:int) : r:nat{r < pow2 W.int_size} = a % pow2 W.int_size
+let pattern (a:int) : r:nat{r < pow2 W.int_size} =
+  M.lemma_mod_lt a (pow2 W.int_size); a % pow2 W.int_size
 
 let of_pattern (r:nat{r < pow2 W.int_size}) : int =
   width (); if r > max_int then r - 2 * (max_int + 1) else r
@@ -81,7 +82,8 @@ let pattern_of_pattern (r:nat{r < pow2 W.int_size})
 
 (* What an operation whose exact result is [x] answers: [x] modulo
    [2^int_size]. *)
-let wrap (x:Prims.int) : int = of_pattern (x % pow2 W.int_size)
+let wrap (x:Prims.int) : int =
+  M.lemma_mod_lt x (pow2 W.int_size); of_pattern (x % pow2 W.int_size)
 
 let wrap_exact (x:Prims.int) : Lemma (requires fits x) (ensures wrap x == x)
   = width ();
@@ -130,6 +132,13 @@ let land_def (a b:int)
   : Lemma (land a b == of_pattern (U.logand #W.int_size (pattern a) (pattern b)))
   = reveal_opaque (`%land) (land a b)
 
+(* A quotient by a power of two lies between 0 and its dividend. *)
+let div_le (a:nat) (k:nat) : Lemma (0 <= a / pow2 k /\ a / pow2 k <= a)
+  = M.nat_over_pos_is_nat a (pow2 k);
+    M.lemma_div_mod a (pow2 k);
+    M.lemma_mod_lt a (pow2 k);
+    M.lemma_mult_le_right (a / pow2 k) 1 (pow2 k)
+
 (* A shift right of a value that is not negative keeps it between 0 and
    itself. *)
 [@@"opaque_to_smt"]
@@ -138,13 +147,10 @@ let lsr (a:int) (k:nat{k < W.int_size}) : r:int{a >= 0 ==> 0 <= r /\ r <= a} =
   let p = pattern a in
   M.lemma_div_lt_nat p W.int_size k;
   M.pow2_le_compat W.int_size (W.int_size - k);
+  M.nat_over_pos_is_nat p (pow2 k);
   if a >= 0 then begin
     M.small_mod a (pow2 W.int_size);
-    M.small_div 0 (pow2 k);
-    M.lemma_div_le 0 a (pow2 k);
-    M.lemma_div_mod a (pow2 k);
-    M.lemma_mod_lt a (pow2 k);
-    M.lemma_mult_le_right (a / pow2 k) 1 (pow2 k)
+    div_le a k
   end;
   of_pattern (p / pow2 k)
 
@@ -152,12 +158,21 @@ let lsr_def (a:int) (k:nat{k < W.int_size})
   : Lemma (lsr a k == of_pattern (pattern a / pow2 k))
   = reveal_opaque (`%lsr) (lsr a k)
 
-(* [Int64.to_int] keeps the low [int_size] bits: a pattern an [int] holds
-   is itself. *)
+(* [Int64.to_int] keeps the low [int_size] bits: the pattern of an [int],
+   which [Int64.of_int] sign-extends, is that [int]. *)
 [@@"opaque_to_smt"]
-let to_int (w:O.int64) : r:int{w <= max_int ==> r == w} =
+let to_int (w:O.int64)
+  : r:int{(w <= max_int ==> r == w) /\
+          (w >= 18446744073709551616 + min_int ==> r == w - 18446744073709551616)} =
   width ();
+  assert_norm (pow2 64 == 18446744073709551616);
+  M.lemma_mod_lt w (pow2 W.int_size);
   if w <= max_int then M.small_mod w (pow2 W.int_size);
+  if w >= 18446744073709551616 + min_int then begin
+    M.pow2_plus (64 - W.int_size) W.int_size;
+    M.lemma_mod_plus (w - pow2 64) (pow2 (64 - W.int_size)) (pow2 W.int_size);
+    wrap_exact (w - pow2 64)
+  end;
   of_pattern (w % pow2 W.int_size)
 
 (* [Int32.to_int] sign-extends, then keeps the low [int_size] bits. *)
@@ -170,9 +185,20 @@ let int32_to_int (x:O.int32) : r:int{fits (O.int32_to_int x) ==> r == O.int32_to
 let int64_of_int (x:int) : O.int64 = O.int64_of_int x
 
 (* An [int64_u] position as an [int]: its low [int_size] bits. *)
-let offset (x:O.int64) : r:int{x <= max_int ==> r == x} = to_int x
+let offset (x:O.int64)
+  : r:int{(x <= max_int ==> r == x) /\
+          (x >= 18446744073709551616 + min_int ==> r == x - 18446744073709551616)} =
+  to_int x
 
 (* {1 What a walk reads these as} *)
+
+(* A shift right of a value that is not negative is its quotient. *)
+let lsr_nonneg (a:int) (k:nat{k < W.int_size})
+  : Lemma (requires a >= 0 /\ k >= 1) (ensures lsr a k == a / pow2 k) [SMTPat (lsr a k)]
+  = lsr_def a k;
+    width ();
+    pattern_nonneg a;
+    div_le a k
 
 (* A shift right by [k] that leaves nothing holds a value between 0 and
    [2^k]: the test a setter makes before it shifts a value left. *)
