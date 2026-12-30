@@ -87,12 +87,12 @@ external testz : (int64x2[@unboxed]) -> (int64x2[@unboxed]) -> (int[@untagged]) 
   = "caml_vec128_unreachable" "caml_sse41_vec128_testz"
 [@@noalloc] [@@builtin]
 
-let[@inline] v n =
+let[@inline] splat n =
   let x = low_of (Int32.of_int n) in
   shuffle 0 x x
 
-let[@inline] is_zero a = equal a (v 0)
-let[@inline] lognot a = logxor a (v (-1))
+let[@inline] is_zero a = equal a (splat 0)
+let[@inline] lognot a = logxor a (splat (-1))
 
 let[@inline] gather buf off stride =
   insert 3
@@ -103,7 +103,7 @@ let[@inline] gather buf off stride =
 
 let[@inline] v4 a b c d =
   insert 3
-    (insert 2 (insert 1 (v a) (Int32.of_int b)) (Int32.of_int c))
+    (insert 2 (insert 1 (splat a) (Int32.of_int b)) (Int32.of_int c))
     (Int32.of_int d)
 
 let[@inline] get a i =
@@ -182,7 +182,7 @@ external insert8 : (int[@untagged]) -> (t[@unboxed]) -> int8# -> (t[@unboxed]) @
   = "caml_vec128_unreachable" "caml_sse41_int8x16_insert"
 [@@noalloc] [@@builtin]
 
-let[@inline] v8 n = v ((n land 0xFF) * 0x0101_0101)
+let[@inline] splat8 n = splat ((n land 0xFF) * 0x0101_0101)
 
 (* The shift is a constant of the instruction, so each amount is spelled
    out. *)
@@ -197,7 +197,7 @@ let[@inline] shift_right_logical8 n a =
     | 6 -> srli16 6 a
     | _ -> srli16 7 a
   in
-  logand s (v8 (0xFF lsr n))
+  logand s (splat8 (0xFF lsr n))
 
 let[@inline] shift_left8 n a =
   let s =
@@ -210,7 +210,7 @@ let[@inline] shift_left8 n a =
     | 6 -> slli16 6 a
     | _ -> slli16 7 a
   in
-  logand s (v8 (0xFF lsl n))
+  logand s (splat8 (0xFF lsl n))
 
 let[@inline] get8 a i =
   let x =

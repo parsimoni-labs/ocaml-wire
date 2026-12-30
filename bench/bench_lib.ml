@@ -30,7 +30,7 @@ type t = {
   verify : (unit -> unit) option;
 }
 
-let v label ~size ?(reset = ignore) ocaml =
+let make label ~size ?(reset = ignore) ocaml =
   { label; size; ocaml; reset; c = None; ffi = None; verify = None }
 
 let with_c c_loop c_buf t = { t with c = Some (c_loop, c_buf) }

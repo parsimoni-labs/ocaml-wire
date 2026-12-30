@@ -19,7 +19,7 @@ let refuses name ~size v =
            msg)
 
 let test_v_identity () =
-  Alcotest.(check int) "identity" 42 (UInt63.to_int (UInt63.v 42))
+  Alcotest.(check int) "identity" 42 (UInt63.to_int (UInt63.of_int 42))
 
 (* The widest value of each width passes the encode guard, and the next one is
    refused rather than truncated. *)
@@ -41,13 +41,15 @@ let test_check_encode_rejects_negative () =
     sizes
 
 let test_v_rejects_negative () =
-  (match UInt63.v (-1) with
-  | _ -> Alcotest.fail "UInt63.v (-1): expected Invalid_argument"
+  (match UInt63.of_int (-1) with
+  | _ -> Alcotest.fail "UInt63.of_int (-1): expected Invalid_argument"
   | exception Invalid_argument _ -> ());
-  Alcotest.(check bool) "v_opt (-1)" true (Option.is_none (UInt63.v_opt (-1)));
+  Alcotest.(check bool)
+    "v_opt (-1)" true
+    (Option.is_none (UInt63.of_int_opt (-1)));
   Alcotest.(check (option int))
     "v_opt 42" (Some 42)
-    (Option.map UInt63.to_int (UInt63.v_opt 42))
+    (Option.map UInt63.to_int (UInt63.of_int_opt 42))
 
 (* The carrier spans 0 to 2^62 - 1, in the order of the integers. *)
 let test_bounds () =

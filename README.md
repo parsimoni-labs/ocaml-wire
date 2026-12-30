@@ -53,21 +53,21 @@ type packet = {
   data_len : UInt16.t;
 }
 
-let apid = Codec.(Field.v "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
+let apid = Codec.(Field.make "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
 
 let packet =
-  Codec.v "SpacePacket"
+  Codec.make "SpacePacket"
     (fun version type_ sec_hdr apid seq_flags seq_count data_len ->
       { version; type_; sec_hdr; apid; seq_flags; seq_count; data_len })
     Codec.
       [
-        (Field.v "Version" (bits ~width:3 U16be) $ fun p -> p.version);
-        (Field.v "Type" (bits ~width:1 U16be) $ fun p -> p.type_);
-        (Field.v "SecHdrFlag" (bits ~width:1 U16be) $ fun p -> p.sec_hdr);
+        (Field.make "Version" (bits ~width:3 U16be) $ fun p -> p.version);
+        (Field.make "Type" (bits ~width:1 U16be) $ fun p -> p.type_);
+        (Field.make "SecHdrFlag" (bits ~width:1 U16be) $ fun p -> p.sec_hdr);
         apid;
-        (Field.v "SeqFlags" (bits ~width:2 U16be) $ fun p -> p.seq_flags);
-        (Field.v "SeqCount" (bits ~width:14 U16be) $ fun p -> p.seq_count);
-        (Field.v "DataLength" uint16be $ fun p -> p.data_len);
+        (Field.make "SeqFlags" (bits ~width:2 U16be) $ fun p -> p.seq_flags);
+        (Field.make "SeqCount" (bits ~width:14 U16be) $ fun p -> p.seq_count);
+        (Field.make "DataLength" uint16be $ fun p -> p.data_len);
       ]
 ```
 
@@ -86,7 +86,7 @@ returns the record or the error:
 # let buf =
     Codec.to_bytes packet
       { version = 0; type_ = 0; sec_hdr = 1; apid = 0x123;
-        seq_flags = 3; seq_count = 42; data_len = UInt16.v 5 };;
+        seq_flags = 3; seq_count = 42; data_len = UInt16.of_int 5 };;
 val buf : bytes = Bytes.of_string "\t#\192*\000\005"
 # Codec.decode packet buf ~off:0 |> Result.map (fun p -> p.apid);;
 - : (int, Error.t) result = Ok 291
@@ -125,11 +125,12 @@ packet. Run this way, it costs 312 instructions per packet on OCaml 5.4.1. A
 module generated from the same codec costs 89, and 35 on OxCaml. Each field
 is a function in it and each offset a constant, so reading a field is one
 load, and a shift and a mask for a bitfield. A generator executable declares
-the module with `Wire_ocaml.v` and the folds it needs with `Wire_gen.fold`:
+the module with `Wire_ocaml.make` and the folds it needs with `Wire_gen.fold`:
 
 <!-- $MDX file=test/readme/gen.ml,part=main -->
 ```ocaml
-let () = Wire_ocaml.(main [ v ~folds:[ Wire_gen.fold Codec.[ apid ] ] packet ])
+let () =
+  Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Codec.[ apid ] ] packet ])
 ```
 
 A dune rule runs that executable, and a library holds the module it writes.
@@ -166,7 +167,7 @@ The fold reads the `apid` that `reroute` wrote above, in two copies of `buf`:
 - : (int list, Error.t * int list) result = Ok [66; 66]
 ```
 
-`Wire_rust.v` writes the same module as one Rust file, `space_packet.rs`. It
+`Wire_rust.make` writes the same module as one Rust file, `space_packet.rs`. It
 uses nothing outside `core`, so it builds under `#![no_std]`. It has no
 unsafe code, and no input makes it panic. On the routing workload it runs 26
 instructions per packet, where three released Rust crates run 19 to 22.

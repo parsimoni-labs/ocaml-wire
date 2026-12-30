@@ -112,8 +112,8 @@ val flapping : cell array -> cell array -> int -> cell array
 
 val flat : ?impure:bool -> string -> group list -> cell array t
 (** [flat ?impure name groups] generates for the record [name] whose fields are
-    the columns of [groups], side by side in one [Wire.Codec.v]. With [impure],
-    positives include values whose getters flap. *)
+    the columns of [groups], side by side in one [Wire.Codec.make]. With
+    [impure], positives include values whose getters flap. *)
 
 val flat_of : ?impure:bool -> string -> group_mk list -> string * cell array t
 (** [flat_of ?impure name mks] is the label of the shape [mks] and {!flat} of

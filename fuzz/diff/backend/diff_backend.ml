@@ -854,9 +854,9 @@ module Make (B : S) = struct
       Schemas.checked_make
         (byte 0 land 0xf)
         (byte 1 land 0xf)
-        (Wire.UInt16.v (byte 2 land 0x3f))
-        (Wire.UInt8.v (byte 4))
-        (Wire.UInt8.v protos.(byte 5 mod 3))
+        (Wire.UInt16.of_int (byte 2 land 0x3f))
+        (Wire.UInt8.of_int (byte 4))
+        (Wire.UInt8.of_int protos.(byte 5 mod 3))
     in
     let size = Wire.Codec.min_size c in
     let src = Bytes.make size '\000' in

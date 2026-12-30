@@ -13,13 +13,14 @@ let int_eq = Some eq
 let[@inline] to_int (v : t) : int = match eq with Type.Equal -> v
 let[@inline] unsafe_of_int (n : int) : t = match eq with Type.Equal -> n
 
-let v n =
+let of_int n =
   if n < 0 then
     invalid_arg
-      ("Wire.UInt63.v: " ^ string_of_int n ^ " is not an unsigned 63-bit value");
+      ("Wire.UInt63.of_int: " ^ string_of_int n
+     ^ " is not an unsigned 63-bit value");
   unsafe_of_int n
 
-let v_opt n = if n < 0 then None else Some (unsafe_of_int n)
+let of_int_opt n = if n < 0 then None else Some (unsafe_of_int n)
 let pp ppf v = Format.pp_print_int ppf (to_int v)
 let zero = unsafe_of_int 0
 let min_int = zero

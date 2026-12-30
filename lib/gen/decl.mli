@@ -45,7 +45,7 @@ type t =
     }
       -> t
 
-val v :
+val make :
   ?name:string ->
   ?simd:bool ->
   ?folds:'r fold list ->
@@ -53,10 +53,10 @@ val v :
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** [v c] declares the module of [c], named [name] (defaults to the module of
+(** [make c] declares the module of [c], named [name] (defaults to the module of
     [c]'s records lower-cased, {!Records.module_of_codec}). Raises
     [Invalid_argument] with ["Wire_gen: cannot specialise <codec>: <reason>"]
-    for each reason {!Parts.v} gives: what [Wire_ocaml.v] refuses, but for
+    for each reason {!Parts.make} gives: what [Wire_ocaml.make] refuses, but for
     [~simd] on a target other than OxCaml, which depends on the target and which
     [Wire_ocaml] refuses. *)
 

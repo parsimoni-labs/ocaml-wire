@@ -2,11 +2,11 @@ open Wire
 
 type inner = { tag : UInt8.t; value : UInt16.t }
 
-let f_inner_tag = Field.v "Tag" uint8
-let f_inner_value = Field.v "Value" uint16be
+let f_inner_tag = Field.make "Tag" uint8
+let f_inner_value = Field.make "Value" uint16be
 
 let inner_codec =
-  Codec.v "Inner"
+  Codec.make "Inner"
     (fun tag value -> ({ tag; value } : inner))
     Codec.
       [
@@ -17,13 +17,13 @@ let inner_codec =
 type outer = { header : UInt8.t; inner : inner; trailer : UInt8.t }
 
 let outer_codec =
-  Codec.v "Outer"
+  Codec.make "Outer"
     (fun header inner trailer -> ({ header; inner; trailer } : outer))
     Codec.
       [
-        (Field.v "Header" uint8 $ fun (r : outer) -> r.header);
-        (Field.v "Inner" (codec inner_codec) $ fun (r : outer) -> r.inner);
-        (Field.v "Trailer" uint8 $ fun (r : outer) -> r.trailer);
+        (Field.make "Header" uint8 $ fun (r : outer) -> r.header);
+        (Field.make "Inner" (codec inner_codec) $ fun (r : outer) -> r.inner);
+        (Field.make "Trailer" uint8 $ fun (r : outer) -> r.trailer);
       ]
 
 type l2 = { x : UInt8.t }
@@ -31,39 +31,39 @@ type l1 = { inner : l2; y : UInt16.t }
 type l0 = { inner : l1; z : UInt8.t }
 
 let l2_codec =
-  Codec.v "L2"
+  Codec.make "L2"
     (fun x -> ({ x } : l2))
-    Codec.[ (Field.v "X" uint8 $ fun (r : l2) -> r.x) ]
+    Codec.[ (Field.make "X" uint8 $ fun (r : l2) -> r.x) ]
 
 let l1_codec =
-  Codec.v "L1"
+  Codec.make "L1"
     (fun inner y -> ({ inner; y } : l1))
     Codec.
       [
-        (Field.v "Inner" (codec l2_codec) $ fun (r : l1) -> r.inner);
-        (Field.v "Y" uint16be $ fun (r : l1) -> r.y);
+        (Field.make "Inner" (codec l2_codec) $ fun (r : l1) -> r.inner);
+        (Field.make "Y" uint16be $ fun (r : l1) -> r.y);
       ]
 
 let l0_codec =
-  Codec.v "L0"
+  Codec.make "L0"
     (fun inner z -> ({ inner; z } : l0))
     Codec.
       [
-        (Field.v "Inner" (codec l1_codec) $ fun (r : l0) -> r.inner);
-        (Field.v "Z" uint8 $ fun (r : l0) -> r.z);
+        (Field.make "Inner" (codec l1_codec) $ fun (r : l0) -> r.inner);
+        (Field.make "Z" uint8 $ fun (r : l0) -> r.z);
       ]
 
 type opt_record = { hdr : UInt8.t; payload : UInt16.t option; trail : UInt8.t }
 
 let opt_codec ~present =
-  Codec.v "OptRecord"
+  Codec.make "OptRecord"
     (fun hdr payload trail -> ({ hdr; payload; trail } : opt_record))
     Codec.
       [
-        (Field.v "Hdr" uint8 $ fun (r : opt_record) -> r.hdr);
+        (Field.make "Hdr" uint8 $ fun (r : opt_record) -> r.hdr);
         ( Field.optional "Payload" ~present:(Expr.bool present) uint16be
         $ fun (r : opt_record) -> r.payload );
-        (Field.v "Trail" uint8 $ fun (r : opt_record) -> r.trail);
+        (Field.make "Trail" uint8 $ fun (r : opt_record) -> r.trail);
       ]
 
 let opt_codec_present = opt_codec ~present:true
@@ -71,10 +71,10 @@ let opt_codec_absent = opt_codec ~present:false
 
 type container = { length : UInt8.t; items : inner list }
 
-let f_cnt_length = Field.v "Length" uint8
+let f_cnt_length = Field.make "Length" uint8
 
 let repeat_codec =
-  Codec.v "Container"
+  Codec.make "Container"
     (fun length items -> ({ length; items } : container))
     Codec.
       [
@@ -86,23 +86,23 @@ let repeat_codec =
 type packet = { id : UInt8.t; data : UInt16.t }
 
 let packet_codec =
-  Codec.v "Packet"
+  Codec.make "Packet"
     (fun id data -> ({ id; data } : packet))
     Codec.
       [
-        (Field.v "Id" uint8 $ fun (r : packet) -> r.id);
-        (Field.v "Data" uint16be $ fun (r : packet) -> r.data);
+        (Field.make "Id" uint8 $ fun (r : packet) -> r.id);
+        (Field.make "Data" uint16be $ fun (r : packet) -> r.data);
       ]
 
 type multi_record = { x : UInt16.t; y : UInt16.t }
 
 let multi_record_codec =
-  Codec.v "MultiRecord"
+  Codec.make "MultiRecord"
     (fun x y -> ({ x; y } : multi_record))
     Codec.
       [
-        (Field.v "x" uint16be $ fun (r : multi_record) -> r.x);
-        (Field.v "y" uint16be $ fun (r : multi_record) -> r.y);
+        (Field.make "x" uint16be $ fun (r : multi_record) -> r.x);
+        (Field.make "y" uint16be $ fun (r : multi_record) -> r.y);
       ]
 
 (* Decode assertions *)
@@ -135,7 +135,7 @@ let setter ?env c f buf off x =
 let accepts ?env c buf off = Result.is_ok (View.check ?env c buf ~off)
 
 let codec_of_typ typ =
-  Codec.v "Value" Fun.id Codec.[ Field.v "value" typ $ Fun.id ]
+  Codec.make "Value" Fun.id Codec.[ Field.make "value" typ $ Fun.id ]
 
 let decode_typ ?consume typ s =
   Codec.decode ?consume (codec_of_typ typ) (Bytes.of_string s) ~off:0
@@ -186,26 +186,26 @@ type simple_record = { a : UInt8.t; b : UInt16.t; c : UInt32.t }
 
 let simple_record_codec =
   let open Codec in
-  v "SimpleRecord"
+  make "SimpleRecord"
     (fun a b c -> { a; b; c })
     [
-      (Field.v "a" uint8 $ fun r -> r.a);
-      (Field.v "b" uint16 $ fun r -> r.b);
-      (Field.v "c" uint32 $ fun r -> r.c);
+      (Field.make "a" uint8 $ fun r -> r.a);
+      (Field.make "b" uint16 $ fun r -> r.b);
+      (Field.make "c" uint32 $ fun r -> r.c);
     ]
 
 type meta_record = { x : UInt8.t }
 
 let projection_limit = Param.input "limit" uint8
 let projection_outx = Param.output "outx" uint8
-let projection_f_x = Field.v "x" uint8
+let projection_f_x = Field.make "x" uint8
 
 let projection_codec =
   let open Codec in
-  v "ProjectionCodec"
+  make "ProjectionCodec"
     (fun x -> { x })
     [
-      ( Field.v "x"
+      ( Field.make "x"
           ~where:(fun x ->
             Expr.(
               Field.ref x <= int 8 && Field.ref x <= Param.expr projection_limit))

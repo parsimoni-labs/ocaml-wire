@@ -449,12 +449,12 @@ let check_target ~z3 ~threed ~specs o t =
     | _ -> [ Spec.bitvectors raw; Spec.integers raw ]
   in
   let entries =
-    List.filter (selected o) (t.entries (Symex.v ~file:t.file (read t.file)))
+    List.filter (selected o) (t.entries (Symex.make ~file:t.file (read t.file)))
   in
   List.concat_map
     (fun (e : Check.entry) ->
       Fmt.pr "%s: %s@." (Filename.basename t.file) e.name;
-      let ctx = Symex.v ~file:t.file (read t.file) in
+      let ctx = Symex.make ~file:t.file (read t.file) in
       let stop =
         Option.map (fun p property _ -> contains p property) o.expect_refuted
       in
@@ -500,7 +500,7 @@ let class_name = function
 let classify_target ~z3 o t =
   let src = read t.file in
   let classify (e : Check.entry) =
-    let ctx = Symex.v ~file:t.file src in
+    let ctx = Symex.make ~file:t.file src in
     ignore (Check.walk ctx e);
     (* An entry that takes any arguments answers its argument checks only:
        the others are those of the entries it calls, classified there. *)
@@ -518,7 +518,7 @@ let classify_target ~z3 o t =
         | Some id when not (String.equal id c.id || String.equal id c.text) ->
             None
         | _ ->
-            let walk () = Symex.v ~file:t.file src in
+            let walk () = Symex.make ~file:t.file src in
             let t0 = Unix.gettimeofday () in
             let cl =
               Check.classify ~z3 ~timeout:o.timeout ~jobs:o.jobs ~walk e c
@@ -534,7 +534,7 @@ let classify_target ~z3 o t =
   let answers (e : Check.entry) = Option.is_some e.spec || e.misuse in
   List.concat_map
     (fun e -> if selected o e && answers e then classify e else [])
-    (t.entries (Symex.v ~file:t.file src))
+    (t.entries (Symex.make ~file:t.file src))
 
 (* The entry's expression on the reference module: its first function
    [Ref.]-qualified. *)
@@ -638,7 +638,7 @@ let () =
                 (not (selected o e))
                 || Option.is_none e.spec
                 ||
-                let ctx = Symex.v ~file:t.file (read t.file) in
+                let ctx = Symex.make ~file:t.file (read t.file) in
                 Symex.load_reference ctx ~file:reference (read reference);
                 let rexpr = reference_expr e in
                 Fmt.pr "%s: %s against %s@." (Filename.basename t.file) e.name
@@ -654,7 +654,7 @@ let () =
                 List.for_all
                   (fun (r : Check.result) -> r.verdict = Check.Proved)
                   results)
-              (t.entries (Symex.v ~file:t.file (read t.file))))
+              (t.entries (Symex.make ~file:t.file (read t.file))))
           targets
       in
       if not ok then exit 1

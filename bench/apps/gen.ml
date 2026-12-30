@@ -15,7 +15,7 @@ let () =
       let rs name ?folds ?reduces c =
         write
           (Filename.concat dir (name ^ ".rs"))
-          (Wire_rust.to_rs (Wire_rust.v ~name ?folds ?reduces c))
+          (Wire_rust.to_rs (Wire_rust.make ~name ?folds ?reduces c))
       in
       rs "space_packet"
         ~reduces:[ Apps_modules.packets_hash ]

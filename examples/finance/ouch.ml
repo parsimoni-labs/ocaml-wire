@@ -60,7 +60,7 @@ type enter_order = {
 }
 
 let enter_order =
-  Codec.v "EnterOrder"
+  Codec.make "EnterOrder"
     (fun message_type order_token side shares stock price time_in_force firm
          display capacity intermarket_sweep minimum_quantity cross_type
          customer_type ->
@@ -82,23 +82,23 @@ let enter_order =
       })
     Codec.
       [
-        ( Field.v "message_type"
+        ( Field.make "message_type"
             (enum "OuchMessageType" (cases [ ("Enter_order", 'O') ]) uint8)
         $ fun r -> r.message_type );
-        ( Field.v "order_token" (byte_array ~size:(int 14)) $ fun r ->
+        ( Field.make "order_token" (byte_array ~size:(int 14)) $ fun r ->
           r.order_token );
-        (Field.v "side" side $ fun r -> r.side);
-        (Field.v "shares" uint32be $ fun r -> r.shares);
-        (Field.v "stock" (byte_array ~size:(int 8)) $ fun r -> r.stock);
-        (Field.v "price" uint32be $ fun r -> r.price);
-        (Field.v "time_in_force" uint32be $ fun r -> r.time_in_force);
-        (Field.v "firm" (byte_array ~size:(int 4)) $ fun r -> r.firm);
-        (Field.v "display" display $ fun r -> r.display);
-        (Field.v "capacity" capacity $ fun r -> r.capacity);
-        (Field.v "intermarket_sweep" yes_no $ fun r -> r.intermarket_sweep);
-        (Field.v "minimum_quantity" uint32be $ fun r -> r.minimum_quantity);
-        (Field.v "cross_type" uint8 $ fun r -> r.cross_type);
-        (Field.v "customer_type" uint8 $ fun r -> r.customer_type);
+        (Field.make "side" side $ fun r -> r.side);
+        (Field.make "shares" uint32be $ fun r -> r.shares);
+        (Field.make "stock" (byte_array ~size:(int 8)) $ fun r -> r.stock);
+        (Field.make "price" uint32be $ fun r -> r.price);
+        (Field.make "time_in_force" uint32be $ fun r -> r.time_in_force);
+        (Field.make "firm" (byte_array ~size:(int 4)) $ fun r -> r.firm);
+        (Field.make "display" display $ fun r -> r.display);
+        (Field.make "capacity" capacity $ fun r -> r.capacity);
+        (Field.make "intermarket_sweep" yes_no $ fun r -> r.intermarket_sweep);
+        (Field.make "minimum_quantity" uint32be $ fun r -> r.minimum_quantity);
+        (Field.make "cross_type" uint8 $ fun r -> r.cross_type);
+        (Field.make "customer_type" uint8 $ fun r -> r.customer_type);
       ]
 
 let size = Codec.min_size enter_order

@@ -603,13 +603,13 @@ let test_keep_bytes_case () =
 let test_der_in_binary_record () =
   let a = Asn1.required "a" Asn1.bool in
   rejects ~msg:"field a holds an ASN.1 component" (fun () ->
-      Codec.v "Bin" Fun.id Codec.[ a $ Fun.id ])
+      Codec.make "Bin" Fun.id Codec.[ a $ Fun.id ])
 
 let test_der_under_binary_wrapper () =
   let a = Asn1.required "a" Asn1.bool in
-  let mapped = Field.v "a" (map ~decode:not ~encode:not (Field.typ a)) in
+  let mapped = Field.make "a" (map ~decode:not ~encode:not (Field.typ a)) in
   rejects ~msg:"field a holds an ASN.1 component" (fun () ->
-      Codec.v "Bin" Fun.id Codec.[ mapped $ Fun.id ])
+      Codec.make "Bin" Fun.id Codec.[ mapped $ Fun.id ])
 
 (* Other refusals of asn1.mli *)
 
@@ -694,7 +694,7 @@ let test_key_time_not_der () =
       Asn1.defined_by "d" ~on:k [ case_int "a/b" ])
 
 let test_sequence_foreign_field () =
-  let f = Field.v "x" uint8 in
+  let f = Field.make "x" uint8 in
   rejects ~msg:"field \"x\" is not an ASN.1 component" (fun () ->
       Asn1.sequence "S" Fun.id Codec.[ f $ Fun.id ])
 
@@ -707,7 +707,7 @@ let test_sequence_repeated_name () =
 let test_field_refined_component () =
   let a = Asn1.required "a" Asn1.bool in
   rejects ~msg:"is an ASN.1 component, which takes no constraint" (fun () ->
-      Field.v "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
+      Field.make "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
 
 let suite =
   ( "asn1_syntax",

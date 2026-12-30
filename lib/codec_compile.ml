@@ -1174,7 +1174,7 @@ let bound_by_record : type a. layout_ctx -> a typ -> a Codec_bind.t option =
  fun ctx t ->
   match t with
   | Single_elem { elem; _ } when not (Codec_bind.sized_by_record elem) -> None
-  | t -> Codec_bind.v (compile_ctx_expr ctx) t
+  | t -> Codec_bind.make (compile_ctx_expr ctx) t
 
 (* An array counted by the record, or a nested element whose element is sized
    by it: [bind] gives the type with the record's sizes in place, which is
@@ -1247,7 +1247,7 @@ let compile_union : type a k r.
     | _ -> off_abs
   in
   let union =
-    Codec_union.v ~compile:(compile_ctx_expr ctx)
+    Codec_union.make ~compile:(compile_ctx_expr ctx)
       ~tag_fn:(compile_ctx_expr ctx on) ~wide:(union_wide_tag ctx on) ~tag_at
       tag branches
   in

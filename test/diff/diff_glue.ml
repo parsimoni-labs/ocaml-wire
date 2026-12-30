@@ -79,7 +79,8 @@ let fold_leaves target c selected =
         List.filter (fun (l : Fold_paths.leaf) -> List.mem l.path paths) all
   in
   Fold_paths.accepted
-    (fun paths -> Wire_ocaml.(v ~target ~folds:[ Wire_gen.fold_paths paths ] c))
+    (fun paths ->
+      Wire_ocaml.(make ~target ~folds:[ Wire_gen.fold_paths paths ] c))
     wanted
 
 type def = { name : string; src : string }
@@ -155,7 +156,7 @@ module Record = struct
         | Elements { name; _ }
         | Cases { name; _ } ->
             name)
-      (Wire_ocaml.Views.v c).members
+      (Wire_ocaml.Views.make c).members
 
   (* The show of a case's body, as {!Diff_ocaml.show} shows the codec's. *)
   let body_show = function
@@ -211,7 +212,7 @@ module Record = struct
           | Wire_ocaml.Views.Cases { name; module_name; arms } ->
               Some (name, (module_name, arms))
           | _ -> None)
-        (Wire_ocaml.Views.v c).members
+        (Wire_ocaml.Views.make c).members
     in
     List.concat
       (List.mapi
@@ -246,11 +247,11 @@ module Record = struct
   let setters c =
     List.map
       (fun (acc, (f : Wire_gen.Plan.field)) -> (f.name, acc))
-      (Wire_gen.Records.settable (Wire_gen.Records.v c).root)
+      (Wire_gen.Records.settable (Wire_gen.Records.make c).root)
 
   type t = { fields : field list; setters : (string * string) list }
 
-  let v c = { fields = fields c; setters = setters c }
+  let make c = { fields = fields c; setters = setters c }
 
   type op = Validate | Decode | Encode | Check | View | Set
 

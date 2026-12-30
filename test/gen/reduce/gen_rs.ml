@@ -45,7 +45,7 @@ type case =
       -> case
 
 let answer (Case c) buf =
-  let r = R.v c.reduction in
+  let r = R.of_reduce c.reduction in
   let reduce =
     match c.places with
     | Back -> View.reduce c.codec c.reduction buf
@@ -189,7 +189,7 @@ let modules =
   Wire_gen.
     [
       ( "checked",
-        v ~name:"checked"
+        make ~name:"checked"
           ~reduces:
             [
               reduce ~name:"stats" Schemas.checked_stats;
@@ -197,7 +197,7 @@ let modules =
             ]
           Schemas.checked );
       ( "lanes",
-        v ~name:"lanes"
+        make ~name:"lanes"
           ~reduces:
             [
               reduce ~name:"stats" Schemas.lanes_stats;
@@ -208,7 +208,7 @@ let modules =
             ]
           Schemas.lanes );
       ( "tm_frame",
-        v ~name:"tm_frame"
+        make ~name:"tm_frame"
           ~reduces:[ reduce ~name:"frame_loss" Space.frame_loss ]
           Space.tm_frame_codec );
     ]

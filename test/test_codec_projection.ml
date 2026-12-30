@@ -83,33 +83,33 @@ let test_array_accepts_fixed_byte_span () =
 type pt = { px : UInt8.t; py : UInt16.t }
 
 let pt_codec =
-  Codec.v "Pt"
+  Codec.make "Pt"
     (fun px py -> { px; py })
     Codec.
       [
-        (Field.v "px" uint8 $ fun r -> r.px);
-        (Field.v "py" uint16be $ fun r -> r.py);
+        (Field.make "px" uint8 $ fun r -> r.px);
+        (Field.make "py" uint16be $ fun r -> r.py);
       ]
 
 type arr_recs = { rtag : UInt8.t; pts : pt list }
 
 let arr_recs_codec =
-  Codec.v "ArrRecs"
+  Codec.make "ArrRecs"
     (fun rtag pts -> { rtag; pts })
     Codec.
       [
-        (Field.v "rtag" uint8 $ fun r -> r.rtag);
-        (Field.v "pts" (array ~len:(int 2) (codec pt_codec)) $ fun r -> r.pts);
+        (Field.make "rtag" uint8 $ fun r -> r.rtag);
+        (Field.make "pts" (array ~len:(int 2) (codec pt_codec)) $ fun r -> r.pts);
       ]
 
 let test_array_record_element () =
   let v =
     {
-      rtag = UInt8.v 9;
+      rtag = UInt8.of_int 9;
       pts =
         [
-          { px = UInt8.v 1; py = UInt16.v 0x0203 };
-          { px = UInt8.v 4; py = UInt16.v 0x0506 };
+          { px = UInt8.of_int 1; py = UInt16.of_int 0x0203 };
+          { px = UInt8.of_int 4; py = UInt16.of_int 0x0506 };
         ];
     }
   in
@@ -145,10 +145,10 @@ let test_nested_reject_bitfield () =
    zero-padded to its size. *)
 let test_nested_over_array () =
   let codec =
-    Codec.v "NestArr" Fun.id
+    Codec.make "NestArr" Fun.id
       Codec.
         [
-          Field.v "xs" (nested ~size:(int 16) (array ~len:(int 2) uint64be))
+          Field.make "xs" (nested ~size:(int 16) (array ~len:(int 2) uint64be))
           $ Fun.id;
         ]
   in
@@ -161,10 +161,10 @@ let test_nested_over_array () =
 
 let test_nested_at_most_over_array () =
   let codec =
-    Codec.v "NestAtmArr" Fun.id
+    Codec.make "NestAtmArr" Fun.id
       Codec.
         [
-          Field.v "xs"
+          Field.make "xs"
             (nested_at_most ~size:(int 16)
                (array_seq Wire.Private.Types.seq_list ~len:(int 2) uint64be))
           $ Fun.id;
@@ -179,7 +179,7 @@ let test_nested_at_most_over_array () =
 
 let test_nested_exact_region () =
   let make name typ =
-    Codec.v name Fun.id Codec.[ Field.v "value" typ $ Fun.id ]
+    Codec.make name Fun.id Codec.[ Field.make "value" typ $ Fun.id ]
   in
   let exact = make "NestedExact" (nested ~size:(int 4) zeroterm) in
   let at_most = make "NestedAtMost" (nested_at_most ~size:(int 4) zeroterm) in
@@ -209,16 +209,16 @@ let nest_case_codec =
   let ct =
     casetype "NcT" uint8
       [
-        case ~index:(UInt8.v 1)
+        case ~index:(UInt8.of_int 1)
           (nested ~size:(int 4) int32be)
           ~inject:(fun v -> N v)
           ~project:(function N v -> Some v | _ -> None);
-        case ~index:(UInt8.v 2) uint8
+        case ~index:(UInt8.of_int 2) uint8
           ~inject:(fun v -> U v)
           ~project:(function U v -> Some v | _ -> None);
       ]
   in
-  Codec.v "Nc" Fun.id Codec.[ Field.v "b" ct $ Fun.id ]
+  Codec.make "Nc" Fun.id Codec.[ Field.make "b" ct $ Fun.id ]
 
 let test_casetype_nested_case_body () =
   List.iter
@@ -228,23 +228,23 @@ let test_casetype_nested_case_body () =
       Alcotest.(check bool)
         "roundtrip" true
         (decode_ok (Codec.decode nest_case_codec buf ~off:0) = v))
-    [ N (SInt32.v 12345); U (UInt8.v 7) ]
+    [ N (SInt32.of_int 12345); U (UInt8.of_int 7) ]
 
 (* [Field.repeat] of a fixed-size [byte_array]: a list of 4-byte chunks within
    a byte budget. *)
 type rep_chunks = { rn : UInt16.t; chunks : string list }
 
 let rep_chunks_codec =
-  let f_n = Field.v "n" uint16be in
+  let f_n = Field.make "n" uint16be in
   let f_chunks =
     Field.repeat "chunks" ~size:(Field.ref f_n) (byte_array ~size:(int 4))
   in
-  Codec.v "RepChunks"
+  Codec.make "RepChunks"
     (fun rn chunks -> { rn; chunks })
     Codec.[ (f_n $ fun r -> r.rn); (f_chunks $ fun r -> r.chunks) ]
 
 let test_repeat_byte_array_element () =
-  let v = { rn = UInt16.v 8; chunks = [ "aaaa"; "bbbb" ] } in
+  let v = { rn = UInt16.of_int 8; chunks = [ "aaaa"; "bbbb" ] } in
   let sz = Codec.size rep_chunks_codec v in
   Alcotest.(check int) "wire size" 10 sz;
   let buf = Bytes.create sz in
@@ -311,15 +311,15 @@ let test_repeat_rejects_zero_width_span () =
    element, since the first element would take everything. *)
 let test_repeat_rejects_greedy_tail_codec () =
   let greedy =
-    Codec.v "GreedyTail"
+    Codec.make "GreedyTail"
       (fun a b -> (a, b))
-      Codec.[ Field.v "n" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+      Codec.[ Field.make "n" uint8 $ fst; Field.make "rest" all_bytes $ snd ]
   in
   Alcotest.(check bool)
     "repeat over codec ending in all_bytes rejected" true
     (repeat_rejects (codec greedy));
   let plain =
-    Codec.v "Plain" (fun a -> a) Codec.[ Field.v "n" uint8 $ Fun.id ]
+    Codec.make "Plain" (fun a -> a) Codec.[ Field.make "n" uint8 $ Fun.id ]
   in
   Alcotest.(check bool)
     "repeat over a non-greedy codec allowed" false
@@ -364,16 +364,16 @@ let test_array_reject_nonprojectable_element () =
    of byte spans only may consume none and is refused; one fixed-size field is
    enough. *)
 let lone_byte_codec =
-  Codec.v "LoneBytes" Fun.id
-    Codec.[ Field.v "blob" (byte_array ~size:(int 4)) $ Fun.id ]
+  Codec.make "LoneBytes" Fun.id
+    Codec.[ Field.make "blob" (byte_array ~size:(int 4)) $ Fun.id ]
 
 let scalar_bearing_codec =
-  Codec.v "Anchored"
+  Codec.make "Anchored"
     (fun a b -> (a, b))
     Codec.
       [
-        Field.v "tag" uint8 $ fst;
-        Field.v "blob" (byte_array ~size:(int 3)) $ snd;
+        Field.make "tag" uint8 $ fst;
+        Field.make "blob" (byte_array ~size:(int 3)) $ snd;
       ]
 
 let test_array_repeat_reject_non_nz_codec () =
@@ -393,7 +393,8 @@ let test_array_repeat_reject_non_nz_codec () =
 let projects c =
   match render_3d c with _ -> true | exception Invalid_argument _ -> false
 
-let arr_field elem = Codec.v "Arr" Fun.id Codec.[ Field.v "x" elem $ Fun.id ]
+let arr_field elem =
+  Codec.make "Arr" Fun.id Codec.[ Field.make "x" elem $ Fun.id ]
 
 (* An [array] of floats or signed integers builds, round-trips and projects to
    3D. *)
@@ -443,7 +444,9 @@ let test_casetype_reject_greedy_case_body () =
   let build inner =
     casetype "Greedy" uint8
       [
-        case ~index:(UInt8.v 1) inner ~inject:(fun s -> s) ~project:Option.some;
+        case ~index:(UInt8.of_int 1) inner
+          ~inject:(fun s -> s)
+          ~project:Option.some;
       ]
   in
   Alcotest.(check bool)
@@ -458,21 +461,21 @@ let test_greedy_not_last_rejected () =
   Alcotest.(check bool)
     "all_zeros before another field rejected" true
     (raises_invalid (fun () ->
-         Codec.v "GnlA"
+         Codec.make "GnlA"
            (fun a b -> (a, b))
-           Codec.[ Field.v "z" all_zeros $ fst; Field.v "n" uint8 $ snd ]));
+           Codec.[ Field.make "z" all_zeros $ fst; Field.make "n" uint8 $ snd ]));
   Alcotest.(check bool)
     "all_bytes before another field rejected" true
     (raises_invalid (fun () ->
-         Codec.v "GnlB"
+         Codec.make "GnlB"
            (fun a b -> (a, b))
-           Codec.[ Field.v "b" all_bytes $ fst; Field.v "n" uint8 $ snd ]));
+           Codec.[ Field.make "b" all_bytes $ fst; Field.make "n" uint8 $ snd ]));
   let c =
-    Codec.v "GnlOk"
+    Codec.make "GnlOk"
       (fun a b -> (a, b))
-      Codec.[ Field.v "n" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+      Codec.[ Field.make "n" uint8 $ fst; Field.make "rest" all_bytes $ snd ]
   in
-  let v = (UInt8.v 5, "tail") in
+  let v = (UInt8.of_int 5, "tail") in
   let buf = Bytes.create (Codec.size c v) in
   Codec.encode c v buf ~off:0;
   Alcotest.(check bool)
@@ -484,15 +487,15 @@ let test_greedy_not_last_rejected () =
    anywhere but last. *)
 let test_casetype_greedy_case_not_last_rejected () =
   let greedy =
-    Codec.v "G" (fun z -> z) Codec.[ Field.v "z" all_zeros $ Fun.id ]
+    Codec.make "G" (fun z -> z) Codec.[ Field.make "z" all_zeros $ Fun.id ]
   in
   let ct =
     casetype "CtG" uint8
       [
-        case ~index:(UInt8.v 1) uint8
+        case ~index:(UInt8.of_int 1) uint8
           ~inject:(fun v -> `U v)
           ~project:(function `U v -> Some v | _ -> None);
-        case ~index:(UInt8.v 2) (codec greedy)
+        case ~index:(UInt8.of_int 2) (codec greedy)
           ~inject:(fun v -> `G v)
           ~project:(function `G v -> Some v | _ -> None);
       ]
@@ -500,28 +503,28 @@ let test_casetype_greedy_case_not_last_rejected () =
   Alcotest.(check bool)
     "casetype with greedy case body before another field rejected" true
     (raises_invalid (fun () ->
-         Codec.v "Outer"
+         Codec.make "Outer"
            (fun c t -> (c, t))
-           Codec.[ Field.v "ct" ct $ fst; Field.v "tail" uint8 $ snd ]));
+           Codec.[ Field.make "ct" ct $ fst; Field.make "tail" uint8 $ snd ]));
   Alcotest.(check bool)
     "casetype with greedy case body as last field accepted" false
     (raises_invalid (fun () ->
-         Codec.v "OuterOk" Fun.id Codec.[ Field.v "ct" ct $ Fun.id ]))
+         Codec.make "OuterOk" Fun.id Codec.[ Field.make "ct" ct $ Fun.id ]))
 
 (* The same with a field before the greedy tail of the case body. *)
 let test_casetype_wrapped_greedy_not_last_rejected () =
   let body =
-    Codec.v "GreedyCaseBody"
+    Codec.make "GreedyCaseBody"
       (fun n z -> (n, z))
-      Codec.[ Field.v "n" uint8 $ fst; Field.v "z" all_zeros $ snd ]
+      Codec.[ Field.make "n" uint8 $ fst; Field.make "z" all_zeros $ snd ]
   in
   let payload =
     casetype "GreedyCase" uint8
       [
-        case ~index:(UInt8.v 1) (codec body)
+        case ~index:(UInt8.of_int 1) (codec body)
           ~inject:(fun v -> `Greedy v)
           ~project:(function `Greedy v -> Some v | _ -> None);
-        case ~index:(UInt8.v 2) uint8
+        case ~index:(UInt8.of_int 2) uint8
           ~inject:(fun v -> `Byte v)
           ~project:(function `Byte v -> Some v | _ -> None);
       ]
@@ -529,29 +532,29 @@ let test_casetype_wrapped_greedy_not_last_rejected () =
   Alcotest.(check bool)
     "casetype with wrapped greedy case can be last" false
     (raises_invalid (fun () ->
-         Codec.v "WrappedGreedyLast"
+         Codec.make "WrappedGreedyLast"
            (fun n p -> (n, p))
-           Codec.[ Field.v "n" uint8 $ fst; Field.v "p" payload $ snd ]));
+           Codec.[ Field.make "n" uint8 $ fst; Field.make "p" payload $ snd ]));
   Alcotest.(check bool)
     "casetype with wrapped greedy case before another field rejected" true
     (raises_invalid (fun () ->
-         Codec.v "WrappedGreedyNotLast"
+         Codec.make "WrappedGreedyNotLast"
            (fun p tail -> (p, tail))
-           Codec.[ Field.v "p" payload $ fst; Field.v "tail" uint8 $ snd ]))
+           Codec.[ Field.make "p" payload $ fst; Field.make "tail" uint8 $ snd ]))
 
 let test_optional_greedy_not_last_rejected () =
   let greedy =
-    Codec.v "GreedyOptionalBody"
+    Codec.make "GreedyOptionalBody"
       (fun n z -> (n, z))
-      Codec.[ Field.v "n" uint8 $ fst; Field.v "z" all_zeros $ snd ]
+      Codec.[ Field.make "n" uint8 $ fst; Field.make "z" all_zeros $ snd ]
   in
   let check_rejected label field =
     Alcotest.(check bool)
       label true
       (raises_invalid (fun () ->
-           Codec.v "OptionalGreedyNotLast"
+           Codec.make "OptionalGreedyNotLast"
              (fun body tail -> (body, tail))
-             Codec.[ field $ fst; Field.v "tail" uint8 $ snd ]))
+             Codec.[ field $ fst; Field.make "tail" uint8 $ snd ]))
   in
   check_rejected "present optional greedy body before tail rejected"
     (Field.optional "body" ~present:(Expr.bool true) (codec greedy));
@@ -563,13 +566,13 @@ let test_optional_greedy_not_last_rejected () =
   Alcotest.(check bool)
     "statically absent optional greedy body before tail accepted" false
     (raises_invalid (fun () ->
-         Codec.v "AbsentOptionalGreedy"
+         Codec.make "AbsentOptionalGreedy"
            (fun body tail -> (body, tail))
            Codec.
              [
                Field.optional "body" ~present:(Expr.bool false) (codec greedy)
                $ fst;
-               Field.v "tail" uint8 $ snd;
+               Field.make "tail" uint8 $ snd;
              ]))
 
 (* [uint] takes 1 to 7 bytes; another literal size is refused when built. *)
@@ -648,7 +651,7 @@ let test_casetype_reject_unprojectable_tag () =
   Alcotest.(check bool)
     "big-endian enum tag rejected" true
     (raises_invalid (fun () ->
-         one_case ~index:(UInt16.v 1)
+         one_case ~index:(UInt16.of_int 1)
            (enum "TagBe" [ ("A", 0); ("B", 1) ] uint16be)));
   Alcotest.(check bool)
     "an index the native int does not hold accepted" false
@@ -662,7 +665,8 @@ let test_casetype_reject_unprojectable_tag () =
   Alcotest.(check bool)
     "little-endian enum tag accepted" false
     (raises_invalid (fun () ->
-         one_case ~index:(UInt8.v 1) (enum "TagLe" [ ("A", 0); ("B", 1) ] uint8)))
+         one_case ~index:(UInt8.of_int 1)
+           (enum "TagLe" [ ("A", 0); ("B", 1) ] uint8)))
 
 (* Wire reads an unsigned or a 64-bit integer as unsigned, as 3D does, so an
    enum over one names no negative value: one that does is refused when built.
@@ -683,8 +687,8 @@ let test_enum_negative_case () =
    and an equality is not. *)
 let test_wide_constraint_rejected () =
   let one typ f () =
-    Codec.v "Wide" Fun.id
-      Codec.[ Field.v "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
+    Codec.make "Wide" Fun.id
+      Codec.[ Field.make "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
   check "uint64 v + 1 refused" true
@@ -694,14 +698,14 @@ let test_wide_constraint_rejected () =
   check "uint32 v + 1 accepted" false
     (one uint32be Expr.(fun v -> v + int 1 <= int 5));
   check "uint64 v <= 5 accepted" false (one uint64be Expr.(fun v -> v <= int 5));
-  let a = Field.v "a" uint8 in
+  let a = Field.make "a" uint8 in
   check "uint64 v + a refused" true (fun () ->
-      Codec.v "WideCross"
+      Codec.make "WideCross"
         (fun a v -> (a, v))
         Codec.
           [
             a $ fst;
-            Field.v "v" uint64be ~where:(fun v ->
+            Field.make "v" uint64be ~where:(fun v ->
                 Expr.(Field.ref v + Field.ref a <= int 5))
             $ snd;
           ]);
@@ -709,22 +713,22 @@ let test_wide_constraint_rejected () =
   check "int64 v = 5 accepted" false (one int64be Expr.(fun v -> v = int 5));
   check "int64 ordering in where refused" true (fun () ->
       let s =
-        Field.v "s" int64be ~where:(fun s -> Expr.(Field.ref s >= int 0))
+        Field.make "s" int64be ~where:(fun s -> Expr.(Field.ref s >= int 0))
       in
-      Codec.v "WideWhere" Fun.id Codec.[ s $ Fun.id ])
+      Codec.make "WideWhere" Fun.id Codec.[ s $ Fun.id ])
 
 (* 3D reads a signed field as its unsigned bit pattern, so [a < v] with
    [a = -1] would hold in OCaml and fail in the C. A comparison with a literal
    projects in two's-complement form; any other is refused when built. *)
 let test_signed_cross_constraint () =
   let cross typ f () =
-    let a = Field.v "a" typ in
-    Codec.v "SignedCross"
+    let a = Field.make "a" typ in
+    Codec.make "SignedCross"
       (fun a v -> (a, v))
       Codec.
         [
           a $ fst;
-          Field.v "v" uint8 ~where:(fun v -> f (Field.ref a) (Field.ref v))
+          Field.make "v" uint8 ~where:(fun v -> f (Field.ref a) (Field.ref v))
           $ snd;
         ]
   in
@@ -740,11 +744,11 @@ let test_signed_cross_constraint () =
   check "int64 a = 5 accepted" false (cross int64be Expr.(fun a _ -> a = int 5));
   check "int8 a < 5 accepted" false (cross int8 Expr.(fun a _ -> a < int 5));
   check "int8 ordering against a field in where refused" true (fun () ->
-      let a = Field.v "a" int8 in
+      let a = Field.make "a" int8 in
       let b =
-        Field.v "b" uint8 ~where:(fun b -> Expr.(Field.ref a < Field.ref b))
+        Field.make "b" uint8 ~where:(fun b -> Expr.(Field.ref a < Field.ref b))
       in
-      Codec.v "SignedWhere" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]);
+      Codec.make "SignedWhere" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]);
   let c = cross int8 Expr.(fun a _ -> a < int 5) () in
   let frame a =
     let b = Bytes.make 2 '\000' in
@@ -769,10 +773,10 @@ let test_signed_cross_constraint () =
    between literals projects. *)
 let test_wide_size_rejected () =
   let sized typ mk () =
-    let n = Field.v "n" typ in
-    Codec.v "WideSize"
+    let n = Field.make "n" typ in
+    Codec.make "WideSize"
       (fun n d -> (n, d))
-      Codec.[ n $ fst; Field.v "d" (mk (Field.ref n)) $ snd ]
+      Codec.[ n $ fst; Field.make "d" (mk (Field.ref n)) $ snd ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
   let bytes size = byte_array ~size in
@@ -796,8 +800,8 @@ let test_wide_size_rejected () =
    is widened, and constant arithmetic folds. *)
 let test_field_sub_mul_rejected () =
   let one typ f () =
-    Codec.v "SubMul" Fun.id
-      Codec.[ Field.v "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
+    Codec.make "SubMul" Fun.id
+      Codec.[ Field.make "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
   check "uint8 v - 1 refused" true

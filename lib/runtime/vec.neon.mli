@@ -57,8 +57,8 @@ external shift_left : (int[@untagged]) -> (t[@unboxed]) -> (t[@unboxed]) @@ port
 [@@noalloc] [@@builtin]
 (** [shift_left n a] shifts each lane of [a] left by the constant [n]. *)
 
-val v : int -> t @@ portable
-(** [v n] has [n] in every lane, modulo [2{^32}]. *)
+val splat : int -> t @@ portable
+(** [splat n] has [n] in every lane, modulo [2{^32}]. *)
 
 val v4 : int -> int -> int -> int -> t @@ portable
 (** [v4 a b c d] has [a] to [d] in lanes 0 to 3. *)
@@ -113,8 +113,8 @@ val gather : bytes @ local -> int -> int -> t @@ portable
     the [k]-th record. The bitwise operations above, {!is_all_zero} and
     {!lognot} work on any lanes. *)
 
-val v8 : int -> t @@ portable
-(** [v8 n] has [n] in every byte lane, modulo [2{^8}]. *)
+val splat8 : int -> t @@ portable
+(** [splat8 n] has [n] in every byte lane, modulo [2{^8}]. *)
 
 val gather8 : bytes @ local -> int -> int -> t @@ portable
 (** [gather8 buf off stride] has in byte lane [k] the byte of [buf] at

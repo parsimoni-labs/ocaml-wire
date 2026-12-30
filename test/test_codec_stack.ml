@@ -22,26 +22,30 @@ module Packet_stack = struct
   }
 
   let data_offset =
-    Field.v "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
+    Field.make "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
         Expr.(Field.ref x >= int 5))
 
-  let tcp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
-  let tcp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
-  let tcp_seq = Codec.(Field.v "seq" uint32be $ fun r -> r.seq)
-  let tcp_ack = Codec.(Field.v "ack" uint32be $ fun r -> r.ack)
+  let tcp_src_port =
+    Codec.(Field.make "src_port" uint16be $ fun r -> r.src_port)
+
+  let tcp_dst_port =
+    Codec.(Field.make "dst_port" uint16be $ fun r -> r.dst_port)
+
+  let tcp_seq = Codec.(Field.make "seq" uint32be $ fun r -> r.seq)
+  let tcp_ack = Codec.(Field.make "ack" uint32be $ fun r -> r.ack)
   let tcp_data_offset = Codec.(data_offset $ fun r -> r.data_offset)
 
   let tcp_flags =
-    Codec.(Field.v "flags" (bits ~width:9 U16be) $ fun r -> r.flags)
+    Codec.(Field.make "flags" (bits ~width:9 U16be) $ fun r -> r.flags)
 
   let tcp_options =
     Codec.(
-      Field.v "options"
+      Field.make "options"
         (byte_slice ~size:Expr.((Field.ref data_offset lsl int 2) - int 20))
       $ fun r -> r.options)
 
   let tcp =
-    Codec.v "StackTCP"
+    Codec.make "StackTCP"
       (fun src_port dst_port seq ack data_offset reserved flags window checksum
            urgent options ->
         {
@@ -64,11 +68,11 @@ module Packet_stack = struct
           tcp_seq;
           tcp_ack;
           tcp_data_offset;
-          (Field.v "reserved" (bits ~width:3 U16be) $ fun r -> r.reserved);
+          (Field.make "reserved" (bits ~width:3 U16be) $ fun r -> r.reserved);
           tcp_flags;
-          (Field.v "window" uint16be $ fun r -> r.window);
-          (Field.v "checksum" uint16be $ fun r -> r.checksum);
-          (Field.v "urgent" uint16be $ fun r -> r.urgent);
+          (Field.make "window" uint16be $ fun r -> r.window);
+          (Field.make "checksum" uint16be $ fun r -> r.checksum);
+          (Field.make "urgent" uint16be $ fun r -> r.urgent);
           tcp_options;
         ]
 
@@ -81,26 +85,29 @@ module Packet_stack = struct
   }
 
   let udp_length =
-    Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
+    Field.make "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
 
-  let udp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
+  let udp_src_port =
+    Codec.(Field.make "src_port" uint16be $ fun r -> r.src_port)
+
   let udp_length_f = Codec.(udp_length $ fun r -> r.length)
 
   let udp_payload =
     Codec.(
-      Field.v "payload" (byte_slice ~size:Expr.(Field.ref udp_length - int 8))
+      Field.make "payload"
+        (byte_slice ~size:Expr.(Field.ref udp_length - int 8))
       $ fun r -> r.payload)
 
   let udp =
-    Codec.v "StackUDP"
+    Codec.make "StackUDP"
       (fun src_port dst_port length checksum payload ->
         { src_port; dst_port; length; checksum; payload })
       Codec.
         [
           udp_src_port;
-          (Field.v "dst_port" uint16be $ fun r -> r.dst_port);
+          (Field.make "dst_port" uint16be $ fun r -> r.dst_port);
           udp_length_f;
-          (Field.v "checksum" uint16be $ fun r -> r.checksum);
+          (Field.make "checksum" uint16be $ fun r -> r.checksum);
           udp_payload;
         ]
 
@@ -125,16 +132,16 @@ module Packet_stack = struct
   }
 
   let ihl =
-    Field.v "ihl" (bits ~width:4 U8) ~where:(fun x ->
+    Field.make "ihl" (bits ~width:4 U8) ~where:(fun x ->
         Expr.(Field.ref x >= int 5))
 
   let total_length =
-    Field.v "total_length" uint16be ~where:(fun x ->
+    Field.make "total_length" uint16be ~where:(fun x ->
         Expr.(Field.ref x >= Field.ref ihl lsl int 2))
 
-  let flags = Field.v "flags" (bits ~width:3 U16be)
-  let fragment_offset = Field.v "fragment_offset" (bits ~width:13 U16be)
-  let protocol = Field.v "protocol" uint8
+  let flags = Field.make "flags" (bits ~width:3 U16be)
+  let fragment_offset = Field.make "fragment_offset" (bits ~width:13 U16be)
+  let protocol = Field.make "protocol" uint8
   let payload_size = Expr.(Field.ref total_length - (Field.ref ihl lsl int 2))
 
   let unfragmented =
@@ -167,13 +174,13 @@ module Packet_stack = struct
     }
 
   let ipv4_total_length = Codec.(total_length $ fun r -> r.total_length)
-  let ipv4_ttl = Codec.(Field.v "ttl" uint8 $ fun r -> r.ttl)
+  let ipv4_ttl = Codec.(Field.make "ttl" uint8 $ fun r -> r.ttl)
   let ipv4_protocol = Codec.(protocol $ fun r -> r.protocol)
-  let ipv4_src = Codec.(Field.v "src" uint32be $ fun r -> r.src)
+  let ipv4_src = Codec.(Field.make "src" uint32be $ fun r -> r.src)
 
   let ipv4_options =
     Codec.(
-      Field.v "options"
+      Field.make "options"
         (byte_slice ~size:Expr.((Field.ref ihl lsl int 2) - int 20))
       $ fun r -> r.options)
 
@@ -190,24 +197,24 @@ module Packet_stack = struct
       $ fun r -> r.udp)
 
   let ipv4 =
-    Codec.v "StackIPv4" ipv4_of_fields
+    Codec.make "StackIPv4" ipv4_of_fields
       Codec.
         [
-          ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+          ( Field.make "version" (bits ~width:4 U8) ~where:(fun x ->
                 Expr.(Field.ref x = int 4))
           $ fun r -> r.version );
           (ihl $ fun r -> r.ihl);
-          (Field.v "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
-          (Field.v "ecn" (bits ~width:2 U8) $ fun r -> r.ecn);
+          (Field.make "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
+          (Field.make "ecn" (bits ~width:2 U8) $ fun r -> r.ecn);
           ipv4_total_length;
-          (Field.v "identification" uint16be $ fun r -> r.identification);
+          (Field.make "identification" uint16be $ fun r -> r.identification);
           (flags $ fun r -> r.flags);
           (fragment_offset $ fun r -> r.fragment_offset);
           ipv4_ttl;
           ipv4_protocol;
-          (Field.v "checksum" uint16be $ fun r -> r.checksum);
+          (Field.make "checksum" uint16be $ fun r -> r.checksum);
           ipv4_src;
-          (Field.v "dst" uint32be $ fun r -> r.dst);
+          (Field.make "dst" uint32be $ fun r -> r.dst);
           ipv4_options;
           ipv4_tcp;
           ipv4_udp;
@@ -224,10 +231,10 @@ module Packet_stack = struct
     ipv4 : ipv4 option;
   }
 
-  let ether_type = Field.v "ether_type" uint16be
+  let ether_type = Field.make "ether_type" uint16be
 
   let eth_src =
-    Codec.(Field.v "src" (byte_slice ~size:(int 6)) $ fun r -> r.src)
+    Codec.(Field.make "src" (byte_slice ~size:(int 6)) $ fun r -> r.src)
 
   let eth_ether_type = Codec.(ether_type $ fun r -> r.ether_type)
 
@@ -239,11 +246,11 @@ module Packet_stack = struct
       $ fun r -> r.ipv4)
 
   let codec =
-    Codec.v "EthernetStack"
+    Codec.make "EthernetStack"
       (fun dst src ether_type ipv4 -> { dst; src; ether_type; ipv4 })
       Codec.
         [
-          (Field.v "dst" (byte_slice ~size:(int 6)) $ fun r -> r.dst);
+          (Field.make "dst" (byte_slice ~size:(int 6)) $ fun r -> r.dst);
           eth_src;
           eth_ether_type;
           eth_ipv4;
@@ -368,10 +375,11 @@ let stack_answer show f =
 let stack_slot = Param.input "stack_slot" uint8
 
 let stack_frame span name =
-  Codec.v name Fun.id
+  Codec.make name Fun.id
     Codec.
       [
-        Field.v "packet" (nested_at_most ~size:span (codec Packet_stack.codec))
+        Field.make "packet"
+          (nested_at_most ~size:span (codec Packet_stack.codec))
         $ Fun.id;
       ]
 
@@ -381,7 +389,9 @@ let stack_frame span name =
 let stack_answers =
   let frame = stack_frame (int 64) "StackFrame" in
   let param_frame = stack_frame (Param.expr stack_slot) "StackParamFrame" in
-  let env () = Codec.env param_frame |> Param.bind stack_slot (UInt8.v 64) in
+  let env () =
+    Codec.env param_frame |> Param.bind stack_slot (UInt8.of_int 64)
+  in
   let unit () = "" in
   fun input ->
     let shifted = Bytes.cat (Bytes.of_string "\xee\xee") input in
@@ -463,9 +473,10 @@ let test_stack_views () =
   let module P = Packet_stack in
   let packet =
     Codec.(
-      Field.v "packet" (nested_at_most ~size:(int 64) (codec P.codec)) $ Fun.id)
+      Field.make "packet" (nested_at_most ~size:(int 64) (codec P.codec))
+      $ Fun.id)
   in
-  let frame = Codec.v "StackViewFrame" Fun.id [ packet ] in
+  let frame = Codec.make "StackViewFrame" Fun.id [ packet ] in
   let in_frame = Codec.layer packet in
   let ip = Codec.opt_layer P.eth_ipv4 in
   let tcp = Codec.opt_layer P.ipv4_tcp in
@@ -546,10 +557,11 @@ let test_stack_views () =
     match f () with _ -> false | exception Invalid_argument _ -> true
   in
   let other =
-    Codec.v "OtherStack"
+    Codec.make "OtherStack"
       (fun ether_type : P.t ->
         { dst = Slice.eod; src = Slice.eod; ether_type; ipv4 = None })
-      Codec.[ (Field.v "ether_type" uint16be $ fun (r : P.t) -> r.ether_type) ]
+      Codec.
+        [ (Field.make "ether_type" uint16be $ fun (r : P.t) -> r.ether_type) ]
   in
   Alcotest.(check bool)
     "a field of another codec" true
@@ -565,15 +577,16 @@ let test_stack_views () =
    where the fixed fields before it end, not at the record's minimum size, and
    answers as the general decode does on every input. *)
 let test_walk_trailer () =
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let c =
-    Codec.v "Trailer"
+    Codec.make "Trailer"
       (fun l s t -> (l, s, t))
       Codec.
         [
           (len $ fun (l, _, _) -> l);
-          (Field.v "s" (byte_array ~size:(Field.ref len)) $ fun (_, s, _) -> s);
-          (Field.v "t" (byte_array ~size:(int 2)) $ fun (_, _, t) -> t);
+          ( Field.make "s" (byte_array ~size:(Field.ref len)) $ fun (_, s, _) ->
+            s );
+          (Field.make "t" (byte_array ~size:(int 2)) $ fun (_, _, t) -> t);
         ]
   in
   Alcotest.(check bool)
@@ -600,10 +613,10 @@ let test_walk_trailer () =
    walked between the gate and its reuse: the walk answers as the general
    decode does on every input. *)
 let test_walk_shared_gates () =
-  let flag = Field.v "flag" uint8 in
+  let flag = Field.make "flag" uint8 in
   let on = Expr.(Field.ref flag = int 1) in
   let inner =
-    Codec.v "Inner"
+    Codec.make "Inner"
       (fun f a b -> (f, a, b))
       Codec.
         [
@@ -614,10 +627,10 @@ let test_walk_shared_gates () =
           $ fun (_, _, b) -> b );
         ]
   in
-  let k = Field.v "k" uint8 in
+  let k = Field.make "k" uint8 in
   let one = Expr.(Field.ref k = int 1) in
   let c =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun k x y -> (k, x, y))
       Codec.
         [
@@ -701,32 +714,35 @@ let test_region_bounds_nested () =
    that measure themselves, present or absent: it reads the fields [decode]
    gives, and an absent one is refused. *)
 let test_enter_past_regions () =
-  let k = Field.v "k" uint8 in
-  let k_f = Codec.(k $ fun k -> UInt8.v k) in
+  let k = Field.make "k" uint8 in
+  let k_f = Codec.(k $ fun k -> UInt8.of_int k) in
   let inner =
-    Codec.v "Inner"
+    Codec.make "Inner"
       (fun k _ -> UInt8.to_int k)
       Codec.
         [
-          (k $ fun k -> UInt8.v k);
-          (Field.v "body" (byte_slice ~size:(Field.ref k)) $ fun _ -> Slice.eod);
+          (k $ fun k -> UInt8.of_int k);
+          ( Field.make "body" (byte_slice ~size:(Field.ref k)) $ fun _ ->
+            Slice.eod );
         ]
   in
-  let g = Field.v "g" uint8 and r = Field.v "r" uint8 in
+  let g = Field.make "g" uint8 and r = Field.make "r" uint8 in
   let bit n = Expr.(Field.ref g land int n = int n) in
   let a =
     Codec.(
       Field.optional "a" ~present:(bit 1)
         (nested_at_most ~size:(Field.ref r) (codec inner))
       $ fun (_, _, a, _, _, _, _) -> a)
-  and b = Codec.(Field.v "b" (codec inner) $ fun (_, _, _, b, _, _, _) -> b)
+  and b = Codec.(Field.make "b" (codec inner) $ fun (_, _, _, b, _, _, _) -> b)
   and c =
     Codec.(
       Field.optional "c" ~present:(bit 2) (codec inner)
       $ fun (_, _, _, _, _, c, _) -> c)
-  and d = Codec.(Field.v "d" (codec inner) $ fun (_, _, _, _, _, _, d) -> d) in
+  and d =
+    Codec.(Field.make "d" (codec inner) $ fun (_, _, _, _, _, _, d) -> d)
+  in
   let outer =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun g r a b _ c d -> (g, r, a, b, (), c, d))
       Codec.
         [
@@ -734,7 +750,7 @@ let test_enter_past_regions () =
           (r $ fun (_, r, _, _, _, _, _) -> r);
           a;
           b;
-          (Field.v "s" (byte_slice ~size:(Field.ref r)) $ fun _ -> Slice.eod);
+          (Field.make "s" (byte_slice ~size:(Field.ref r)) $ fun _ -> Slice.eod);
           c;
           d;
         ]
@@ -788,16 +804,16 @@ let test_enter_past_regions () =
 (* A field after a span has no constant place: a view locates it from the
    record's bytes and reads what [decode] reads. *)
 let test_view_field_after_a_span () =
-  let len = Field.v "len" uint8 in
-  let tail = Codec.(Field.v "tail" uint8 $ fun (_, _, t) -> t) in
+  let len = Field.make "len" uint8 in
+  let tail = Codec.(Field.make "tail" uint8 $ fun (_, _, t) -> t) in
   let c =
-    Codec.v "AfterSpan"
+    Codec.make "AfterSpan"
       (fun len body tail -> (len, body, tail))
       Codec.
         [
           (len $ fun (l, _, _) -> l);
-          ( Field.v "body" (byte_array ~size:(Field.ref len)) $ fun (_, b, _) ->
-            b );
+          ( Field.make "body" (byte_array ~size:(Field.ref len))
+          $ fun (_, b, _) -> b );
           tail;
         ]
   in

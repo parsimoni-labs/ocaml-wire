@@ -944,7 +944,7 @@ let guard_subtraction_sizes fields =
 
 (* A struct's fields as 3D checks them, each with the environment its
    expressions are typed in, and its [where] once the fields it names have
-   taken it: what [pp_struct] prints and what [Codec.v] refuses. *)
+   taken it: what [pp_struct] prints and what [Codec.make] refuses. *)
 let field_envs ?(params = []) where fields =
   let fields = reorder_bit_groups_for_3d fields in
   let where, fields = lower_where_to_field_constraint where fields in

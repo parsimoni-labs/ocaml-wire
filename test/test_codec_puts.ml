@@ -29,14 +29,14 @@ let refused codec x ~size =
    for its field is refused before any byte is written. *)
 let test_word_encode () =
   let open Codec in
-  let a = Field.v "a" (bits ~width:3 U32be) $ fun (a, _, _, _, _, _) -> a in
-  let b = Field.v "b" (bits ~width:29 U32be) $ fun (_, b, _, _, _, _) -> b in
-  let c = Field.v "c" int8 $ fun (_, _, c, _, _, _) -> c in
-  let d = Field.v "d" (bits ~width:4 U8) $ fun (_, _, _, d, _, _) -> d in
-  let e = Field.v "e" (bits ~width:4 U8) $ fun (_, _, _, _, e, _) -> e in
-  let f = Field.v "f" int8 $ fun (_, _, _, _, _, f) -> f in
+  let a = Field.make "a" (bits ~width:3 U32be) $ fun (a, _, _, _, _, _) -> a in
+  let b = Field.make "b" (bits ~width:29 U32be) $ fun (_, b, _, _, _, _) -> b in
+  let c = Field.make "c" int8 $ fun (_, _, c, _, _, _) -> c in
+  let d = Field.make "d" (bits ~width:4 U8) $ fun (_, _, _, d, _, _) -> d in
+  let e = Field.make "e" (bits ~width:4 U8) $ fun (_, _, _, _, e, _) -> e in
+  let f = Field.make "f" int8 $ fun (_, _, _, _, _, f) -> f in
   let codec =
-    v "Word7" (fun a b c d e f -> (a, b, c, d, e, f)) [ a; b; c; d; e; f ]
+    make "Word7" (fun a b c d e f -> (a, b, c, d, e, f)) [ a; b; c; d; e; f ]
   in
   Alcotest.(check bool)
     "selects the word encoder where an int holds 63 bits" (Sys.int_size >= 63)
@@ -46,31 +46,31 @@ let test_word_encode () =
   in
   same_as_general codec ~size:7 pp
     [
-      (0, 0, SInt8.v 0, 0, 0, SInt8.v 0);
-      (7, (1 lsl 29) - 1, SInt8.v (-1), 15, 15, SInt8.v (-128));
-      (5, 0x1234567, SInt8.v 127, 3, 12, SInt8.v (-2));
+      (0, 0, SInt8.of_int 0, 0, 0, SInt8.of_int 0);
+      (7, (1 lsl 29) - 1, SInt8.of_int (-1), 15, 15, SInt8.of_int (-128));
+      (5, 0x1234567, SInt8.of_int 127, 3, 12, SInt8.of_int (-2));
     ];
   List.iter
     (fun x ->
       Alcotest.(check string)
         "buffer untouched" (String.make 7 '\x00') (refused codec x ~size:7))
     [
-      (8, 0, SInt8.v 0, 0, 0, SInt8.v 0);
-      (0, 1 lsl 29, SInt8.v 0, 0, 0, SInt8.v 0);
-      (0, 0, SInt8.v 0, 0, -1, SInt8.v 0);
+      (8, 0, SInt8.of_int 0, 0, 0, SInt8.of_int 0);
+      (0, 1 lsl 29, SInt8.of_int 0, 0, 0, SInt8.of_int 0);
+      (0, 0, SInt8.of_int 0, 0, -1, SInt8.of_int 0);
     ]
 
 (* A bitfield of a 32-bit word in a record of more than 7 bytes is written by
    the staged rows, beside a byte. *)
 let test_staged_bits32 () =
   let open Codec in
-  let a = Field.v "a" (bits ~width:3 U32be) $ fun (a, _, _, _, _) -> a in
-  let b = Field.v "b" (bits ~width:29 U32be) $ fun (_, b, _, _, _) -> b in
-  let c = Field.v "c" uint8 $ fun (_, _, c, _, _) -> c in
-  let d = Field.v "d" (bits ~width:16 U32be) $ fun (_, _, _, d, _) -> d in
-  let e = Field.v "e" (bits ~width:16 U32be) $ fun (_, _, _, _, e) -> e in
+  let a = Field.make "a" (bits ~width:3 U32be) $ fun (a, _, _, _, _) -> a in
+  let b = Field.make "b" (bits ~width:29 U32be) $ fun (_, b, _, _, _) -> b in
+  let c = Field.make "c" uint8 $ fun (_, _, c, _, _) -> c in
+  let d = Field.make "d" (bits ~width:16 U32be) $ fun (_, _, _, d, _) -> d in
+  let e = Field.make "e" (bits ~width:16 U32be) $ fun (_, _, _, _, e) -> e in
   let codec =
-    v "Staged9" (fun a b c d e -> (a, b, c, d, e)) [ a; b; c; d; e ]
+    make "Staged9" (fun a b c d e -> (a, b, c, d, e)) [ a; b; c; d; e ]
   in
   Alcotest.(check bool)
     "selects the staged rows" true
@@ -80,31 +80,33 @@ let test_staged_bits32 () =
   in
   same_as_general codec ~size:9 pp
     [
-      (0, 0, UInt8.v 0, 0, 0);
-      (7, (1 lsl 29) - 1, UInt8.v 255, 0xFFFF, 0xFFFF);
-      (5, 0x1234567, UInt8.v 0x5A, 0x8001, 0x7FFE);
+      (0, 0, UInt8.of_int 0, 0, 0);
+      (7, (1 lsl 29) - 1, UInt8.of_int 255, 0xFFFF, 0xFFFF);
+      (5, 0x1234567, UInt8.of_int 0x5A, 0x8001, 0x7FFE);
     ];
-  ignore (refused codec (0, 0, UInt8.v 0, 0x10000, 0) ~size:9 : string)
+  ignore (refused codec (0, 0, UInt8.of_int 0, 0x10000, 0) ~size:9 : string)
 
 (* A [bit] or a [map] over a bitfield has the put of the field it maps, so a
    word of bits and maps, as CLCW's lockout, wait and retransmit flags, encodes
    as one word. *)
 let test_word_encode_bits () =
   let open Codec in
-  let a = Field.v "a" (bits ~width:4 U32be) $ fun (a, _, _, _, _) -> a in
-  let b = Field.v "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _, _, _) -> b in
+  let a = Field.make "a" (bits ~width:4 U32be) $ fun (a, _, _, _, _) -> a in
+  let b =
+    Field.make "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _, _, _) -> b
+  in
   let c =
-    Field.v "c"
+    Field.make "c"
       (map
          ~decode:(fun x -> x * 2)
          ~encode:(fun x -> x lsr 1)
          (bits ~width:27 U32be))
     $ fun (_, _, c, _, _) -> c
   in
-  let d = Field.v "d" (bit (bits ~width:1 U8)) $ fun (_, _, _, d, _) -> d in
-  let e = Field.v "e" (bits ~width:7 U8) $ fun (_, _, _, _, e) -> e in
+  let d = Field.make "d" (bit (bits ~width:1 U8)) $ fun (_, _, _, d, _) -> d in
+  let e = Field.make "e" (bits ~width:7 U8) $ fun (_, _, _, _, e) -> e in
   let codec =
-    v "WordBits" (fun a b c d e -> (a, b, c, d, e)) [ a; b; c; d; e ]
+    make "WordBits" (fun a b c d e -> (a, b, c, d, e)) [ a; b; c; d; e ]
   in
   Alcotest.(check bool)
     "selects the word encoder where an int holds 63 bits" (Sys.int_size >= 63)

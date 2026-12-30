@@ -33,17 +33,20 @@ let guard = Types.Lt (Types.ref "n", int 4)
 let int_tagged =
   Types.casetype "Tag" Types.uint8
     [
-      Types.case ~index:(Wire.UInt8.v 1) Types.uint16be ~inject:Fun.id
+      Types.case ~index:(Wire.UInt8.of_int 1) Types.uint16be ~inject:Fun.id
         ~project:(fun v -> Some v);
-      Types.case ~index:(Wire.UInt8.v 2) Types.uint16be ~inject:Fun.id
+      Types.case ~index:(Wire.UInt8.of_int 2) Types.uint16be ~inject:Fun.id
         ~project:(fun v -> Some v);
     ]
 
 let sub =
-  Wire.Codec.v "ShapeSub"
+  Wire.Codec.make "ShapeSub"
     (fun a b -> (a, b))
     Wire.Codec.
-      [ Wire.Field.v "sa" Wire.uint8 $ fst; Wire.Field.v "sb" Wire.uint8 $ snd ]
+      [
+        Wire.Field.make "sa" Wire.uint8 $ fst;
+        Wire.Field.make "sb" Wire.uint8 $ snd;
+      ]
 
 (* A greedy field consumes the rest of the buffer, so anything after it is
    starved; 3D's [:consume-all] has the same rule. *)
@@ -121,7 +124,7 @@ let test_where_in_case_body_rejected () =
   let tagged =
     Types.casetype "Body" Types.uint8
       [
-        Types.case ~index:(Wire.UInt8.v 1) (Types.where guard Types.uint8)
+        Types.case ~index:(Wire.UInt8.of_int 1) (Types.where guard Types.uint8)
           ~inject:Fun.id ~project:(fun v -> Some v);
       ]
   in
@@ -249,7 +252,7 @@ let test_refined_scalar_accepted () =
       Types.field "a" ~constraint_:guard
         (Types.enum "E" [ ("A", 1); ("B", 2) ] Types.uint8);
       Types.field "b" ~constraint_:guard
-        (Types.map Wire.UInt8.to_int Wire.UInt8.v Types.uint8);
+        (Types.map Wire.UInt8.to_int Wire.UInt8.of_int Types.uint8);
       Types.field "c" ~constraint_:guard (Types.where guard Types.uint8);
     ];
   (* A statically-present optional renders as its inner, a statically-absent
@@ -263,7 +266,7 @@ let test_refined_scalar_accepted () =
       Types.field "b" ~constraint_:guard
         (Types.optional (bool false) Types.uint16be);
       Types.field "c" ~constraint_:guard
-        (Types.optional_or guard ~default:(Wire.UInt16.v 0) Types.uint16be);
+        (Types.optional_or guard ~default:(Wire.UInt16.of_int 0) Types.uint16be);
     ]
 
 (* EverParse holds a byte size in a [u32]. A count bounded by [n <= K] times a

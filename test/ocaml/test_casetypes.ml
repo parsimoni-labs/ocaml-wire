@@ -136,10 +136,10 @@ let test_values () =
     | exception Invalid_argument _ -> ()
   in
   refused "a case its tag field does not select"
-    { r with extra = Case_2 (UInt16.v 1) };
+    { r with extra = Case_2 (UInt16.of_int 1) };
   refused "a default whose tag a case claims"
-    { r with extra = Default (UInt8.v 1, UInt32.v 1) };
-  let other = { r with body = Default (UInt8.v 0x42, UInt8.v 7) } in
+    { r with extra = Default (UInt8.of_int 1, UInt32.of_int 1) };
+  let other = { r with body = Default (UInt8.of_int 0x42, UInt8.of_int 7) } in
   let out = Bytes.make (C.size other) '\xaa' in
   C.encode other out ~off:0;
   Alcotest.(check string)
@@ -294,7 +294,7 @@ let test_literals () =
   in
   refused "a case of 2 bytes for 3" { r with body = Case_1 "ab" };
   refused "a default of 3 bytes for 2"
-    { r with pad = Default (UInt8.v 9, "uvw") }
+    { r with pad = Default (UInt8.of_int 9, "uvw") }
 
 (* The check and [decode] refuse each prefix of a record as the codec does. *)
 let test_literals_short () =
@@ -325,9 +325,10 @@ let test_sized_by () =
     let what = Fmt.str "n = %d: %S" n (Bytes.to_string buf) in
     let str w = Alcotest.(check string) (what ^ ": " ^ w) in
     let env =
-      Param.bind Schemas.sized_by_n (UInt8.v n) (Codec.env Schemas.sized_by)
+      Param.bind Schemas.sized_by_n (UInt8.of_int n)
+        (Codec.env Schemas.sized_by)
     in
-    let n = UInt8.v n in
+    let n = UInt8.of_int n in
     let want = Codec.decode ~env Schemas.sized_by buf ~off:0 in
     let check = P.check buf ~off:0 ~n and decode = P.decode buf ~off:0 ~n in
     str "check" (show want) (show check);

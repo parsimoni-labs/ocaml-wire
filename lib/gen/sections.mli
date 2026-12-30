@@ -15,14 +15,15 @@ type part =
   | Module of { name : string; items : Ir.item list; parts : part list }
       (** A submodule: its members and their parts. *)
 
-val v : Target.t -> Ir.item list -> part list
-(** [v t items] is [items] in reading order: the submodules (last in Rust, which
-    needs no declaration before use, first otherwise), the record and its least
-    size, the type of the views and the check, the accessors and setters,
-    [decode], [encode], [size] and the printers, the folds and reductions, each
-    under its heading where two or more of these sections are not empty. The
-    members of no section follow in their order: those the interface hides, and
-    those of a module of no section, such as the lanes of [X4]. *)
+val of_items : Target.t -> Ir.item list -> part list
+(** [of_items t items] is [items] in reading order: the submodules (last in
+    Rust, which needs no declaration before use, first otherwise), the record
+    and its least size, the type of the views and the check, the accessors and
+    setters, [decode], [encode], [size] and the printers, the folds and
+    reductions, each under its heading where two or more of these sections are
+    not empty. The members of no section follow in their order: those the
+    interface hides, and those of a module of no section, such as the lanes of
+    [X4]. *)
 
 val items : part list -> Ir.item list
 (** [items ps] is the members of [ps], in their order. *)

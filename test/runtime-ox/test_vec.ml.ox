@@ -39,7 +39,7 @@ let splat () =
   List.iter
     (fun n ->
       let m = mask n in
-      check (Fmt.str "v %d" n) [ m; m; m; m ] (Vec.v n))
+      check (Fmt.str "splat %d" n) [ m; m; m; m ] (Vec.splat n))
     edges
 
 let v4 () =
@@ -116,8 +116,8 @@ let before () =
   done
 
 let sum () =
-  check "max lanes" [ all_ones; all_ones; all_ones; all_ones ] (Vec.v (-1));
-  Alcotest.(check int) "sum max" (4 * all_ones) (Vec.sum (Vec.v (-1)));
+  check "max lanes" [ all_ones; all_ones; all_ones; all_ones ] (Vec.splat (-1));
+  Alcotest.(check int) "sum max" (4 * all_ones) (Vec.sum (Vec.splat (-1)));
   for _ = 1 to rounds do
     let q = quad () in
     Alcotest.(check int)
@@ -173,9 +173,9 @@ let edgy () =
 let splat8 () =
   List.iter
     (fun n ->
-      check8 (Fmt.str "v8 %d" n)
+      check8 (Fmt.str "splat8 %d" n)
         (List.init 16 (fun _ -> n land 0xFF))
-        (Vec.v8 n))
+        (Vec.splat8 n))
     (byte_edges @ [ 256; 300; -1; -256 ]);
   for _ = 1 to rounds do
     let l = bytes16 () in
@@ -223,7 +223,7 @@ let before8 () =
   done
 
 let sum8 () =
-  Alcotest.(check int) "sum8 max" (16 * 0xFF) (Vec.sum8 (Vec.v8 0xFF));
+  Alcotest.(check int) "sum8 max" (16 * 0xFF) (Vec.sum8 (Vec.splat8 0xFF));
   for _ = 1 to rounds do
     let l = edgy () in
     Alcotest.(check int)
@@ -249,7 +249,7 @@ let gather8 () =
 let suite =
   ( "vec",
     [
-      Alcotest.test_case "v" `Quick splat;
+      Alcotest.test_case "splat" `Quick splat;
       Alcotest.test_case "v4 and get" `Quick v4;
       lane_op "add" Vec.add ( + );
       lane_op "sub" Vec.sub ( - );
@@ -261,7 +261,7 @@ let suite =
       Alcotest.test_case "before" `Quick before;
       Alcotest.test_case "sum" `Quick sum;
       Alcotest.test_case "load and store" `Quick bytes;
-      Alcotest.test_case "v8 and get8" `Quick splat8;
+      Alcotest.test_case "splat8 and get8" `Quick splat8;
       byte_op "add8" Vec.add8 ( + );
       byte_op "sub8" Vec.sub8 ( - );
       byte_op "equal8" Vec.equal8 (fun x y -> mask8 (x = y));

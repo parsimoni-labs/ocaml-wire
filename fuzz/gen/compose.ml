@@ -355,7 +355,7 @@ let map_of (Any a) =
    them has to name each apart. *)
 let pair_of ?(names = []) name (Any a) (Any b) =
   let g =
-    Codec.v name
+    Codec.make name
       ~equal:(fun (x1, y1) (x2, y2) -> a.g.equal x1 x2 && b.g.equal y1 y2)
       (fun x y -> (x, y))
       (Codec.with_names names Codec.[ a.g $ fst; b.g $ snd ])
@@ -373,7 +373,7 @@ let pair_of ?(names = []) name (Any a) (Any b) =
    wider than a pair. *)
 let rec3_of ?(names = []) name (Any a) (Any b) (Any c) =
   let g =
-    Codec.v name
+    Codec.make name
       ~equal:(fun (x1, y1, z1) (x2, y2, z2) ->
         a.g.equal x1 x2 && b.g.equal y1 y2 && c.g.equal z1 z2)
       (fun x y z -> (x, y, z))
@@ -394,7 +394,7 @@ let rec3_of ?(names = []) name (Any a) (Any b) (Any c) =
 
 let rec4_of ?(names = []) name (Any a) (Any b) (Any c) (Any d) =
   let g =
-    Codec.v name
+    Codec.make name
       ~equal:(fun (x1, y1, z1, w1) (x2, y2, z2, w2) ->
         a.g.equal x1 x2 && b.g.equal y1 y2 && c.g.equal z1 z2 && d.g.equal w1 w2)
       (fun x y z w -> (x, y, z, w))

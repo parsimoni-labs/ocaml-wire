@@ -60,7 +60,7 @@ let test_pp_unsigned () =
 let test_v_refuses_negative () =
   List.iter
     (fun n ->
-      match UInt64.v n with
+      match UInt64.of_int n with
       | v -> Alcotest.failf "v %d built %a" n UInt64.pp v
       | exception Invalid_argument _ -> ())
     [ -1; min_int ];
@@ -69,12 +69,14 @@ let test_v_refuses_negative () =
       Fmt.kstr
         (fun msg -> Alcotest.(check int) msg n)
         "v %d round-trips" n
-        (UInt64.to_int (UInt64.v n)))
+        (UInt64.to_int (UInt64.of_int n)))
     [ 0; 1; 0xFFFF; max_int ];
-  Alcotest.(check bool) "v_opt (-1)" true (Option.is_none (UInt64.v_opt (-1)));
+  Alcotest.(check bool)
+    "v_opt (-1)" true
+    (Option.is_none (UInt64.of_int_opt (-1)));
   Alcotest.(check (option int))
     "v_opt 7" (Some 7)
-    (Option.map UInt64.to_int (UInt64.v_opt 7))
+    (Option.map UInt64.to_int (UInt64.of_int_opt 7))
 
 let test_to_int_opt () =
   Alcotest.(check (option int))
@@ -85,7 +87,7 @@ let test_to_int_opt () =
     (UInt64.to_int_opt UInt64.max_int);
   Alcotest.(check (option int))
     "max_int fits" (Some max_int)
-    (UInt64.to_int_opt (UInt64.v max_int))
+    (UInt64.to_int_opt (UInt64.of_int max_int))
 
 (* [UInt64.compare] is unsigned, where [Int64.compare] on the carrier reads
    the top bit as a sign. *)

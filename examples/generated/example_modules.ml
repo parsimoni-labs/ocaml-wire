@@ -7,8 +7,8 @@ let all =
   let target = `OCaml in
   Wire_ocaml.
     [
-      v ~target Space.clcw_codec;
-      v ~target ~name:"stack"
+      make ~target Space.clcw_codec;
+      make ~target ~name:"stack"
         ~folds:
           [
             (let ipv4 = Wire.Codec.opt_layer Packet_stack.eth_ipv4 in

@@ -218,9 +218,9 @@ let contains s sub =
   go 0
 
 let test_tag_checks () =
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let tag =
-    Field.v "tag"
+    Field.make "tag"
       ~where:(fun t ->
         Expr.(
           Field.ref len
@@ -233,10 +233,10 @@ let test_tag_checks () =
   let body =
     Field.union "body" ~on:tag ~casetype:"_tagged_body"
       [
-        case ~index:(UInt8.v 1) uint8
+        case ~index:(UInt8.of_int 1) uint8
           ~inject:(fun v -> One v)
           ~project:(function One v -> Some v | _ -> None);
-        case ~index:(UInt8.v 2) uint16be
+        case ~index:(UInt8.of_int 2) uint16be
           ~inject:(fun v -> Two v)
           ~project:(function Two v -> Some v | _ -> None);
         default empty
@@ -245,7 +245,7 @@ let test_tag_checks () =
       ]
   in
   let c =
-    Codec.v "Tagged"
+    Codec.make "Tagged"
       (fun l t b -> (l, t, b))
       Codec.
         [
@@ -256,7 +256,7 @@ let test_tag_checks () =
   in
   List.iter
     (fun target ->
-      let src = Wire_ocaml.(to_ml (v ~target c)) in
+      let src = Wire_ocaml.(to_ml (make ~target c)) in
       let test n =
         match target with
         | `OCaml -> Fmt.str "if (not ((f1_len : int) = %d)) then" n

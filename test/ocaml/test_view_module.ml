@@ -93,9 +93,9 @@ let test_views () =
           (match C.Captured_ipv4.sub_tcp i with
           | None -> Alcotest.fail "no tcp"
           | Some t ->
-              C.Stack_tcp.set_src_port t (UInt16.v 4321);
+              C.Stack_tcp.set_src_port t (UInt16.of_int 4321);
               C.Stack_tcp.set_reserved t 5);
-          C.Captured_ipv4.set_ttl i (UInt8.v 9);
+          C.Captured_ipv4.set_ttl i (UInt8.of_int 9);
           match Codec.decode Packet_stack.capture frame ~off:0 with
           | Error e -> Alcotest.failf "after the writes: %a" Error.pp e
           | Ok p' ->
@@ -565,7 +565,7 @@ let test_defaults () =
     in
     Alcotest.(check string) (Fmt.str "%S" (Bytes.to_string buf)) expected got
   done;
-  let intf = Wire_ocaml.(to_mli (v ~target:`OCaml Schemas.defaults)) in
+  let intf = Wire_ocaml.(to_mli (make ~target:`OCaml Schemas.defaults)) in
   let contains sub =
     let n = String.length sub in
     let rec go i =
@@ -664,11 +664,11 @@ let test_elems_values () =
       refused "colours past their count"
         { r with colours = r.colours @ r.colours };
       refused "a colour no case has"
-        { r with colours = [ UInt8.v 1; UInt8.v 4; UInt8.v 2 ] };
+        { r with colours = [ UInt8.of_int 1; UInt8.of_int 4; UInt8.of_int 2 ] };
       refused "a level out of its range"
         {
           r with
-          levels = [ { E.Elems_level.v = UInt8.v 5 }; List.hd r.levels ];
+          levels = [ { E.Elems_level.v = UInt8.of_int 5 }; List.hd r.levels ];
         }
 
 (* The check refuses what [View.check] refuses, with its error: a colour no
@@ -866,7 +866,7 @@ let test_elems_nested () =
         "encode" (Bytes.to_string buf) (Bytes.to_string out);
       let first = List.hd r.rows in
       let bad =
-        { r with rows = [ first; { first with hues = [ UInt8.v 9 ] } ] }
+        { r with rows = [ first; { first with hues = [ UInt8.of_int 9 ] } ] }
       in
       match EN.encode bad (Bytes.make 64 '\xaa') ~off:0 with
       | () -> Alcotest.fail "a row of one colour: encoded"
@@ -908,8 +908,8 @@ module P = S_params
 
 let params_env ~n ~total =
   Codec.env Schemas.params
-  |> Param.bind Schemas.params_n (UInt8.v n)
-  |> Param.bind Schemas.params_total (UInt16.v total)
+  |> Param.bind Schemas.params_n (UInt8.of_int n)
+  |> Param.bind Schemas.params_total (UInt16.of_int total)
 
 let show_error = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e
 
@@ -939,7 +939,7 @@ let test_params () =
       let buf = params_frame kind ~n ~total in
       let buf = Bytes.sub buf 0 (Bytes.length buf - cut) in
       let env = params_env ~n ~total in
-      let un = UInt8.v n and ut = UInt16.v total in
+      let un = UInt8.of_int n and ut = UInt16.of_int total in
       let interpreted = View.check ~env Schemas.params buf ~off:0 in
       let generated = P.check buf ~off:0 ~n:un ~total:ut in
       Alcotest.(check string)
@@ -987,7 +987,7 @@ let test_params_random () =
     let what =
       Fmt.str "%S with n = %d, total = %d" (Bytes.to_string buf) n total
     in
-    let un = UInt8.v n and ut = UInt16.v total in
+    let un = UInt8.of_int n and ut = UInt16.of_int total in
     let env = params_env ~n ~total in
     let decoded = Codec.decode ~env Schemas.params buf ~off:0 in
     let generated = P.check buf ~off:0 ~n:un ~total:ut in
@@ -1017,7 +1017,7 @@ let test_params_refused () =
     go 0
   in
   let refused what ?folds c reason =
-    match Wire_ocaml.v ?folds c with
+    match Wire_ocaml.make ?folds c with
     | _ -> Alcotest.failf "%s: generated" what
     | exception Invalid_argument m ->
         if not (contains m reason) then
@@ -1025,10 +1025,11 @@ let test_params_refused () =
   in
   let input name typ =
     let p = Param.input name typ in
-    Codec.v "In" Fun.id
+    Codec.make "In" Fun.id
       Codec.
         [
-          Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr p))
+          Field.make "x" uint8 ~where:(fun x ->
+              Expr.(Field.ref x <= Param.expr p))
           $ Fun.id;
         ]
   in
@@ -1036,36 +1037,36 @@ let test_params_refused () =
     "not an integer of at most 32 bits";
   refused "an input named off" (input "off" uint8) "name the module's functions";
   refused "a record with parameters inside another"
-    (Codec.v "Out" Fun.id
-       Codec.[ Field.v "inner" (codec (input "lim" uint8)) $ Fun.id ])
+    (Codec.make "Out" Fun.id
+       Codec.[ Field.make "inner" (codec (input "lim" uint8)) $ Fun.id ])
     "inside another";
   refused "a fold of a codec with inputs"
     ~folds:[ Wire_gen.fold_paths [ "x" ] ]
     (input "lim" uint8) "a fold of a record with input parameters";
   let abort = Action.on_success [ Action.abort ] in
   refused "an action on a bitfield that shares its word"
-    (Codec.v "Bits"
+    (Codec.make "Bits"
        (fun a b -> (a, b))
        Codec.
          [
-           Field.v "a" ~action:abort (bits ~width:4 U8) $ fst;
-           Field.v "b" (bits ~width:4 U8) $ snd;
+           Field.make "a" ~action:abort (bits ~width:4 U8) $ fst;
+           Field.make "b" (bits ~width:4 U8) $ snd;
          ])
     "an action on a bitfield";
   refused "an action on a field of variable offset"
-    (Codec.v "Late" Fun.id
-       Codec.[ Field.v "s" ~action:abort zeroterm $ Fun.id ])
+    (Codec.make "Late" Fun.id
+       Codec.[ Field.make "s" ~action:abort zeroterm $ Fun.id ])
     "an action on a field of variable offset"
 
 (* [encode] runs no action, as [Codec.encode] does not, and refuses data
    that its input does not size. *)
 let test_params_encode () =
-  let r = { P.kind = UInt8.v 0; data = "ab"; tail = "xyz" } in
+  let r = { P.kind = UInt8.of_int 0; data = "ab"; tail = "xyz" } in
   let out = Bytes.make 6 '\xaa' in
-  P.encode r out ~off:0 ~n:(UInt8.v 2) ~total:(UInt16.v 4);
+  P.encode r out ~off:0 ~n:(UInt8.of_int 2) ~total:(UInt16.of_int 4);
   Alcotest.(check string)
     "a kind the action refuses" "\000abxyz" (Bytes.to_string out);
-  match P.encode r out ~off:0 ~n:(UInt8.v 3) ~total:(UInt16.v 4) with
+  match P.encode r out ~off:0 ~n:(UInt8.of_int 3) ~total:(UInt16.of_int 4) with
   | () -> Alcotest.fail "data of 2 bytes encoded with n = 3"
   | exception Invalid_argument _ -> ()
 
@@ -1074,7 +1075,7 @@ let test_params_encode () =
    it. *)
 let test_params_view () =
   let buf = params_frame 3 ~n:2 ~total:4 in
-  match P.check buf ~off:0 ~n:(UInt8.v 2) ~total:(UInt16.v 4) with
+  match P.check buf ~off:0 ~n:(UInt8.of_int 2) ~total:(UInt16.of_int 4) with
   | Error e -> Alcotest.failf "refused: %a" Error.pp e
   | Ok v ->
       Alcotest.(check int) "score" 7 (UInt16.to_int (P.score v));

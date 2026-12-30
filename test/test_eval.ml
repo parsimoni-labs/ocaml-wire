@@ -3,10 +3,10 @@ open Wire.Private
 let test_int_of () =
   Alcotest.(check (option int))
     "uint8" (Some 7)
-    (Eval.int_of Types.uint8 (Wire.UInt8.v 7));
+    (Eval.int_of Types.uint8 (Wire.UInt8.of_int 7));
   Alcotest.(check (option int))
     "uint16be" (Some 300)
-    (Eval.int_of Types.uint16be (Wire.UInt16.v 300));
+    (Eval.int_of Types.uint16be (Wire.UInt16.of_int 300));
   Alcotest.(check (option int))
     "uint64 small" (Some 42)
     (Eval.int_of Types.uint64be (Wire.UInt64.of_int64 42L));
@@ -38,10 +38,10 @@ let raises_invalid_arg name f =
   | exception Invalid_argument _ -> ()
 
 let test_to_int_ok () =
-  Alcotest.(check int) "uint8" 7 (Eval.to_int Types.uint8 (Wire.UInt8.v 7));
+  Alcotest.(check int) "uint8" 7 (Eval.to_int Types.uint8 (Wire.UInt8.of_int 7));
   Alcotest.(check int)
     "uint16be" 300
-    (Eval.to_int Types.uint16be (Wire.UInt16.v 300));
+    (Eval.to_int Types.uint16be (Wire.UInt16.of_int 300));
   Alcotest.(check int)
     "uint64 small" 42
     (Eval.to_int Types.uint64be (Wire.UInt64.of_int64 42L));
@@ -49,7 +49,7 @@ let test_to_int_ok () =
   (* [max_int] is the largest value [Int64.unsigned_to_int] accepts. *)
   Alcotest.(check int)
     "uint64 = max_int" max_int
-    (Eval.to_int Types.uint64be (Wire.UInt64.v max_int))
+    (Eval.to_int Types.uint64be (Wire.UInt64.of_int max_int))
 
 let test_to_int_overflow () =
   raises_out_of_range "uint64 all-ones" (fun () ->

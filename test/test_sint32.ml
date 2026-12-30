@@ -93,7 +93,7 @@ let test_v_refuses_out_of_range () =
     let limit = 1 lsl 31 in
     List.iter
       (fun n ->
-        match SInt32.v n with
+        match SInt32.of_int n with
         | v -> Alcotest.failf "v %d built %a" n SInt32.pp v
         | exception Invalid_argument _ -> ())
       [ limit; -limit - 1; max_int; min_int ];
@@ -101,18 +101,18 @@ let test_v_refuses_out_of_range () =
       (fun n ->
         Alcotest.(check bool)
           (Fmt.str "v_opt %d" n) true
-          (Option.is_none (SInt32.v_opt n)))
+          (Option.is_none (SInt32.of_int_opt n)))
       [ limit; -limit - 1; max_int; min_int ]
   end;
   Alcotest.(check (option int32))
     "v_opt (-1)" (Some (-1l))
-    (Option.map SInt32.to_int32 (SInt32.v_opt (-1)));
+    (Option.map SInt32.to_int32 (SInt32.of_int_opt (-1)));
   List.iter
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int32) msg (Int32.of_int n))
         "v %d round-trips" n
-        (SInt32.to_int32 (SInt32.v n)))
+        (SInt32.to_int32 (SInt32.of_int n)))
     [ -1; 0; 1; 0xFFFF ]
 
 let test_to_int_opt () =
@@ -143,7 +143,7 @@ let test_v_boundary () =
   native_int_boundaries (fun bits ->
       Alcotest.(check int32)
         "of_int preserves the signed boundary" bits
-        (SInt32.to_int32 (SInt32.v (Int32.to_int bits))))
+        (SInt32.to_int32 (SInt32.of_int (Int32.to_int bits))))
 
 let test_to_int_boundary () =
   native_int_boundaries (fun bits ->

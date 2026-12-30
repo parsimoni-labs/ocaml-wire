@@ -6,10 +6,10 @@
     OCaml values, as a CDDL rule (RFC 8610) does. Its combinators follow
     ocaml-cbor's [Cbor.Codec] and the CDDL prelude; a map record or an array
     record binds {!Field.t} members to a record with {!Codec.( $ )}, as
-    {!Codec.v} does, and {!codec} gives the {!Codec.t} that decodes, validates
-    and encodes it. A CBOR value nests in a binary or DER codec through
-    {!Wire.codec} under {!Wire.nested}, and a binary codec nests in CBOR through
-    {!containing}.
+    {!Codec.make} does, and {!codec} gives the {!Codec.t} that decodes,
+    validates and encodes it. A CBOR value nests in a binary or DER codec
+    through {!Wire.codec} under {!Wire.nested}, and a binary codec nests in CBOR
+    through {!containing}.
 
     Each CBOR type projects to a [.cddl] rule for evercddl, EverParse's CDDL
     front end, which accepts deterministic CBOR only. A shape evercddl cannot

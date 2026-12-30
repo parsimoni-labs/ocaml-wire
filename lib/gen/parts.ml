@@ -7,7 +7,7 @@ open Plan
 let refuse ~by ~codec reason =
   Fmt.invalid_arg "%s: cannot specialise %s: %s" by codec reason
 
-(* A reason to refuse the module, which {!v} raises as [Invalid_argument]. *)
+(* A reason to refuse the module, which {!make} raises as [Invalid_argument]. *)
 exception Refused of string
 
 let fail fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
@@ -82,7 +82,7 @@ let fold_paths ?(name = "fold") paths =
 type reduction = R : 'a Reduce.t -> reduction
 type reduce = { name : string; reduction : reduction }
 
-let reduce ?(name = "reduce") r = { name; reduction = R (Reduce.v r) }
+let reduce ?(name = "reduce") r = { name; reduction = R (Reduce.of_reduce r) }
 
 type require = [ `Record | `Walk | `Any ]
 
@@ -123,14 +123,14 @@ let record_scope (s : T.struct_) =
 let record_plan ~maps c =
   let s = Gen.to_struct c in
   record_scope s;
-  let plan = planned (fun () -> Plan.v ~maps:(maps_of maps) c) in
+  let plan = planned (fun () -> Plan.make ~maps:(maps_of maps) c) in
   match plan.nodes with
   | [] | [ Test _ ] -> (plan, 0)
   | [ Prefix (_, n) ] | [ Prefix (_, n); Test _ ] -> (plan, n)
   | _ -> fail_unsupported "its size is not fixed"
 
 let walk_plan ?(maps = []) c =
-  let plan = planned (fun () -> Plan.v ~maps:(maps_of maps) c) in
+  let plan = planned (fun () -> Plan.make ~maps:(maps_of maps) c) in
   (match
      Names.clash (List.map (fun (o : output) -> (o.id, o.name)) plan.outputs)
    with
@@ -593,7 +593,7 @@ let checked_walk ~record ~maps ~folds ~reduces c = function
       let reduces = List.map (fun r -> (r, reads s plan r)) reduces in
       let views =
         match
-          planned (fun () -> Records.v ~maps:(maps_of maps) ~reserved c)
+          planned (fun () -> Records.make ~maps:(maps_of maps) ~reserved c)
         with
         | views -> views
         | exception Unsupported reason -> raise (Refused reason)
@@ -604,7 +604,7 @@ let checked_walk ~record ~maps ~folds ~reduces c = function
 (* A reduction's walks are named as a fold's of its name. *)
 let reduce_spec (r : reduce) = { name = r.name; paths = [] }
 
-let v ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
+let make ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
     ?(before_walk = Fun.id) c =
   let codec = (Gen.to_struct c).name in
   let refuse reason = refuse ~by ~codec reason in

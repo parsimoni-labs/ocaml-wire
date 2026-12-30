@@ -6,7 +6,7 @@ let test_doc_drops_ffi_scaffolding () =
   (* The standalone projection keeps the structure without the FFI
      callbacks. *)
   let c =
-    Codec.v "Pkt" (fun v -> v) Codec.[ (Field.v "v" uint8 $ fun v -> v) ]
+    Codec.make "Pkt" (fun v -> v) Codec.[ (Field.make "v" uint8 $ fun v -> v) ]
   in
   let schema =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
@@ -26,7 +26,9 @@ let test_doc_enum_as_type () =
   (* An enum field renders as its named 3D enum type, which checks
      membership. *)
   let e = enum "Color" [ ("Red", 0); ("Green", 1); ("Blue", 2) ] uint8 in
-  let c = Codec.v "Pix" (fun v -> v) Codec.[ (Field.v "Hue" e $ fun v -> v) ] in
+  let c =
+    Codec.make "Pix" (fun v -> v) Codec.[ (Field.make "Hue" e $ fun v -> v) ]
+  in
   let doc =
     to_3d ~enum_as_type:true
       (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
@@ -45,11 +47,11 @@ let test_doc_enum_as_type () =
        (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))))
 
 let test_doc_codec_citation () =
-  (* [Codec.v ~doc] renders as a [/*++ ... --*/] comment on the typedef. *)
+  (* [Codec.make ~doc] renders as a [/*++ ... --*/] comment on the typedef. *)
   let c =
-    Codec.v "Pkt" ~doc:"RFC 9999 section 1"
+    Codec.make "Pkt" ~doc:"RFC 9999 section 1"
       (fun v -> v)
-      Codec.[ (Field.v "v" uint8 $ fun v -> v) ]
+      Codec.[ (Field.make "v" uint8 $ fun v -> v) ]
   in
   Alcotest.(check (option string))
     "codec exposes its doc" (Some "RFC 9999 section 1") (Codec.doc c);
@@ -69,9 +71,9 @@ let test_doc_comment_wraps_at_80 () =
      rejects the frame as malformed and resets the connection immediately"
   in
   let c =
-    Codec.v "Wrapped"
+    Codec.make "Wrapped"
       (fun v -> v)
-      Codec.[ (Field.v "v" uint8 ~doc:long $ fun v -> v) ]
+      Codec.[ (Field.make "v" uint8 ~doc:long $ fun v -> v) ]
   in
   let out =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
@@ -90,8 +92,12 @@ let test_doc_comment_wraps_at_80 () =
 let test_doc_merge_dedup () =
   (* [write] merges codecs into one module and declares a shared type once. *)
   let e = enum "Shared" [ ("A", 0); ("B", 1) ] uint8 in
-  let c1 = Codec.v "One" (fun v -> v) Codec.[ (Field.v "x" e $ fun v -> v) ] in
-  let c2 = Codec.v "Two" (fun v -> v) Codec.[ (Field.v "y" e $ fun v -> v) ] in
+  let c1 =
+    Codec.make "One" (fun v -> v) Codec.[ (Field.make "x" e $ fun v -> v) ]
+  in
+  let c2 =
+    Codec.make "Two" (fun v -> v) Codec.[ (Field.make "y" e $ fun v -> v) ]
+  in
   let dir = Filename.get_temp_dir_name () in
   let name = "wire_doc_merge_test" in
   Everparse.write ~mode:(`Standalone name) ~outdir:dir
@@ -117,7 +123,7 @@ let test_doc_merge_name_collision () =
   let one = enum "Shared" [ ("A", 0); ("B", 1) ] uint8 in
   let two = enum "Shared" [ ("X", 7); ("Y", 9) ] uint8 in
   let codec name e =
-    Codec.v name (fun v -> v) Codec.[ (Field.v "x" e $ fun v -> v) ]
+    Codec.make name (fun v -> v) Codec.[ (Field.make "x" e $ fun v -> v) ]
   in
   let dir = Filename.get_temp_dir_name () in
   let write name cs =
@@ -153,17 +159,17 @@ let test_doc_merge_name_collision () =
    with the entrypoint and the doc, in either order. *)
 let test_doc_merge_shared_sub_codec () =
   let shared =
-    Codec.v "Chunk" ~doc:"The shared chunk header."
+    Codec.make "Chunk" ~doc:"The shared chunk header."
       (fun v -> v)
-      Codec.[ (Field.v "len" uint8 $ fun v -> v) ]
+      Codec.[ (Field.make "len" uint8 $ fun v -> v) ]
   in
   let outer =
-    Codec.v "Frame"
+    Codec.make "Frame"
       (fun k c -> (k, c))
       Codec.
         [
-          (Field.v "kind" uint8 $ fun (k, _) -> k);
-          (Field.v "chunk" (codec shared) $ fun (_, c) -> c);
+          (Field.make "kind" uint8 $ fun (k, _) -> k);
+          (Field.make "chunk" (codec shared) $ fun (_, c) -> c);
         ]
   in
   let dir = Filename.get_temp_dir_name () in
@@ -194,12 +200,12 @@ let test_doc_merge_shared_sub_codec () =
   check "parent first" (write "wire_doc_merge_shared_b" [ parent; sub ])
 
 let test_doc_field_citation () =
-  (* [Field.v ~doc] renders as a plain [/* ... */] comment above the field,
+  (* [Field.make ~doc] renders as a plain [/* ... */] comment above the field,
      since 3d.exe rejects [/*++ --*/] there. *)
-  let f = Field.v "Length" ~doc:"RFC 9999 section 4.2" uint16be in
+  let f = Field.make "Length" ~doc:"RFC 9999 section 4.2" uint16be in
   Alcotest.(check (option string))
     "field exposes its doc" (Some "RFC 9999 section 4.2") (Field.doc f);
-  let c = Codec.v "Pkt" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
+  let c = Codec.make "Pkt" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out =
     to_3d ~enum_as_type:true
       (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
@@ -214,14 +220,14 @@ let test_doc_bit_order_matches_schema () =
      C share a [U8] word, which EverParse reads LSB-first, so their MSB-first
      declaration is reversed. *)
   let c =
-    Codec.v "BitOrd"
+    Codec.make "BitOrd"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
-          (Field.v "A" (bits ~width:3 U8) $ fun (a, _, _, _) -> a);
-          (Field.v "B" (bits ~width:1 U8) $ fun (_, b, _, _) -> b);
-          (Field.v "C" (bits ~width:4 U8) $ fun (_, _, c, _) -> c);
-          (Field.v "D" uint8 $ fun (_, _, _, d) -> d);
+          (Field.make "A" (bits ~width:3 U8) $ fun (a, _, _, _) -> a);
+          (Field.make "B" (bits ~width:1 U8) $ fun (_, b, _, _) -> b);
+          (Field.make "C" (bits ~width:4 U8) $ fun (_, _, c, _) -> c);
+          (Field.make "D" uint8 $ fun (_, _, _, d) -> d);
         ]
   in
   let bit_order_of schema =

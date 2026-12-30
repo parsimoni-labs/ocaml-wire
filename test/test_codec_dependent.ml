@@ -5,13 +5,16 @@ open Test_helpers
 
 type dep_slice_record = { length : UInt16.t; payload : Bs.t }
 
-let f_ds_length = Field.v "Length" uint16be
-let f_ds_payload = Field.v "Payload" (byte_slice ~size:(Field.ref f_ds_length))
+let f_ds_length = Field.make "Length" uint16be
+
+let f_ds_payload =
+  Field.make "Payload" (byte_slice ~size:(Field.ref f_ds_length))
+
 let cf_ds_length = Codec.(f_ds_length $ fun r -> r.length)
 let cf_ds_payload = Codec.(f_ds_payload $ fun r -> r.payload)
 
 let dep_slice_codec =
-  Codec.v "DepSlice"
+  Codec.make "DepSlice"
     (fun length payload -> { length; payload })
     [ cf_ds_length; cf_ds_payload ]
 
@@ -56,7 +59,10 @@ let test_dep_bslice_decode_100 () =
 let test_dep_bslice_roundtrip () =
   let payload_data = Bytes.of_string "\x01\x02\x03\x04" in
   let original =
-    { length = UInt16.v 4; payload = Bs.make payload_data ~first:0 ~length:4 }
+    {
+      length = UInt16.of_int 4;
+      payload = Bs.make payload_data ~first:0 ~length:4;
+    }
   in
   let buf = Bytes.create 6 in
   Codec.encode dep_slice_codec original buf ~off:0;
@@ -94,7 +100,7 @@ let test_dep_bslice_sub () =
 let test_dep_bslice_set_length () =
   let buf = Bytes.create 10 in
   Bytes.set_uint16_be buf 0 4;
-  setter dep_slice_codec cf_ds_length buf 0 (UInt16.v 8);
+  setter dep_slice_codec cf_ds_length buf 0 (UInt16.of_int 8);
   Alcotest.(check int)
     "set length" 8
     (UInt16.to_int ((reader dep_slice_codec cf_ds_length) buf 0))
@@ -110,13 +116,16 @@ let test_dep_bslice_get_length () =
 
 type dep_array_record = { length : UInt16.t; payload : string }
 
-let f_da_length = Field.v "Length" uint16be
-let f_da_payload = Field.v "Payload" (byte_array ~size:(Field.ref f_da_length))
+let f_da_length = Field.make "Length" uint16be
+
+let f_da_payload =
+  Field.make "Payload" (byte_array ~size:(Field.ref f_da_length))
+
 let cf_da_length = Codec.(f_da_length $ fun r -> r.length)
 let cf_da_payload = Codec.(f_da_payload $ fun r -> r.payload)
 
 let dep_array_codec =
-  Codec.v "DepArray"
+  Codec.make "DepArray"
     (fun length payload -> { length; payload })
     [ cf_da_length; cf_da_payload ]
 
@@ -129,7 +138,7 @@ let test_dep_byte_array_decode () =
   Alcotest.(check string) "payload is string copy" "hello" r.payload
 
 let test_dep_byte_array_roundtrip () =
-  let original = { length = UInt16.v 3; payload = "abc" } in
+  let original = { length = UInt16.of_int 3; payload = "abc" } in
   let buf = Bytes.create 5 in
   Codec.encode dep_array_codec original buf ~off:0;
   let decoded = decode_ok (Codec.decode dep_array_codec buf ~off:0) in
@@ -147,15 +156,18 @@ let test_dep_byte_array_get () =
 
 type trailer_record = { length : UInt16.t; payload : Bs.t; checksum : UInt16.t }
 
-let f_tr_length = Field.v "Length" uint16be
-let f_tr_payload = Field.v "Payload" (byte_slice ~size:(Field.ref f_tr_length))
-let f_tr_checksum = Field.v "Checksum" uint16be
+let f_tr_length = Field.make "Length" uint16be
+
+let f_tr_payload =
+  Field.make "Payload" (byte_slice ~size:(Field.ref f_tr_length))
+
+let f_tr_checksum = Field.make "Checksum" uint16be
 let cf_tr_length = Codec.(f_tr_length $ fun r -> r.length)
 let cf_tr_payload = Codec.(f_tr_payload $ fun r -> r.payload)
 let cf_tr_checksum = Codec.(f_tr_checksum $ fun r -> r.checksum)
 
 let trailer_codec =
-  Codec.v "Trailer"
+  Codec.make "Trailer"
     (fun length payload checksum -> { length; payload; checksum })
     [ cf_tr_length; cf_tr_payload; cf_tr_checksum ]
 
@@ -178,7 +190,7 @@ let test_dep_trailer_set_checksum () =
   Bytes.set_uint8 buf 4 0x33;
   Bytes.set_uint16_be buf 5 0x0000;
   (* After a span the checksum is written where the record places it. *)
-  setter trailer_codec cf_tr_checksum buf 0 (UInt16.v 0xCAFE);
+  setter trailer_codec cf_tr_checksum buf 0 (UInt16.of_int 0xCAFE);
   Alcotest.(check int) "checksum written" 0xCAFE (Bytes.get_uint16_be buf 5);
   Alcotest.(check int) "payload untouched" 0x33 (Bytes.get_uint8 buf 4)
 
@@ -202,9 +214,9 @@ let test_dep_trailer_roundtrip () =
   let payload_data = Bytes.of_string "\x01\x02" in
   let original =
     {
-      length = UInt16.v 2;
+      length = UInt16.of_int 2;
       payload = Bs.make payload_data ~first:0 ~length:2;
-      checksum = UInt16.v 0x1234;
+      checksum = UInt16.of_int 0x1234;
     }
   in
   let buf = Bytes.create 6 in
@@ -279,12 +291,12 @@ let test_dep_wire_size_at_bad_bytes () =
 (* Field.ref expression tests *)
 
 let test_dep_codec_ref () =
-  let f_len = Field.v "Len" uint8 in
-  let f_data = Field.v "Data" (byte_slice ~size:(Field.ref f_len)) in
+  let f_len = Field.make "Len" uint8 in
+  let f_data = Field.make "Data" (byte_slice ~size:(Field.ref f_len)) in
   let cf_len = Codec.(f_len $ fun (l, _) -> l) in
   let cf_data = Codec.(f_data $ fun (_, d) -> d) in
   let codec =
-    Codec.v "RefTest" (fun len data -> (len, data)) [ cf_len; cf_data ]
+    Codec.make "RefTest" (fun len data -> (len, data)) [ cf_len; cf_data ]
   in
   let buf = Bytes.create 6 in
   Bytes.set_uint8 buf 0 5;
@@ -305,9 +317,11 @@ let test_dep_codec_ref () =
    projection: 3d.exe cannot verify it, so the codec is refused when it is
    built. *)
 let span_codec name size () =
-  let f_len = Field.v "Len" uint8 in
-  let f_data = Field.v "Data" (byte_array ~size:(size (Field.ref f_len))) in
-  Codec.v name (fun len data -> (len, data)) Codec.[ f_len $ fst; f_data $ snd ]
+  let f_len = Field.make "Len" uint8 in
+  let f_data = Field.make "Data" (byte_array ~size:(size (Field.ref f_len))) in
+  Codec.make name
+    (fun len data -> (len, data))
+    Codec.[ f_len $ fst; f_data $ snd ]
 
 let test_dep_size_arithmetic_overflow () =
   let int = Wire.int in
@@ -326,13 +340,15 @@ let test_dep_size_arithmetic_overflow () =
 (* A [~where] that adds a literal near [max_int] to two fields passes OCaml's
    native int: it is computed on 64 bits, as the C computes it. *)
 let test_where_arithmetic_overflow_offset () =
-  let f_a = Field.v "a" uint8 in
+  let f_a = Field.make "a" uint8 in
   let f_b =
-    Field.v "b" uint8 ~where:(fun b ->
+    Field.make "b" uint8 ~where:(fun b ->
         Expr.(int max_int + Field.ref b + Field.ref f_a > int max_int))
   in
   let c =
-    Codec.v "WhereOverflow" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.make "WhereOverflow"
+      (fun a b -> (a, b))
+      Codec.[ f_a $ fst; f_b $ snd ]
   in
   let ok s = Result.is_ok (Codec.decode c (Bytes.of_string s) ~off:0) in
   Alcotest.(check bool) "a + b = 0" false (ok "\000\000");
@@ -340,12 +356,12 @@ let test_where_arithmetic_overflow_offset () =
   Alcotest.(check bool) "a + b = 510" true (ok "\255\255")
 
 let test_dep_ref_size_eval () =
-  let f_sz = Field.v "Size" uint8 in
-  let f_body = Field.v "Body" (byte_slice ~size:(Field.ref f_sz)) in
+  let f_sz = Field.make "Size" uint8 in
+  let f_body = Field.make "Body" (byte_slice ~size:(Field.ref f_sz)) in
   let cf_sz = Codec.(f_sz $ fun (s, _) -> s) in
   let cf_body = Codec.(f_body $ fun (_, b) -> b) in
   let codec =
-    Codec.v "RefSizeEval" (fun sz body -> (sz, body)) [ cf_sz; cf_body ]
+    Codec.make "RefSizeEval" (fun sz body -> (sz, body)) [ cf_sz; cf_body ]
   in
   let buf = Bytes.create 11 in
   Bytes.set_uint8 buf 0 10;
@@ -359,12 +375,12 @@ let test_dep_ref_size_eval () =
 
 let signed_magnitude_seek_codec =
   let f_seek =
-    Field.v "Seek" uint64be ~where:(fun self ->
+    Field.make "Seek" uint64be ~where:(fun self ->
         Expr.(
           Field.int64 self <= int64 Int64.max_int
           || Field.int64 self > int64 Int64.min_int))
   in
-  Codec.v "SignedMagnitudeSeek" Fun.id Codec.[ f_seek $ Fun.id ]
+  Codec.make "SignedMagnitudeSeek" Fun.id Codec.[ f_seek $ Fun.id ]
 
 let seek_buf v =
   let b = Bytes.create 8 in
@@ -393,13 +409,13 @@ let test_int64_field_constraint_rejects_negative_zero () =
    magnitude must fit a native int. *)
 let mask_seek_codec =
   let f_seek =
-    Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
+    Field.make "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
       ~where:(fun self ->
         Expr.(
           land64 (Field.int64 self) (int64 0x7FFF_FFFF_FFFF_FFFFL)
           <= int64 (Int64.of_int max_int)))
   in
-  Codec.v "MaskSeek" Fun.id Codec.[ f_seek $ Fun.id ]
+  Codec.make "MaskSeek" Fun.id Codec.[ f_seek $ Fun.id ]
 
 let test_int64_mask_constraint_over_map () =
   let accept v =
@@ -423,9 +439,10 @@ let test_int64_mask_constraint_over_map () =
    out of the bound is rejected. *)
 let test_uint64_int_ref_constraint_enforced () =
   let f =
-    Field.v "Len" uint64be ~where:(fun self -> Expr.(Field.ref self <= int 10))
+    Field.make "Len" uint64be ~where:(fun self ->
+        Expr.(Field.ref self <= int 10))
   in
-  let codec = Codec.v "U64IntRef" Fun.id Codec.[ f $ Fun.id ] in
+  let codec = Codec.make "U64IntRef" Fun.id Codec.[ f $ Fun.id ] in
   let buf v =
     let b = Bytes.create 8 in
     Bytes.set_int64_be b 0 v;
@@ -469,12 +486,12 @@ let test_codec_sizeof_this () =
   let out = Param.output "out" uint32be in
   let codec =
     let open Codec in
-    v "SizeofThisCodec"
+    make "SizeofThisCodec"
       (fun wa wb wc -> { wa; wb; wc })
       [
-        (Field.v "a" uint8 $ fun r -> r.wa);
-        (Field.v "b" uint16be $ fun r -> r.wb);
-        ( Field.v "c"
+        (Field.make "a" uint8 $ fun r -> r.wa);
+        (Field.make "b" uint16be $ fun r -> r.wb);
+        ( Field.make "c"
             ~action:(Action.on_success [ Action.assign out sizeof_this ])
             uint8
         $ fun r -> r.wc );
@@ -490,24 +507,24 @@ let test_codec_sizeof_this () =
    byte before the optional field, in [SzOptFixed] and [SzOptVar]; and, as an
    [optional_or] projects as a plain field, 3 in [SzOptOrFixed] and 1 in
    [SzOptOrVar]. *)
-let sz_a = Field.v "a" uint8
+let sz_a = Field.make "a" uint8
 
 let sz_where =
   let a =
-    Field.v "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
+    Field.make "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
   in
-  Codec.v "SzWhere"
+  Codec.make "SzWhere"
     (fun a b -> (a, b))
-    Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+    Codec.[ a $ fst; Field.make "b" uint8 $ snd ]
 
 let sz_record name c =
-  Codec.v name
+  Codec.make name
     (fun a c d -> (a, c, d))
     Codec.
       [
         (sz_a $ fun (x, _, _) -> x);
         (c $ fun (_, x, _) -> x);
-        (Field.v "d" uint8 $ fun (_, _, x) -> x);
+        (Field.make "d" uint8 $ fun (_, _, x) -> x);
       ]
 
 let sz_present = Expr.(sizeof_this = Field.ref sz_a)
@@ -538,7 +555,7 @@ let sz_decode c s =
     (Result.is_ok decoded) (accepts c buf 0);
   Result.to_option decoded
 
-let u8 = UInt8.v
+let u8 = UInt8.of_int
 let u8_triple = Alcotest.(triple (of_pp UInt8.pp) (option int) (of_pp UInt8.pp))
 
 let test_sizeof_this_where () =
@@ -609,12 +626,12 @@ let test_codec_field_pos () =
     "field_pos refused" true
     (raises_invalid (fun () ->
          let open Codec in
-         v "FieldPosCodec"
+         make "FieldPosCodec"
            (fun a b c -> { pa = a; pb = b; pc = c })
            [
-             (Field.v "a" uint8 $ fun r -> r.pa);
-             (Field.v "b" uint8 $ fun r -> r.pb);
-             ( Field.v "c"
+             (Field.make "a" uint8 $ fun r -> r.pa);
+             (Field.make "b" uint8 $ fun r -> r.pb);
+             ( Field.make "c"
                  ~action:
                    (Action.on_success
                       [
@@ -626,16 +643,18 @@ let test_codec_field_pos () =
 
 let test_size_names_mapped_field () =
   let sized typ =
-    let f_len = Field.v "len" typ in
-    Codec.v "Sized"
+    let f_len = Field.make "len" typ in
+    Codec.make "Sized"
       (fun k s -> (k, s))
       Codec.
         [
-          f_len $ fst; Field.v "data" (byte_array ~size:(Field.ref f_len)) $ snd;
+          f_len $ fst;
+          Field.make "data" (byte_array ~size:(Field.ref f_len)) $ snd;
         ]
   in
   let lossy =
-    sized (map ~decode:(fun v -> UInt8.to_int v land 3) ~encode:UInt8.v uint8)
+    sized
+      (map ~decode:(fun v -> UInt8.to_int v land 3) ~encode:UInt8.of_int uint8)
   in
   (match Codec.decode lossy (Bytes.of_string "\x07abcdefg") ~off:0 with
   | Ok (k, s) ->

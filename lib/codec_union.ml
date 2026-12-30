@@ -234,7 +234,7 @@ let union_case : type a k.
     a union_case =
  fun ~compile tag ~claimed
      (Case_branch { cb_tag; cb_inner; cb_inject; cb_project; _ }) ->
-  match Codec_bind.v compile cb_inner with
+  match Codec_bind.make compile cb_inner with
   | None -> union_case_plain tag ~claimed cb_tag cb_inner cb_inject cb_project
   | Some bind -> union_case_bound tag ~claimed cb_tag bind cb_inject cb_project
 
@@ -331,7 +331,7 @@ let wide_case cases select ~tag_at w runtime input_end buf base =
     raise_invalid_tag ~at:(tag_at runtime input_end buf base) w
   else Array.unsafe_get cases default
 
-let v ~compile ~tag_fn ~wide ~tag_at tag branches =
+let make ~compile ~tag_fn ~wide ~tag_at tag branches =
   let cases, select = dispatch ~compile tag branches in
   let case_at = case_at cases select ~tag_at
   and wide_case = wide_case cases select ~tag_at in

@@ -85,20 +85,20 @@ let test_stream () =
 let test_enter_order () =
   let r : Ouch.enter_order =
     {
-      message_type = UInt8.v (Char.code 'O');
+      message_type = UInt8.of_int (Char.code 'O');
       order_token = "00000000000042";
-      side = UInt8.v (Char.code 'B');
-      shares = UInt32.v 300;
+      side = UInt8.of_int (Char.code 'B');
+      shares = UInt32.of_int 300;
       stock = "AAPL    ";
-      price = UInt32.v 1_895_000;
-      time_in_force = UInt32.v 99998;
+      price = UInt32.of_int 1_895_000;
+      time_in_force = UInt32.of_int 99998;
       firm = "WIRE";
-      display = UInt8.v (Char.code 'Y');
-      capacity = UInt8.v (Char.code 'P');
-      intermarket_sweep = UInt8.v (Char.code 'N');
+      display = UInt8.of_int (Char.code 'Y');
+      capacity = UInt8.of_int (Char.code 'P');
+      intermarket_sweep = UInt8.of_int (Char.code 'N');
       minimum_quantity = UInt32.zero;
-      cross_type = UInt8.v (Char.code 'N');
-      customer_type = UInt8.v (Char.code 'R');
+      cross_type = UInt8.of_int (Char.code 'N');
+      customer_type = UInt8.of_int (Char.code 'R');
     }
   in
   let want =

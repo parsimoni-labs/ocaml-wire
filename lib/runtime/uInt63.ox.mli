@@ -33,13 +33,13 @@ val to_int_opt : t -> int option @@ portable
 (** [to_int_opt t] is the value as a native [int], or [None] where the [int]
     cannot hold it. *)
 
-val v : int -> t @@ portable
-(** [v n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
-    is negative. {!v_opt} is its total counterpart. A value too wide for its
+val of_int : int -> t @@ portable
+(** [of_int n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
+    is negative. {!of_int_opt} is its total counterpart. A value too wide for its
     field is refused when it is encoded. *)
 
-val v_opt : int -> t option @@ portable
-(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
+val of_int_opt : int -> t option @@ portable
+(** [of_int_opt n] is [Some (of_int n)], or [None] where {!of_int} raises. *)
 
 (**/**)
 

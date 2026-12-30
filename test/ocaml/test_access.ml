@@ -16,21 +16,21 @@ let has what src sub =
     Alcotest.failf "%s: %S is not in the module" what sub
 
 let loads =
-  Codec.v "Loads"
+  Codec.make "Loads"
     (fun a b c d -> (a, b, c, d))
     Codec.
       [
-        (Field.v "a" uint16be $ fun (a, _, _, _) -> a);
-        (Field.v "b" uint16 $ fun (_, b, _, _) -> b);
-        (Field.v "c" (bits ~width:3 U8) $ fun (_, _, c, _) -> c);
-        (Field.v "d" uint64be $ fun (_, _, _, d) -> d);
+        (Field.make "a" uint16be $ fun (a, _, _, _) -> a);
+        (Field.make "b" uint16 $ fun (_, b, _, _) -> b);
+        (Field.make "c" (bits ~width:3 U8) $ fun (_, _, c, _) -> c);
+        (Field.make "d" uint64be $ fun (_, _, _, d) -> d);
       ]
 
 (* On OCaml a field is one unchecked load of its width and byte order, a
    bitfield its word shifted and masked; on OxCaml a load takes its offset
    as an [int64_u], the field's distance in the load itself. *)
 let test_loads () =
-  let ml target = Wire_ocaml.(to_ml (v ~target loads)) in
+  let ml target = Wire_ocaml.(to_ml (make ~target loads)) in
   let ocaml = ml `OCaml in
   has "a big-endian 16-bit field" ocaml "Wire_runtime.Unchecked.u16be buf";
   has "a little-endian 16-bit field" ocaml "Wire_runtime.Unchecked.u16le buf";

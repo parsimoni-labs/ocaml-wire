@@ -3,7 +3,7 @@
 
 type t
 
-val v :
+val make :
   ?pipeline:Hardcaml.Reg_spec.t * Hardcaml.Signal.t ->
   ?max_length:int ->
   capacity:int ->
@@ -69,7 +69,7 @@ module Stream : sig
   type decoder = t
   type t
 
-  val v :
+  val make :
     ?packing:packing ->
     capacity:int ->
     max_length:int ->

@@ -36,13 +36,14 @@ let unsafe_of_int = I.of_int
 
 (* Every non-negative [int] is in range: the native [int] is at most 63 bits
    wide, the width of the carrier. *)
-let v n =
+let of_int n =
   if n < 0 then
     invalid_arg
-      ("Wire.UInt63.v: " ^ string_of_int n ^ " is not an unsigned 63-bit value");
+      ("Wire.UInt63.of_int: " ^ string_of_int n
+     ^ " is not an unsigned 63-bit value");
   I.of_int n
 
-let v_opt n = if n < 0 then None else Some (I.of_int n)
+let of_int_opt n = if n < 0 then None else Some (I.of_int n)
 
 (* A 7-byte value needs 56 bits: a narrower native [int] reads through
    [Int64]. *)

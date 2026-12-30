@@ -4,19 +4,21 @@ let ascii = Char.code
 
 (* {1 Fields} *)
 
-let locate = Field.v "stock_locate" uint16be
-let tracking = Field.v "tracking_number" uint16be
-let timestamp = Field.v "timestamp" (uint 6)
-let stock = Field.v "stock" (byte_array ~size:(int 8))
-let order_ref = Field.v "order_ref" uint64be
+let locate = Field.make "stock_locate" uint16be
+let tracking = Field.make "tracking_number" uint16be
+let timestamp = Field.make "timestamp" (uint 6)
+let stock = Field.make "stock" (byte_array ~size:(int 8))
+let issue_subtype = Field.make "issue_subtype" (byte_array ~size:(int 2))
+let order_ref = Field.make "order_ref" uint64be
 
 let side =
-  Field.v "side" (enum "Side" [ ("Buy", ascii 'B'); ("Sell", ascii 'S') ] uint8)
+  Field.make "side"
+    (enum "Side" [ ("Buy", ascii 'B'); ("Sell", ascii 'S') ] uint8)
 
-let shares = Field.v "shares" uint32be
-let price = Field.v "price" uint32be
-let match_number = Field.v "match_number" uint64be
-let executed_shares = Field.v "executed_shares" uint32be
+let shares = Field.make "shares" uint32be
+let price = Field.make "price" uint32be
+let match_number = Field.make "match_number" uint64be
+let executed_shares = Field.make "executed_shares" uint32be
 
 (* {1 System Event (S)} *)
 
@@ -28,7 +30,7 @@ type system_event = {
 }
 
 let event_code =
-  Field.v "event_code"
+  Field.make "event_code"
     (enum "EventCode"
        [
          ("Start_of_messages", ascii 'O');
@@ -41,7 +43,7 @@ let event_code =
        uint8)
 
 let system_event =
-  Codec.v "SystemEvent"
+  Codec.make "SystemEvent"
     (fun stock_locate tracking_number timestamp event_code ->
       { stock_locate; tracking_number; timestamp; event_code })
     Codec.
@@ -75,7 +77,7 @@ type stock_directory = {
 }
 
 let stock_directory =
-  Codec.v "StockDirectory"
+  Codec.make "StockDirectory"
     (fun stock_locate tracking_number timestamp stock market_category
          financial_status round_lot_size round_lots_only issue_classification
          issue_subtype authenticity short_sale_threshold ipo_flag
@@ -106,21 +108,23 @@ let stock_directory =
         (tracking $ fun (r : stock_directory) -> r.tracking_number);
         (timestamp $ fun (r : stock_directory) -> r.timestamp);
         (stock $ fun (r : stock_directory) -> r.stock);
-        (Field.v "market_category" uint8 $ fun r -> r.market_category);
-        (Field.v "financial_status" uint8 $ fun r -> r.financial_status);
-        (Field.v "round_lot_size" uint32be $ fun r -> r.round_lot_size);
-        (Field.v "round_lots_only" uint8 $ fun r -> r.round_lots_only);
-        (Field.v "issue_classification" uint8 $ fun r -> r.issue_classification);
-        ( Field.v "issue_subtype" (byte_array ~size:(int 2)) $ fun r ->
-          r.issue_subtype );
-        (Field.v "authenticity" uint8 $ fun r -> r.authenticity);
-        (Field.v "short_sale_threshold" uint8 $ fun r -> r.short_sale_threshold);
-        (Field.v "ipo_flag" uint8 $ fun r -> r.ipo_flag);
-        ( Field.v "luld_reference_price_tier" uint8 $ fun r ->
+        (Field.make "market_category" uint8 $ fun r -> r.market_category);
+        (Field.make "financial_status" uint8 $ fun r -> r.financial_status);
+        (Field.make "round_lot_size" uint32be $ fun r -> r.round_lot_size);
+        (Field.make "round_lots_only" uint8 $ fun r -> r.round_lots_only);
+        ( Field.make "issue_classification" uint8 $ fun r ->
+          r.issue_classification );
+        (issue_subtype $ fun r -> r.issue_subtype);
+        (Field.make "authenticity" uint8 $ fun r -> r.authenticity);
+        ( Field.make "short_sale_threshold" uint8 $ fun r ->
+          r.short_sale_threshold );
+        (Field.make "ipo_flag" uint8 $ fun r -> r.ipo_flag);
+        ( Field.make "luld_reference_price_tier" uint8 $ fun r ->
           r.luld_reference_price_tier );
-        (Field.v "etp_flag" uint8 $ fun r -> r.etp_flag);
-        (Field.v "etp_leverage_factor" uint32be $ fun r -> r.etp_leverage_factor);
-        (Field.v "inverse_indicator" uint8 $ fun r -> r.inverse_indicator);
+        (Field.make "etp_flag" uint8 $ fun r -> r.etp_flag);
+        ( Field.make "etp_leverage_factor" uint32be $ fun r ->
+          r.etp_leverage_factor );
+        (Field.make "inverse_indicator" uint8 $ fun r -> r.inverse_indicator);
       ]
 
 (* {1 Add Order (A)} *)
@@ -137,7 +141,7 @@ type add_order = {
 }
 
 let add_order =
-  Codec.v "AddOrder"
+  Codec.make "AddOrder"
     (fun stock_locate tracking_number timestamp order_ref side shares stock
          price ->
       {
@@ -177,7 +181,7 @@ type add_order_mpid = {
 }
 
 let add_order_mpid =
-  Codec.v "AddOrderMpid"
+  Codec.make "AddOrderMpid"
     (fun stock_locate tracking_number timestamp order_ref side shares stock
          price attribution ->
       {
@@ -201,7 +205,7 @@ let add_order_mpid =
         (shares $ fun (r : add_order_mpid) -> r.shares);
         (stock $ fun (r : add_order_mpid) -> r.stock);
         (price $ fun (r : add_order_mpid) -> r.price);
-        ( Field.v "attribution" (byte_array ~size:(int 4)) $ fun r ->
+        ( Field.make "attribution" (byte_array ~size:(int 4)) $ fun r ->
           r.attribution );
       ]
 
@@ -217,7 +221,7 @@ type order_executed = {
 }
 
 let order_executed =
-  Codec.v "OrderExecuted"
+  Codec.make "OrderExecuted"
     (fun stock_locate tracking_number timestamp order_ref executed_shares
          match_number ->
       {
@@ -252,7 +256,7 @@ type order_executed_price = {
 }
 
 let order_executed_price =
-  Codec.v "OrderExecutedPrice"
+  Codec.make "OrderExecutedPrice"
     (fun stock_locate tracking_number timestamp order_ref executed_shares
          match_number printable execution_price ->
       {
@@ -273,10 +277,10 @@ let order_executed_price =
         (order_ref $ fun (r : order_executed_price) -> r.order_ref);
         (executed_shares $ fun (r : order_executed_price) -> r.executed_shares);
         (match_number $ fun (r : order_executed_price) -> r.match_number);
-        ( Field.v "printable"
+        ( Field.make "printable"
             (enum "Printable" [ ("Yes", ascii 'Y'); ("No", ascii 'N') ] uint8)
         $ fun r -> r.printable );
-        (Field.v "execution_price" uint32be $ fun r -> r.execution_price);
+        (Field.make "execution_price" uint32be $ fun r -> r.execution_price);
       ]
 
 (* {1 Order Cancel (X)} *)
@@ -290,7 +294,7 @@ type order_cancel = {
 }
 
 let order_cancel =
-  Codec.v "OrderCancel"
+  Codec.make "OrderCancel"
     (fun stock_locate tracking_number timestamp order_ref cancelled_shares ->
       { stock_locate; tracking_number; timestamp; order_ref; cancelled_shares })
     Codec.
@@ -299,7 +303,7 @@ let order_cancel =
         (tracking $ fun (r : order_cancel) -> r.tracking_number);
         (timestamp $ fun (r : order_cancel) -> r.timestamp);
         (order_ref $ fun (r : order_cancel) -> r.order_ref);
-        (Field.v "cancelled_shares" uint32be $ fun r -> r.cancelled_shares);
+        (Field.make "cancelled_shares" uint32be $ fun r -> r.cancelled_shares);
       ]
 
 (* {1 Order Delete (D)} *)
@@ -312,7 +316,7 @@ type order_delete = {
 }
 
 let order_delete =
-  Codec.v "OrderDelete"
+  Codec.make "OrderDelete"
     (fun stock_locate tracking_number timestamp order_ref ->
       { stock_locate; tracking_number; timestamp; order_ref })
     Codec.
@@ -336,7 +340,7 @@ type order_replace = {
 }
 
 let order_replace =
-  Codec.v "OrderReplace"
+  Codec.make "OrderReplace"
     (fun stock_locate tracking_number timestamp original_order_ref new_order_ref
          shares price ->
       {
@@ -353,8 +357,9 @@ let order_replace =
         (locate $ fun (r : order_replace) -> r.stock_locate);
         (tracking $ fun (r : order_replace) -> r.tracking_number);
         (timestamp $ fun (r : order_replace) -> r.timestamp);
-        (Field.v "original_order_ref" uint64be $ fun r -> r.original_order_ref);
-        (Field.v "new_order_ref" uint64be $ fun r -> r.new_order_ref);
+        ( Field.make "original_order_ref" uint64be $ fun r ->
+          r.original_order_ref );
+        (Field.make "new_order_ref" uint64be $ fun r -> r.new_order_ref);
         (shares $ fun (r : order_replace) -> r.shares);
         (price $ fun (r : order_replace) -> r.price);
       ]
@@ -374,7 +379,7 @@ type trade = {
 }
 
 let trade =
-  Codec.v "Trade"
+  Codec.make "Trade"
     (fun stock_locate tracking_number timestamp order_ref side shares stock
          price match_number ->
       {
@@ -432,10 +437,10 @@ let types =
     ("System_event", 'S', 12);
   ]
 
-let length = Field.v "length" uint16be
+let length = Field.make "length" uint16be
 
 let message_type =
-  Field.v "message_type"
+  Field.make "message_type"
     ~where:(fun t ->
       let size =
         List.fold_right
@@ -447,7 +452,7 @@ let message_type =
     (enum "MessageType" (List.map (fun (n, c, _) -> (n, ascii c)) types) uint8)
 
 let case' c body ~inject ~project =
-  case ~index:(UInt8.v (ascii c)) (codec body) ~inject ~project
+  case ~index:(UInt8.of_int (ascii c)) (codec body) ~inject ~project
 
 let body =
   Field.union "body" ~on:message_type ~casetype:"ItchBody"
@@ -493,7 +498,7 @@ let f_length = Codec.(length $ fun r -> r.length)
 let f_message = Codec.(body $ fun r -> r.message)
 
 let codec =
-  Codec.v "ItchMessage"
+  Codec.make "ItchMessage"
     (fun length message_type message -> { length; message_type; message })
     Codec.[ f_length; (message_type $ fun r -> r.message_type); f_message ]
 

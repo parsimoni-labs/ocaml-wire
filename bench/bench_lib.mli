@@ -25,9 +25,9 @@ val alloc_words : int -> (unit -> unit) -> float
 type t
 (** A benchmark spec with up to 3 tiers. *)
 
-val v : string -> size:int -> ?reset:(unit -> unit) -> (unit -> unit) -> t
-(** [v label ~size ?reset ocaml] creates a benchmark with the OCaml tier only.
-    [reset] is called before each tier-check and each measurement phase to
+val make : string -> size:int -> ?reset:(unit -> unit) -> (unit -> unit) -> t
+(** [make label ~size ?reset ocaml] creates a benchmark with the OCaml tier
+    only. [reset] is called before each tier-check and each measurement phase to
     reinitialize mutable state (cycling indexes, counters, etc.). *)
 
 val with_c : (bytes -> int -> int -> int) -> bytes -> t -> t

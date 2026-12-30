@@ -27,7 +27,7 @@ let pp_case ppf (label, c, (src, intf)) =
     \  end in@\n\
     \  %a@\n\
      @\n"
-    label intf src Diff_glue.Record.pp (Diff_glue.Record.v c)
+    label intf src Diff_glue.Record.pp (Diff_glue.Record.make c)
 
 open Diff_glue
 
@@ -361,7 +361,7 @@ let rec view_tails ~m ~path ~all prefix (r : V.record) =
 (* The backend of the views of the module [m], which hands out every output,
    checked against [m]'s fold of [ls] and against the codec [codec]. *)
 let pp_view_backend ppf ~m ~codec ~ls c =
-  let records = V.v c in
+  let records = V.make c in
   let tails, read_tails =
     view_tails ~m ~path:m ~all:records.records "" records.root
   in
@@ -391,13 +391,13 @@ let pp_view_backend ppf ~m ~codec ~ls c =
               | Elements { presence = None; _ } ->
                   true
               | _ -> false)
-            (Wire_ocaml.Views.v c).members
+            (Wire_ocaml.Views.make c).members
      then "_"
      else "v")
-    (if tails = [] then view_outputs ~m ~path:m (Wire_ocaml.Views.v c)
+    (if tails = [] then view_outputs ~m ~path:m (Wire_ocaml.Views.make c)
      else
        Fmt.str "(%s @@ %s)"
-         (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
+         (view_outputs ~m ~path:m (Wire_ocaml.Views.make c))
          read_tails)
 
 (* Whether the module holds a fixed record's members, which the record
@@ -426,12 +426,12 @@ let held_copies ~m c =
           (Fmt.str "%s.%s: not the record decode gives" m name)
     | _ -> None
   in
-  String.concat "" (List.filter_map held (V.v c).root.members)
+  String.concat "" (List.filter_map held (V.make c).root.members)
 
 (* The backend of the values of the module [m], when its codec's record holds
    more than named scalars at constant offsets. *)
 let pp_values_backend ppf ~m ~codec ~ls c =
-  if not (has_record Wire_ocaml.(to_ml (v ~target:`OCaml c))) then begin
+  if not (has_record Wire_ocaml.(to_ml (make ~target:`OCaml c))) then begin
     let wrap, codec = codec in
     Fmt.pf ppf
       "%s Diff_ocaml.values_scan ~name:%S ~codec:%s ~fields:[%a] ~full:%a { \
@@ -460,24 +460,24 @@ let scanners ~codec c modules =
       (* The reduction of the codec, where the generator takes it. *)
       let g, reduce =
         match Diff_ocaml.reduction c with
-        | None -> (Wire_ocaml.v ~target:t ~folds c, None)
+        | None -> (Wire_ocaml.make ~target:t ~folds c, None)
         | Some tree -> (
             let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
             let reduces = [ Wire_gen.reduce r ] in
             let lanes () =
               if simd && t = `OxCaml then
-                try Some (Wire_ocaml.v ~target:t ~simd ~folds ~reduces c)
+                try Some (Wire_ocaml.make ~target:t ~simd ~folds ~reduces c)
                 with Invalid_argument _ -> None
               else None
             in
             match
               match lanes () with
               | Some g -> g
-              | None -> Wire_ocaml.v ~target:t ~folds ~reduces c
+              | None -> Wire_ocaml.make ~target:t ~folds ~reduces c
             with
             | g -> (g, Some (Diff_ocaml.show_reduction tree))
             | exception Invalid_argument _ ->
-                (Wire_ocaml.v ~target:t ~folds c, None))
+                (Wire_ocaml.make ~target:t ~folds c, None))
       in
       let pp ppf () =
         Fmt.pf ppf
@@ -591,9 +591,9 @@ let cases () =
     List.partition_map
       (fun (label, Fuzz_gen.Pack g) ->
         let c = Fuzz_gen.codec g in
-        match Wire_ocaml.to_ml (Wire_ocaml.v ~target c) with
+        match Wire_ocaml.to_ml (Wire_ocaml.make ~target c) with
         | src ->
-            let intf = Wire_ocaml.to_mli (Wire_ocaml.v ~target c) in
+            let intf = Wire_ocaml.to_mli (Wire_ocaml.make ~target c) in
             Left (label, Fuzz_gen.Pack g, (src, intf))
         | exception Invalid_argument msg -> Right (label, msg))
       Diff_ocaml.scan_codecs

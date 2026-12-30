@@ -24,10 +24,10 @@ let () =
         write (Filename.concat dir (name ^ ".rs")) (Wire_rust.to_rs m)
       in
       rs "stack_selected"
-        (Wire_rust.v ~name:"stack_selected" ~folds:[ Flow_modules.checksum ]
+        (Wire_rust.make ~name:"stack_selected" ~folds:[ Flow_modules.checksum ]
            Packet_stack.codec);
       rs "flow"
-        (Wire_rust.v ~name:"flow" ~folds:[ Flow_modules.flow ]
+        (Wire_rust.make ~name:"flow" ~folds:[ Flow_modules.flow ]
            Packet_stack.capture);
-      headers { g = (fun name c -> rs name (Wire_rust.v ~name c)) }
+      headers { g = (fun name c -> rs name (Wire_rust.make ~name c)) }
   | _ -> Wire_ocaml.main Flow_modules.all

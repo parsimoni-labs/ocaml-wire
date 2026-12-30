@@ -37,7 +37,7 @@ let circuit mode label plan =
     else None
   in
   let pipeline = match mode with Pipelined -> controls | _ -> None in
-  let decoder = H.v ?pipeline ~capacity ~data ~length plan in
+  let decoder = H.make ?pipeline ~capacity ~data ~length plan in
   let decoder =
     match (mode, controls) with
     | Registered, Some (spec, enable) -> H.register ~enable spec decoder
@@ -200,7 +200,7 @@ let cases =
         && not (String.equal selected_case c.label)
       then None
       else
-        let plan = Wire_ocaml.Plan.v c.codec in
+        let plan = Wire_ocaml.Plan.make c.codec in
         let oracle = Diff_driver.oracle c.label in
         let hardware = simulator Combinational c.label c.codec plan oracle in
         let registered = simulator Registered c.label c.codec plan oracle in

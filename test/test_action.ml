@@ -8,14 +8,14 @@ type bits_xy = { bx : int; by : int }
 
 let test_assign_propagates () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "AssignProp"
+    make "AssignProp"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:(Action.on_success [ Action.assign out (Field.ref f_x) ])
             uint8
         $ fun r -> r.x );
@@ -31,21 +31,21 @@ let test_assign_propagates () =
 let test_assign_propagates_fail () =
   (* A constraint cannot read an output param: 3D holds it as a pointer. *)
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   Alcotest.(check bool)
     "refused" true
     (raises_invalid (fun () ->
          let open Codec in
-         v "AssignPropFail"
+         make "AssignPropFail"
            (fun x y -> { x; y })
            [
-             ( Field.v "x"
+             ( Field.make "x"
                  ~action:
                    (Action.on_success [ Action.assign out (Field.ref f_x) ])
                  uint8
              $ fun r -> r.x );
-             ( Field.v "y"
+             ( Field.make "y"
                  ~where:(fun _ ->
                    Expr.(Param.expr out + Field.ref f_y <= int 10))
                  uint8
@@ -54,14 +54,14 @@ let test_assign_propagates_fail () =
 
 let test_assign_expr () =
   let out = Param.output "out" uint16be in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "AssignExpr"
+    make "AssignExpr"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [ Action.assign out Expr.(Field.ref f_x + int 1) ])
@@ -80,9 +80,9 @@ let test_assign_expr () =
 let test_return_true () =
   let codec =
     let open Codec in
-    v "RetTrue" Fun.id
+    make "RetTrue" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:(Action.on_success [ Action.return_bool (Expr.bool true) ])
           uint8
         $ Fun.id;
@@ -94,9 +94,9 @@ let test_return_true () =
 let test_return_false () =
   let codec =
     let open Codec in
-    v "RetFalse" Fun.id
+    make "RetFalse" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:(Action.on_success [ Action.return_bool (Expr.bool false) ])
           uint8
         $ Fun.id;
@@ -106,12 +106,12 @@ let test_return_false () =
   expect_constraint_fail (Codec.decode codec buf ~off:0)
 
 let test_return_bool_expr () =
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "RetExprOk" Fun.id
+    make "RetExprOk" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:
             (Action.on_success
                [ Action.return_bool Expr.(Field.ref f_x > int 10) ])
@@ -123,12 +123,12 @@ let test_return_bool_expr () =
   ignore (decode_ok (Codec.decode codec buf ~off:0))
 
 let test_return_bool_expr_fail () =
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "RetExprFail" Fun.id
+    make "RetExprFail" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:
             (Action.on_success
                [ Action.return_bool Expr.(Field.ref f_x > int 10) ])
@@ -144,9 +144,10 @@ let test_return_bool_expr_fail () =
 let test_abort () =
   let codec =
     let open Codec in
-    v "AbortTest" Fun.id
+    make "AbortTest" Fun.id
       [
-        Field.v "x" ~action:(Action.on_success [ Action.abort ]) uint8 $ Fun.id;
+        Field.make "x" ~action:(Action.on_success [ Action.abort ]) uint8
+        $ Fun.id;
       ]
   in
   let buf = Bytes.of_string "\x42" in
@@ -156,15 +157,15 @@ let test_abort () =
 
 let test_var_local () =
   let out = Param.output "out" uint16be in
-  let f_x = Field.v "x" uint8 in
-  let f_tmp = Field.v "tmp" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_tmp = Field.make "tmp" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "VarLocal"
+    make "VarLocal"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [
@@ -185,14 +186,14 @@ let test_var_local () =
 
 let check_if_gate label ~threshold ~input ~expected =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v label
+    make label
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [
@@ -218,14 +219,14 @@ let test_if_false_branch () =
 
 let test_if_else () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "IfElse"
+    make "IfElse"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [
@@ -246,12 +247,12 @@ let test_if_else () =
 
 let test_if_abort_in_else () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "IfAbort" Fun.id
+    make "IfAbort" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:
             (Action.on_success
                [
@@ -270,14 +271,14 @@ let test_if_abort_in_else () =
 
 let test_if_nested () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "IfNested"
+    make "IfNested"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [
@@ -304,12 +305,12 @@ let test_if_nested () =
 (* On_act vs On_success *)
 
 let test_on_act () =
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "OnAct" Fun.id
+    make "OnAct" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:
             (Action.on_act [ Action.return_bool Expr.(Field.ref f_x = int 42) ])
           uint8
@@ -325,16 +326,16 @@ let test_on_act () =
 
 let test_stmt_sequencing () =
   let out = Param.output "out" uint16be in
-  let f_x = Field.v "x" uint8 in
-  let f_a = Field.v "a" uint8 in
-  let f_b = Field.v "b" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_x = Field.make "x" uint8 in
+  let f_a = Field.make "a" uint8 in
+  let f_b = Field.make "b" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "Sequence"
+    make "Sequence"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success
                  [
@@ -355,9 +356,9 @@ let test_stmt_sequencing () =
 let test_return_short_circuits () =
   let codec =
     let open Codec in
-    v "ShortCircuit" Fun.id
+    make "ShortCircuit" Fun.id
       [
-        Field.v "x"
+        Field.make "x"
           ~action:
             (Action.on_success
                [ Action.return_bool (Expr.bool true); Action.abort ])
@@ -370,13 +371,13 @@ let test_return_short_circuits () =
 
 let test_abort_short_circuits () =
   let out = Param.output "out" uint8 in
-  let f_y = Field.v "y" uint8 in
+  let f_y = Field.make "y" uint8 in
   let codec =
     let open Codec in
-    v "AbortShort"
+    make "AbortShort"
       (fun x y -> { x; y })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:
               (Action.on_success [ Action.abort; Action.assign out (int 1) ])
             uint8
@@ -393,8 +394,8 @@ let test_abort_short_circuits () =
 let test_empty_action () =
   let codec =
     let open Codec in
-    v "Empty" Fun.id
-      [ Field.v "x" ~action:(Action.on_success []) uint8 $ Fun.id ]
+    make "Empty" Fun.id
+      [ Field.make "x" ~action:(Action.on_success []) uint8 $ Fun.id ]
   in
   let buf = Bytes.of_string "\x42" in
   ignore (decode_ok (Codec.decode codec buf ~off:0))
@@ -403,17 +404,17 @@ let test_empty_action () =
 
 let test_action_on_bitfield () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "BFAction"
+    make "BFAction"
       (fun bx by -> { bx; by })
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:(Action.on_success [ Action.assign out (Field.ref f_x) ])
             (bits ~width:4 U8)
         $ fun r -> r.bx );
-        (Field.v "y" (bits ~width:4 U8) $ fun r -> r.by);
+        (Field.make "y" (bits ~width:4 U8) $ fun r -> r.by);
       ]
   in
   let env = Codec.env codec in
@@ -427,19 +428,19 @@ let test_action_on_bitfield () =
 let test_encode_output_no_env () =
   (* Encoding never reads an output param, so it needs no env. *)
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let codec =
     let open Codec in
-    v "EncOut"
+    make "EncOut"
       (fun x -> x)
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:(Action.on_success [ Action.assign out (Field.ref f_x) ])
             uint8
         $ fun x -> x );
       ]
   in
-  let seven = UInt8.v 7 in
+  let seven = UInt8.of_int 7 in
   let buf = Bytes.create (Codec.size codec seven) in
   Codec.encode codec seven buf ~off:0;
   Alcotest.(check int) "encoded byte" 7 (Bytes.get_uint8 buf 0);
@@ -451,13 +452,13 @@ let test_encode_output_no_env () =
 
 let test_encode_embedded_output_no_env () =
   let out = Param.output "out" uint8 in
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let inner =
     let open Codec in
-    v "EncOutInner"
+    make "EncOutInner"
       (fun x -> x)
       [
-        ( Field.v "x"
+        ( Field.make "x"
             ~action:(Action.on_success [ Action.assign out (Field.ref f_x) ])
             uint8
         $ fun x -> x );
@@ -465,11 +466,11 @@ let test_encode_embedded_output_no_env () =
   in
   let outer =
     let open Codec in
-    v "EncOutOuter"
+    make "EncOutOuter"
       (fun i -> i)
-      [ (Field.v "inner" (codec inner) $ fun i -> i) ]
+      [ (Field.make "inner" (codec inner) $ fun i -> i) ]
   in
-  let seven = UInt8.v 7 in
+  let seven = UInt8.of_int 7 in
   let buf = Bytes.create (Codec.size outer seven) in
   Codec.encode outer seven buf ~off:0;
   Alcotest.(check int) "encoded byte" 7 (Bytes.get_uint8 buf 0)
@@ -479,12 +480,13 @@ let test_encode_embedded_output_no_env () =
 let test_allocating_encode_runs_actions () =
   let codec =
     let open Codec in
-    v "AllocAction" Fun.id
+    make "AllocAction" Fun.id
       [
-        Field.v "x" ~action:(Action.on_success [ Action.abort ]) uint8 $ Fun.id;
+        Field.make "x" ~action:(Action.on_success [ Action.abort ]) uint8
+        $ Fun.id;
       ]
   in
-  let value = UInt8.v 7 in
+  let value = UInt8.of_int 7 in
   let buf = Bytes.create 1 in
   Codec.encode codec value buf ~off:0;
   Alcotest.(check int)
@@ -499,9 +501,9 @@ let test_allocating_encode_runs_actions () =
 
 let test_allocating_encode_returns_fresh_storage () =
   let codec =
-    Codec.v "AllocBytes" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ]
+    Codec.make "AllocBytes" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ]
   in
-  let value = UInt8.v 0x42 in
+  let value = UInt8.of_int 0x42 in
   let bytes = Codec.to_bytes codec value in
   let other_bytes = Codec.to_bytes codec value in
   let string = Codec.to_string codec value in

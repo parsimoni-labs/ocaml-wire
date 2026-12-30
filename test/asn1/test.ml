@@ -381,12 +381,12 @@ typedef struct WireOuter(mutable WireCtx *ctx)
 
 let test_outer_framed_3d () =
   let c =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun tag inner -> (tag, inner))
       Codec.
         [
-          Field.v "tag" uint8 $ fst;
-          Field.v "inner" (codec Asn1_modules.framed) $ snd;
+          Field.make "tag" uint8 $ fst;
+          Field.make "inner" (codec Asn1_modules.framed) $ snd;
         ]
   in
   Alcotest.(check string) "ffi" outer_framed_3d_ffi (to_3d ~mode:`Ffi c)

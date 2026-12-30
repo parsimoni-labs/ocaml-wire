@@ -3,8 +3,8 @@
     Each [t] pairs a codec with four Alcobar streams: values with the bytes that
     decode to them, arbitrary bytes, bytes at the boundary of each constraint
     the codec checks, and well-typed values that break one of those constraints,
-    which encode must refuse. {!Codec.v} composes gens into a record gen as
-    {!Wire.Codec.v} composes typs, and a record gen is itself a [t]. *)
+    which encode must refuse. {!Codec.make} composes gens into a record gen as
+    {!Wire.Codec.make} composes typs, and a record gen is itself a [t]. *)
 
 type 'a t
 (** A fuzz generator paired with the codec it tests. *)
@@ -360,23 +360,23 @@ val repeat_seq : ?name:string -> bytes:int -> 'a t -> 'a list t
     [Field.repeat_seq ~seq:Wire.Private.Types.seq_list ~size:(...)]. *)
 
 val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
+(** [field_constraint] exercises [Wire.Field.make ~where] with a constraint
     referencing a previous field. *)
 
 val field_sum : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_sum] exercises [Wire.Field.v ~where] with a constraint over the field
-    and a previous one. *)
+(** [field_sum] exercises [Wire.Field.make ~where] with a constraint over the
+    field and a previous one. *)
 
 val self_int64 : Wire.UInt64.t t
-(** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with
-    [Wire.Field.int64]. *)
+(** [self_int64] exercises [Wire.Field.make ~where] over a 64-bit field read
+    with [Wire.Field.int64]. *)
 
 val param_input : Wire.UInt8.t t
 (** [param_input] is a codec referencing [Wire.Param.input] in its [~where];
     tests bind the env. *)
 
 val action : Wire.UInt8.t t
-(** [action] is a codec with [Wire.Field.v ~action:...] exercising the
+(** [action] is a codec with [Wire.Field.make ~action:...] exercising the
     {!Wire.Action} surface ([on_success], [var], [assign], [if_],
     [return_bool]). *)
 
@@ -464,7 +464,8 @@ module Codec : sig
     | [] : ('r, 'r) fields
     | ( :: ) : ('a, 'r) field * ('f, 'r) fields -> ('a -> 'f, 'r) fields
 
-  val v : string -> ?equal:('r -> 'r -> bool) -> 'f -> ('f, 'r) fields -> 'r t
-  (** [v name builder fields] composes leaves into a record gen whose codec is
-      the flat [Wire.Codec.v name builder typs] you'd write by hand. *)
+  val make :
+    string -> ?equal:('r -> 'r -> bool) -> 'f -> ('f, 'r) fields -> 'r t
+  (** [make name builder fields] composes leaves into a record gen whose codec
+      is the flat [Wire.Codec.make name builder typs] you'd write by hand. *)
 end

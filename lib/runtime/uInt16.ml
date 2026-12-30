@@ -10,10 +10,11 @@ let pp = Format.pp_print_int
 (* The one place the range is checked: every other path takes a [t]. *)
 let[@inline never] out_of_range n =
   invalid_arg
-    ("Wire.UInt16.v: " ^ string_of_int n ^ " is not an unsigned 16-bit value")
+    ("Wire.UInt16.of_int: " ^ string_of_int n
+   ^ " is not an unsigned 16-bit value")
 
-let[@inline] v n = if n lsr 16 <> 0 then out_of_range n else n
-let v_opt n = if n < min_int || n > max_int then None else Some n
+let[@inline] of_int n = if n lsr 16 <> 0 then out_of_range n else n
+let of_int_opt n = if n < min_int || n > max_int then None else Some n
 let to_int n = n
 
 include Prims.Identity

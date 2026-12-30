@@ -341,7 +341,7 @@ let test_check_provenance () =
   ignore (Fmt.kstr Sys.command "rm -rf %s" tmpdir)
 
 let doc_codec name =
-  Codec.v name (fun v -> v) Codec.[ (Field.v "v" uint8 $ fun v -> v) ]
+  Codec.make name (fun v -> v) Codec.[ (Field.make "v" uint8 $ fun v -> v) ]
 
 let test_generate_dune_standalone () =
   let tmpdir = Filename.temp_dir "wire_3d_dune_doc" "" in
@@ -498,48 +498,49 @@ let test_generate_standalone () =
 let diff_enum_codec =
   let open Wire in
   let color = enum "Color" [ ("Red", 0); ("Green", 1); ("Blue", 2) ] uint8 in
-  let f = Field.v "hue" color in
-  Codec.v "HueMsg" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
+  let f = Field.make "hue" color in
+  Codec.make "HueMsg" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
 
 let diff_range_codec =
   let open Wire in
   let fn =
-    Field.v "n" uint8 ~where:(fun self -> Expr.(Field.ref self < int 100))
+    Field.make "n" uint8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
-  let fm = Field.v "m" uint8 in
-  Codec.v "RangeMsg"
+  let fm = Field.make "m" uint8 in
+  Codec.make "RangeMsg"
     (fun n m -> (n, m))
     [ Codec.( $ ) fn fst; Codec.( $ ) fm snd ]
 
 let diff_bits_codec =
   let open Wire in
   let fa =
-    Field.v "a" (bits ~width:3 U8) ~where:(fun self ->
+    Field.make "a" (bits ~width:3 U8) ~where:(fun self ->
         Expr.(Field.ref self < int 5))
   in
-  let fb = Field.v "b" (bits ~width:5 U8) in
-  Codec.v "BitMsg"
+  let fb = Field.make "b" (bits ~width:5 U8) in
+  Codec.make "BitMsg"
     (fun a b -> (a, b))
     [ Codec.( $ ) fa fst; Codec.( $ ) fb snd ]
 
 let diff_nested_exact_codec =
   let open Wire in
-  Codec.v "NestedExact" Fun.id
-    Codec.[ Field.v "value" (nested ~size:(int 4) zeroterm) $ Fun.id ]
+  Codec.make "NestedExact" Fun.id
+    Codec.[ Field.make "value" (nested ~size:(int 4) zeroterm) $ Fun.id ]
 
 let diff_nested_at_most_codec =
   let open Wire in
-  Codec.v "NestedAtMost" Fun.id
-    Codec.[ Field.v "value" (nested_at_most ~size:(int 4) zeroterm) $ Fun.id ]
+  Codec.make "NestedAtMost" Fun.id
+    Codec.
+      [ Field.make "value" (nested_at_most ~size:(int 4) zeroterm) $ Fun.id ]
 
 let diff_array_exact_codec =
   let open Wire in
-  Codec.v "ArrayExact" Fun.id
-    Codec.[ Field.v "items" (array ~len:(int 3) uint8) $ Fun.id ]
+  Codec.make "ArrayExact" Fun.id
+    Codec.[ Field.make "items" (array ~len:(int 3) uint8) $ Fun.id ]
 
 let diff_repeat_exact_codec =
   let open Wire in
-  Codec.v "RepeatExact" Fun.id
+  Codec.make "RepeatExact" Fun.id
     Codec.[ Field.repeat "items" ~size:(int 4) uint16be $ Fun.id ]
 
 (* A parameterized codec: the harness binds the input parameter in the codec
@@ -548,11 +549,11 @@ let diff_param_codec =
   let open Wire in
   let max_len = Param.input "max_len" uint8 in
   let f_length =
-    Field.v "Length" uint8 ~where:(fun self ->
+    Field.make "Length" uint8 ~where:(fun self ->
         Expr.(Field.ref self <= Param.expr max_len))
   in
-  let f_data = Field.v "Data" (byte_array ~size:(Field.ref f_length)) in
-  Codec.v "Bounded"
+  let f_data = Field.make "Data" (byte_array ~size:(Field.ref f_length)) in
+  Codec.make "Bounded"
     (fun len data -> (len, data))
     [ Codec.( $ ) f_length fst; Codec.( $ ) f_data snd ]
 
@@ -581,13 +582,13 @@ let test_zeroterm_with_siblings () =
   Gate.needs_3d_exe ();
   let open Wire in
   let c =
-    Codec.v "ZtSiblings"
+    Codec.make "ZtSiblings"
       (fun tag name last -> (tag, name, last))
       Codec.
         [
-          (Field.v "tag" uint8 $ fun (t, _, _) -> t);
-          (Field.v "name" zeroterm $ fun (_, n, _) -> n);
-          (Field.v "last" uint8 $ fun (_, _, l) -> l);
+          (Field.make "tag" uint8 $ fun (t, _, _) -> t);
+          (Field.make "name" zeroterm $ fun (_, n, _) -> n);
+          (Field.make "last" uint8 $ fun (_, _, l) -> l);
         ]
   in
   let line = Agree.corpus_line "ZtSiblings" c in
@@ -610,14 +611,14 @@ let test_sized_by_a_field () =
   Gate.needs_3d_exe ();
   let open Wire in
   let sized name typ =
-    let f_n = Field.v "n" uint8 in
-    Codec.v name
+    let f_n = Field.make "n" uint8 in
+    Codec.make name
       (fun n s t -> (n, s, t))
       Codec.
         [
           (f_n $ fun (n, _, _) -> n);
-          (Field.v "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s);
-          (Field.v "t" uint8 $ fun (_, _, t) -> t);
+          (Field.make "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s);
+          (Field.make "t" uint8 $ fun (_, _, t) -> t);
         ]
   in
   let counted = sized "Counted" (fun n -> array ~len:n uint16be) in
@@ -669,15 +670,15 @@ let test_doc_differential_nested_regions () =
    sides accept, and [3], [21] from the bottom, which [b <= 20] rejects. *)
 let diff_msb_inner base name =
   let open Wire in
-  Codec.v name
+  Codec.make name
     (fun a b -> (a, b))
     Codec.
       [
-        Field.v "a"
+        Field.make "a"
           ~where:(fun r -> Expr.(Field.ref r <= int 5))
           (bits ~width:3 base)
         $ fst;
-        Field.v "b"
+        Field.make "b"
           ~where:(fun r -> Expr.(Field.ref r <= int 20))
           (bits ~width:5 base)
         $ snd;
@@ -686,15 +687,15 @@ let diff_msb_inner base name =
 let diff_msb_field_codec =
   let open Wire in
   let inner = diff_msb_inner U8 "MsbInner" in
-  Codec.v "MsbField"
+  Codec.make "MsbField"
     (fun g x -> (g, x))
-    Codec.[ Field.v "g" (codec inner) $ fst; Field.v "x" uint8 $ snd ]
+    Codec.[ Field.make "g" (codec inner) $ fst; Field.make "x" uint8 $ snd ]
 
 let diff_msb_array_codec =
   let open Wire in
   let inner = diff_msb_inner U16 "MsbInner16" in
-  Codec.v "MsbArray" Fun.id
-    Codec.[ Field.v "items" (array ~len:(int 2) (codec inner)) $ Fun.id ]
+  Codec.make "MsbArray" Fun.id
+    Codec.[ Field.make "items" (array ~len:(int 2) (codec inner)) $ Fun.id ]
 
 let test_doc_differential_msb_sub_codec () =
   Gate.needs_3d_exe ();
@@ -736,19 +737,19 @@ let test_doc_differential_region_cardinality () =
    the EverParse validator must accept the same inputs. *)
 let diff_span_sub_codec =
   let open Wire in
-  let len = Field.v "Length" uint16be in
-  Codec.v "SpanSub"
+  let len = Field.make "Length" uint16be in
+  Codec.make "SpanSub"
     (fun len data -> (len, data))
     Codec.
       [
         len $ fst;
-        Field.v "Data" (byte_array ~size:Expr.(Field.ref len - int 7)) $ snd;
+        Field.make "Data" (byte_array ~size:Expr.(Field.ref len - int 7)) $ snd;
       ]
 
 let diff_opt_region_codec name region =
   let open Wire in
-  let tag = Field.v "tag" uint8 and size_f = Field.v "size" uint8 in
-  Codec.v name
+  let tag = Field.make "tag" uint8 and size_f = Field.make "size" uint8 in
+  Codec.make name
     (fun t s v -> (t, s, v))
     Codec.
       [
@@ -824,9 +825,9 @@ let test_archive_hides_raw_validators () =
   begin
     let name = "symspec" and package = "sym-doc" in
     let codec =
-      Codec.v "Sample"
+      Codec.make "Sample"
         (fun v -> v)
-        [ Codec.( $ ) (Field.v "X" uint32be) (fun v -> v) ]
+        [ Codec.( $ ) (Field.make "X" uint32be) (fun v -> v) ]
     in
     let codecs = [ Wire_3d.pack codec ] in
     let tmpdir = Filename.temp_dir "wire_3d_sym_" "" in
@@ -881,9 +882,9 @@ let test_archive_hides_raw_validators () =
 let diff_signed_codec =
   let open Wire in
   let f =
-    Field.v "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
+    Field.make "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
-  Codec.v "SignedMsg" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
+  Codec.make "SignedMsg" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
 
 let test_doc_differential_signed () =
   Gate.needs_3d_exe ();
@@ -896,14 +897,14 @@ let test_doc_differential_signed () =
    none, where an unclaimed tag is a rejection the two have to agree on. *)
 let diff_union_codec =
   let open Wire in
-  let f_kind = Field.v "kind" uint8 in
+  let f_kind = Field.make "kind" uint8 in
   let body =
     Field.union "body" ~on:f_kind ~casetype:"UnionBody"
       [
-        case ~index:(UInt8.v 1) uint16be
+        case ~index:(UInt8.of_int 1) uint16be
           ~inject:(fun v -> `Short v)
           ~project:(function `Short v -> Some v | _ -> None);
-        case ~index:(UInt8.v 2) uint32be
+        case ~index:(UInt8.of_int 2) uint32be
           ~inject:(fun v -> `Long v)
           ~project:(function `Long v -> Some v | _ -> None);
         default uint8
@@ -911,25 +912,25 @@ let diff_union_codec =
           ~project:(function `Other (tag, v) -> Some (tag, v) | _ -> None);
       ]
   in
-  Codec.v "UnionMsg"
+  Codec.make "UnionMsg"
     (fun kind sum body tail -> (kind, sum, body, tail))
     Codec.
       [
         (f_kind $ fun (k, _, _, _) -> k);
-        (Field.v "sum" uint32be $ fun (_, s, _, _) -> s);
+        (Field.make "sum" uint32be $ fun (_, s, _, _) -> s);
         (body $ fun (_, _, b, _) -> b);
-        (Field.v "tail" uint8 $ fun (_, _, _, t) -> t);
+        (Field.make "tail" uint8 $ fun (_, _, _, t) -> t);
       ]
 
 let diff_union_bits_codec =
   let open Wire in
-  let f_kind = Field.v "kind" (bits ~width:4 U8) in
-  Codec.v "UnionBits"
+  let f_kind = Field.make "kind" (bits ~width:4 U8) in
+  Codec.make "UnionBits"
     (fun kind flags body -> (kind, flags, body))
     Codec.
       [
         (f_kind $ fun (k, _, _) -> k);
-        (Field.v "flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
+        (Field.make "flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
         ( Field.union "body" ~on:f_kind ~casetype:"UnionBitsBody"
             [
               case ~index:3 uint16be ~inject:Either.left
@@ -952,10 +953,10 @@ let test_doc_differential_union () =
    guard on both sides. *)
 let diff_union_sized_codec =
   let open Wire in
-  let f_length = Field.v "length" uint8 in
-  let f_kind = Field.v "kind" uint8 in
+  let f_length = Field.make "length" uint8 in
+  let f_kind = Field.make "kind" uint8 in
   let body_size = Expr.(Field.ref f_length - int 1) in
-  Codec.v "UnionSized"
+  Codec.make "UnionSized"
     (fun length kind body tail -> (length, kind, body, tail))
     Codec.
       [
@@ -963,7 +964,7 @@ let diff_union_sized_codec =
         (f_kind $ fun (_, k, _, _) -> k);
         ( Field.union "body" ~on:f_kind ~casetype:"UnionSizedBody"
             [
-              case ~index:(UInt8.v 1)
+              case ~index:(UInt8.of_int 1)
                 (byte_array ~size:(Field.ref f_length))
                 ~inject:(fun v -> `Known v)
                 ~project:(function `Known v -> Some v | _ -> None);
@@ -974,25 +975,25 @@ let diff_union_sized_codec =
                   | `Other (tag, v) -> Some (tag, v) | _ -> None);
             ]
         $ fun (_, _, b, _) -> b );
-        (Field.v "tail" uint8 $ fun (_, _, _, t) -> t);
+        (Field.make "tail" uint8 $ fun (_, _, _, t) -> t);
       ]
 
 let diff_inline_sized_codec =
   let open Wire in
-  let f_n = Field.v "n" uint8 in
-  Codec.v "InlineSized"
+  let f_n = Field.make "n" uint8 in
+  Codec.make "InlineSized"
     (fun n body -> (n, body))
     Codec.
       [
         (f_n $ fun (n, _) -> n);
-        ( Field.v "body"
+        ( Field.make "body"
             (casetype "InlineBody" uint8
                [
-                 case ~index:(UInt8.v 1)
+                 case ~index:(UInt8.of_int 1)
                    (byte_array ~size:Expr.(Field.ref f_n - int 2))
                    ~inject:(fun v -> `A v)
                    ~project:(function `A v -> Some v | _ -> None);
-                 case ~index:(UInt8.v 2) uint16be
+                 case ~index:(UInt8.of_int 2) uint16be
                    ~inject:(fun v -> `B v)
                    ~project:(function `B v -> Some v | _ -> None);
                ])
@@ -1013,16 +1014,17 @@ let diff_param_case_codec =
   let open Wire in
   let size_p = Param.input "case_size" uint8 in
   let inner =
-    Codec.v "ParamCaseBody" Fun.id
-      Codec.[ Field.v "data" (byte_array ~size:(Param.expr size_p)) $ Fun.id ]
+    Codec.make "ParamCaseBody" Fun.id
+      Codec.
+        [ Field.make "data" (byte_array ~size:(Param.expr size_p)) $ Fun.id ]
   in
-  Codec.v "ParamCaseOuter" Fun.id
+  Codec.make "ParamCaseOuter" Fun.id
     Codec.
       [
-        Field.v "case"
+        Field.make "case"
           (casetype "ParamCase" uint8
              [
-               case ~index:(UInt8.v 1) (codec inner)
+               case ~index:(UInt8.of_int 1) (codec inner)
                  ~inject:(fun value -> `Body value)
                  ~project:(function `Body value -> Some value);
              ])
@@ -1046,9 +1048,11 @@ let test_doc_differential_param_case () =
    truncated line would misparse its verdict into a false mismatch. *)
 let diff_large_payload_codec =
   let open Wire in
-  Codec.v "SharedMem"
+  Codec.make "SharedMem"
     (fun d -> d)
-    [ Codec.( $ ) (Field.v "data" (byte_array ~size:(int 8192))) (fun d -> d) ]
+    [
+      Codec.( $ ) (Field.make "data" (byte_array ~size:(int 8192))) (fun d -> d);
+    ]
 
 let test_doc_differential_large_payload () =
   Gate.needs_3d_exe ();
@@ -1061,9 +1065,9 @@ let test_doc_differential_large_payload () =
    [everparse_name] or its call links to an undeclared function. *)
 let diff_caps_name_codec =
   let open Wire in
-  Codec.v "SpaceOSFrame"
+  Codec.make "SpaceOSFrame"
     (fun v -> v)
-    [ Codec.( $ ) (Field.v "v" uint8) (fun v -> v) ]
+    [ Codec.( $ ) (Field.make "v" uint8) (fun v -> v) ]
 
 let test_doc_differential_caps_name () =
   Gate.needs_3d_exe ();
@@ -1123,10 +1127,10 @@ let diff_wrapped_param_codec =
     Param.input "limit" (map ~decode:Fun.id ~encode:Fun.id uint64be)
   in
   let f_v =
-    Field.v "v" uint64be ~where:(fun self ->
+    Field.make "v" uint64be ~where:(fun self ->
         Expr.(Field.ref self <= Param.expr limit))
   in
-  Codec.v "Limited" (fun v -> v) [ Codec.( $ ) f_v (fun v -> v) ]
+  Codec.make "Limited" (fun v -> v) [ Codec.( $ ) f_v (fun v -> v) ]
 
 let test_doc_differential_wrapped_param () =
   Gate.needs_3d_exe ();
@@ -1214,31 +1218,31 @@ let check_scenarios scenarios =
 (* Codec names covering each case of the name normalization. *)
 let e2e_simple_codec =
   let open Wire in
-  let f = Field.v "x" uint8 in
-  Codec.v "Demo" (fun x -> x) [ Codec.( $ ) f (fun x -> x) ]
+  let f = Field.make "x" uint8 in
+  Codec.make "Demo" (fun x -> x) [ Codec.( $ ) f (fun x -> x) ]
 
 let e2e_allcaps_codec =
   let open Wire in
-  let f = Field.v "x" uint8 in
-  Codec.v "CLCW" (fun x -> x) [ Codec.( $ ) f (fun x -> x) ]
+  let f = Field.make "x" uint8 in
+  Codec.make "CLCW" (fun x -> x) [ Codec.( $ ) f (fun x -> x) ]
 
 let e2e_tm_codec =
   let open Wire in
-  let f = Field.v "version" (bits ~width:4 U8) in
-  Codec.v "TMFrame" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
+  let f = Field.make "version" (bits ~width:4 U8) in
+  Codec.make "TMFrame" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
 
 let e2e_snake_codec =
   let open Wire in
-  let fv = Field.v "v" uint8 in
-  let fl = Field.v "len" uint16be in
-  Codec.v "rpmsg_endpoint_info"
+  let fv = Field.make "v" uint8 in
+  let fl = Field.make "len" uint16be in
+  Codec.make "rpmsg_endpoint_info"
     (fun v l -> (v, l))
     [ Codec.( $ ) fv fst; Codec.( $ ) fl snd ]
 
 let e2e_mixed_codec =
   let open Wire in
-  let fh = Field.v "h" uint8 in
-  Codec.v "EP_Header" (fun h -> h) [ Codec.( $ ) fh (fun h -> h) ]
+  let fh = Field.make "h" uint8 in
+  Codec.make "EP_Header" (fun h -> h) [ Codec.( $ ) fh (fun h -> h) ]
 
 (* The decoder rejects a length below the header size. The 3D projection
    states the same bound on [Length], so this codec needs no explicit length
@@ -1246,27 +1250,30 @@ let e2e_mixed_codec =
 let e2e_underflow_codec =
   let open Wire in
   let header_size = 7 in
-  let f_len = Field.v "Length" uint16be in
+  let f_len = Field.make "Length" uint16be in
   let f_data =
-    Field.v "Data" (byte_array ~size:Expr.(Field.ref f_len - int header_size))
+    Field.make "Data"
+      (byte_array ~size:Expr.(Field.ref f_len - int header_size))
   in
   let open Codec in
-  v "UnderflowCheck" (fun len data -> (len, data)) [ f_len $ fst; f_data $ snd ]
+  make "UnderflowCheck"
+    (fun len data -> (len, data))
+    [ f_len $ fst; f_data $ snd ]
 
 (* The same span after a field 3D cannot refine: the guard belongs on
    [Length], not on the byte array before [Data]. *)
 let e2e_underflow_padded_codec =
   let open Wire in
   let f_len =
-    Field.v "Length" uint16be ~where:(fun self ->
+    Field.make "Length" uint16be ~where:(fun self ->
         Expr.(Field.ref self >= int 7))
   in
-  let f_pad = Field.v "Pad" (byte_array ~size:(int 2)) in
+  let f_pad = Field.make "Pad" (byte_array ~size:(int 2)) in
   let f_data =
-    Field.v "Data" (byte_array ~size:Expr.(Field.ref f_len - int 7))
+    Field.make "Data" (byte_array ~size:Expr.(Field.ref f_len - int 7))
   in
   let open Codec in
-  v "UnderflowPadded"
+  make "UnderflowPadded"
     (fun len pad data -> (len, pad, data))
     [
       (f_len $ fun (l, _, _) -> l);
@@ -1283,16 +1290,17 @@ let e2e_casetype_codec =
   let body : ep_case_v typ =
     casetype "CtBody" uint8
       [
-        case ~index:(UInt8.v 1) uint16
+        case ~index:(UInt8.of_int 1) uint16
           ~inject:(fun v -> `U16 v)
           ~project:(function `U16 v -> Some v | _ -> None);
         default uint8
           ~inject:(fun _tag v -> `Default v)
-          ~project:(function `Default v -> Some (UInt8.v 0xFF, v) | _ -> None);
+          ~project:(function
+            | `Default v -> Some (UInt8.of_int 0xFF, v) | _ -> None);
       ]
   in
-  let f = Field.v "msg" body in
-  Codec.v "Ctt" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
+  let f = Field.make "msg" body in
+  Codec.make "Ctt" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
 (* A case body whose sub-codec ends in [all_bytes]: the sub-codec is its own
    typedef before the dispatch declaration, and its [all_bytes] reads to the
@@ -1302,12 +1310,12 @@ type channel_confirm = Session of session | Tcpip of Wire.UInt16.t
 
 let session_codec =
   let open Wire in
-  let f_recip = Field.v "recipient" uint32be in
-  let f_rest = Field.v "rest" all_bytes in
-  Codec.v "Session"
+  let f_recip = Field.make "recipient" uint32be in
+  let f_rest = Field.make "rest" all_bytes in
+  Codec.make "Session"
     (fun r b -> { recipient = Wire.Private.UInt32.to_int r; rest = b })
     [
-      Codec.( $ ) f_recip (fun s -> Wire.Private.UInt32.v s.recipient);
+      Codec.( $ ) f_recip (fun s -> Wire.Private.UInt32.of_int s.recipient);
       Codec.( $ ) f_rest (fun s -> s.rest);
     ]
 
@@ -1316,16 +1324,16 @@ let e2e_codec_in_casetype =
   let body : channel_confirm typ =
     casetype "Confirm" uint8
       [
-        case ~index:(UInt8.v 1) (codec session_codec)
+        case ~index:(UInt8.of_int 1) (codec session_codec)
           ~inject:(fun s -> Session s)
           ~project:(function Session s -> Some s | _ -> None);
-        case ~index:(UInt8.v 2) uint16be
+        case ~index:(UInt8.of_int 2) uint16be
           ~inject:(fun n -> Tcpip n)
           ~project:(function Tcpip n -> Some n | _ -> None);
       ]
   in
-  let f = Field.v "msg" body in
-  Codec.v "ChannelOpen" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
+  let f = Field.make "msg" body in
+  Codec.make "ChannelOpen" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
 (* [Field.repeat] over a variable-size sub-codec (a length-prefixed name)
    projects to the byte-budget repeat [Ext exts[:byte-size total]]. *)
@@ -1333,26 +1341,26 @@ type ext = { name : string }
 
 let ext_codec =
   let open Wire in
-  let f_len = Field.v "name_len" uint8 in
-  let f_name = Field.v "name" (byte_array ~size:(Field.ref f_len)) in
-  Codec.v "Ext"
+  let f_len = Field.make "name_len" uint8 in
+  let f_name = Field.make "name" (byte_array ~size:(Field.ref f_len)) in
+  Codec.make "Ext"
     (fun _l n -> { name = n })
     [
-      Codec.( $ ) f_len (fun e -> UInt8.v (String.length e.name));
+      Codec.( $ ) f_len (fun e -> UInt8.of_int (String.length e.name));
       Codec.( $ ) f_name (fun e -> e.name);
     ]
 
 let e2e_repeat_var_elem =
   let open Wire in
-  let f_total = Field.v "total" uint8 in
+  let f_total = Field.make "total" uint8 in
   let f_exts =
     Field.repeat "exts" ~size:(Field.ref f_total) (codec ext_codec)
   in
-  Codec.v "Exts"
+  Codec.make "Exts"
     (fun _t xs -> xs)
     [
       Codec.( $ ) f_total (fun xs ->
-          UInt8.v
+          UInt8.of_int
             (List.fold_left (fun a e -> a + 1 + String.length e.name) 0 xs));
       Codec.( $ ) f_exts (fun xs -> xs);
     ]
@@ -1364,12 +1372,12 @@ type dhcp_opt = Pad | End | Generic of string
 
 let dhcp_opt_body_codec =
   let open Wire in
-  let f_len = Field.v "len" uint8 in
-  let f_data = Field.v "data" (byte_array ~size:(Field.ref f_len)) in
-  Codec.v "DhcpOptBody"
+  let f_len = Field.make "len" uint8 in
+  let f_data = Field.make "data" (byte_array ~size:(Field.ref f_len)) in
+  Codec.make "DhcpOptBody"
     (fun _l d -> d)
     [
-      Codec.( $ ) f_len (fun d -> UInt8.v (String.length d));
+      Codec.( $ ) f_len (fun d -> UInt8.of_int (String.length d));
       Codec.( $ ) f_data (fun d -> d);
     ]
 
@@ -1378,39 +1386,39 @@ let e2e_repeat_casetype_codec =
   let opt : dhcp_opt typ =
     casetype "DhcpOpt" uint8
       [
-        case ~index:(UInt8.v 0) empty
+        case ~index:(UInt8.of_int 0) empty
           ~inject:(fun () -> Pad)
           ~project:(function Pad -> Some () | _ -> None);
-        case ~index:(UInt8.v 255) empty
+        case ~index:(UInt8.of_int 255) empty
           ~inject:(fun () -> End)
           ~project:(function End -> Some () | _ -> None);
-        case ~index:(UInt8.v 53)
+        case ~index:(UInt8.of_int 53)
           (codec dhcp_opt_body_codec)
           ~inject:(fun d -> Generic d)
           ~project:(function Generic d -> Some d | _ -> None);
       ]
   in
   let size = function Pad | End -> 1 | Generic d -> 2 + String.length d in
-  let f_total = Field.v "total" uint8 in
+  let f_total = Field.make "total" uint8 in
   let f_opts = Field.repeat "opts" ~size:(Field.ref f_total) opt in
-  Codec.v "DhcpOpts"
+  Codec.make "DhcpOpts"
     (fun _t xs -> xs)
     [
       Codec.( $ ) f_total (fun xs ->
-          UInt8.v (List.fold_left (fun a o -> a + size o) 0 xs));
+          UInt8.of_int (List.fold_left (fun a o -> a + size o) 0 xs));
       Codec.( $ ) f_opts (fun xs -> xs);
     ]
 
 let e2e_zeroterm_codec =
   let open Wire in
-  let f_name = Field.v "name" zeroterm in
-  Codec.v "ZtRec" Fun.id Codec.[ f_name $ Fun.id ]
+  let f_name = Field.make "name" zeroterm in
+  Codec.make "ZtRec" Fun.id Codec.[ f_name $ Fun.id ]
 
 let e2e_zeroterm_at_most_codec =
   let open Wire in
-  let f_tag = Field.v "tag" (zeroterm_at_most ~size:(int 8)) in
-  let f_n = Field.v "n" uint8 in
-  Codec.v "ZtAtMostRec"
+  let f_tag = Field.make "tag" (zeroterm_at_most ~size:(int 8)) in
+  let f_n = Field.make "n" uint8 in
+  Codec.make "ZtAtMostRec"
     (fun tag n -> (tag, n))
     [ Codec.( $ ) f_tag fst; Codec.( $ ) f_n snd ]
 
@@ -1419,22 +1427,22 @@ let e2e_zeroterm_at_most_codec =
    setter takes it by offset. *)
 let e2e_embedded_var_codec =
   let open Wire in
-  let f_len = Field.v "Length" uint32be in
+  let f_len = Field.make "Length" uint32be in
   let ssh_string =
-    Codec.v "SshString"
+    Codec.make "SshString"
       (fun len data -> (len, data))
       [
         Codec.( $ ) f_len (fun (l, _) -> l);
         Codec.( $ )
-          (Field.v "Bytes" (byte_slice ~size:(Field.ref f_len)))
+          (Field.make "Bytes" (byte_slice ~size:(Field.ref f_len)))
           (fun (_, d) -> d);
       ]
   in
-  let f_reason = Field.v "ReasonCode" uint32be in
-  let f_desc = Field.v "Description" (codec ssh_string) in
-  let f_lang = Field.v "Language" (codec ssh_string) in
+  let f_reason = Field.make "ReasonCode" uint32be in
+  let f_desc = Field.make "Description" (codec ssh_string) in
+  let f_lang = Field.make "Language" (codec ssh_string) in
   let open Codec in
-  v "Disconnect"
+  make "Disconnect"
     (fun r d l -> (r, d, l))
     [
       (f_reason $ fun (r, _, _) -> r);
@@ -1446,10 +1454,10 @@ let e2e_embedded_var_codec =
    NUL-terminated strings. Projects through a synthesised element struct. *)
 let e2e_repeat_zeroterm_codec =
   let open Wire in
-  let f_n = Field.v "N" uint16be in
+  let f_n = Field.make "N" uint16be in
   let f_names = Field.repeat "Names" ~size:(Field.ref f_n) zeroterm in
   let open Codec in
-  v "ZtRep" (fun n names -> (n, names)) [ f_n $ fst; f_names $ snd ]
+  make "ZtRep" (fun n names -> (n, names)) [ f_n $ fst; f_names $ snd ]
 
 (* Two [Field.optional]s under one presence condition, over a variable-size
    inner: a self-delimiting sub-codec projects as a casetype dispatched on the
@@ -1457,26 +1465,26 @@ let e2e_repeat_zeroterm_codec =
    region. *)
 let e2e_optional_var_codec =
   let open Wire in
-  let f_len = Field.v "Length" uint32be in
+  let f_len = Field.make "Length" uint32be in
   let opt_str =
-    Codec.v "OptStr"
+    Codec.make "OptStr"
       (fun len data -> (len, data))
       [
         Codec.( $ ) f_len (fun (l, _) -> l);
         Codec.( $ )
-          (Field.v "Bytes" (byte_slice ~size:(Field.ref f_len)))
+          (Field.make "Bytes" (byte_slice ~size:(Field.ref f_len)))
           (fun (_, d) -> d);
       ]
   in
-  let f_gate = Field.v "Gate" uint8 in
+  let f_gate = Field.make "Gate" uint8 in
   let cond = Expr.(Field.ref f_gate <> int 0) in
   let f_desc = Field.optional "Desc" ~present:cond (codec opt_str) in
-  let f_blen = Field.v "BodyLen" uint8 in
+  let f_blen = Field.make "BodyLen" uint8 in
   let f_body =
     Field.optional "Body" ~present:cond (byte_array ~size:(Field.ref f_blen))
   in
   let open Codec in
-  v "OptVarRec"
+  make "OptVarRec"
     (fun g d bl b -> (g, d, bl, b))
     [
       (f_gate $ fun (g, _, _, _) -> g);
@@ -1490,33 +1498,35 @@ let e2e_optional_var_codec =
    [UINT8] under a [len * width] byte budget. *)
 let e2e_array_byte_chunks_codec =
   let open Wire in
-  let f_tag = Field.v "Tag" uint8 in
+  let f_tag = Field.make "Tag" uint8 in
   let f_addrs =
-    Field.v "Addrs" (array ~len:(int 3) (byte_array ~size:(int 4)))
+    Field.make "Addrs" (array ~len:(int 3) (byte_array ~size:(int 4)))
   in
   let open Codec in
-  v "ArrChunks" (fun tag addrs -> (tag, addrs)) [ f_tag $ fst; f_addrs $ snd ]
+  make "ArrChunks"
+    (fun tag addrs -> (tag, addrs))
+    [ f_tag $ fst; f_addrs $ snd ]
 
 (* [Field.repeat] over a fixed byte_array element: a count-prefixed list of
    n-byte chunks. Projects the element as bare [UINT8] under the byte budget. *)
 let e2e_repeat_byte_chunks_codec =
   let open Wire in
-  let f_n = Field.v "N" uint16be in
+  let f_n = Field.make "N" uint16be in
   let f_chunks =
     Field.repeat "Chunks" ~size:(Field.ref f_n) (byte_array ~size:(int 4))
   in
   let open Codec in
-  v "RepChunks" (fun n chunks -> (n, chunks)) [ f_n $ fst; f_chunks $ snd ]
+  make "RepChunks" (fun n chunks -> (n, chunks)) [ f_n $ fst; f_chunks $ snd ]
 
 (* A capital [V] just before [Validate] in the validator name
    ([VeritySuperblockValidateWireVeritySuperblock]), which the generated
    test.c calls by that name. *)
 let e2e_vname_codec =
   let open Wire in
-  let f_sig = Field.v "signature" (byte_array ~size:(int 8)) in
-  let f_version = Field.v "version" uint32 in
+  let f_sig = Field.make "signature" (byte_array ~size:(int 8)) in
+  let f_version = Field.make "version" uint32 in
   let open Codec in
-  v "VeritySuperblock" (fun s v -> (s, v)) [ f_sig $ fst; f_version $ snd ]
+  make "VeritySuperblock" (fun s v -> (s, v)) [ f_sig $ fst; f_version $ snd ]
 
 let test_e2e_compile_run () =
   check_scenarios
@@ -1602,12 +1612,12 @@ let check_size ~name ~expected codec =
     (Private.Everparse.wire_size schema)
 
 let pack_four_u8 label ta tb tc td =
-  let fa = Field.v "a" ta in
-  let fb = Field.v "b" tb in
-  let fc = Field.v "c" tc in
-  let fd = Field.v "d" td in
+  let fa = Field.make "a" ta in
+  let fb = Field.make "b" tb in
+  let fc = Field.make "c" tc in
+  let fd = Field.make "d" td in
   let open Codec in
-  v label
+  make label
     (fun a b c d -> (a, b, c, d))
     [
       (fa $ fun (a, _, _, _) -> a);
@@ -1631,21 +1641,21 @@ let all_bool_codec =
 
 (* 5 + 5 bits on U8 spill into a second U8. *)
 let spill_u8_codec =
-  let f1 = Field.v "a" (bits ~width:5 U8) in
-  let f2 = Field.v "b" (bits ~width:5 U8) in
+  let f1 = Field.make "a" (bits ~width:5 U8) in
+  let f2 = Field.make "b" (bits ~width:5 U8) in
   let open Codec in
-  v "SpillU8" (fun a b -> (a, b)) [ f1 $ fst; f2 $ snd ]
+  make "SpillU8" (fun a b -> (a, b)) [ f1 $ fst; f2 $ snd ]
 
 (* Bit group broken by a non-bitfield field. Two separate U8 groups plus
    the intervening scalar. *)
 let broken_by_scalar_codec =
-  let f1 = Field.v "a" (bits ~width:4 U8) in
-  let f2 = Field.v "b" (bits ~width:4 U8) in
-  let f3 = Field.v "sep" uint8 in
-  let f4 = Field.v "c" (bits ~width:4 U8) in
-  let f5 = Field.v "d" (bits ~width:4 U8) in
+  let f1 = Field.make "a" (bits ~width:4 U8) in
+  let f2 = Field.make "b" (bits ~width:4 U8) in
+  let f3 = Field.make "sep" uint8 in
+  let f4 = Field.make "c" (bits ~width:4 U8) in
+  let f5 = Field.make "d" (bits ~width:4 U8) in
   let open Codec in
-  v "BrokenByScalar"
+  make "BrokenByScalar"
     (fun a b sep c d -> (a, b, sep, c, d))
     [
       (f1 $ fun (a, _, _, _, _) -> a);
@@ -1657,11 +1667,11 @@ let broken_by_scalar_codec =
 
 (* U32BE bitfields: total 32 bits -> one U32. *)
 let u32_pack_codec =
-  let f1 = Field.v "a" (bits ~width:8 U32be) in
-  let f2 = Field.v "b" (bits ~width:16 U32be) in
-  let f3 = Field.v "c" (bits ~width:8 U32be) in
+  let f1 = Field.make "a" (bits ~width:8 U32be) in
+  let f2 = Field.make "b" (bits ~width:16 U32be) in
+  let f3 = Field.make "c" (bits ~width:8 U32be) in
   let open Codec in
-  v "U32Pack"
+  make "U32Pack"
     (fun a b c -> (a, b, c))
     [
       (f1 $ fun (a, _, _) -> a);
@@ -1672,11 +1682,12 @@ let u32_pack_codec =
 (* A constrained bitfield must still coalesce. *)
 let where_wrapped_codec =
   let f1 =
-    Field.v "a" (bits ~width:4 U8) ~where:(fun a -> Expr.(Field.ref a <= int 5))
+    Field.make "a" (bits ~width:4 U8) ~where:(fun a ->
+        Expr.(Field.ref a <= int 5))
   in
-  let f2 = Field.v "b" (bits ~width:4 U8) in
+  let f2 = Field.make "b" (bits ~width:4 U8) in
   let open Codec in
-  v "WhereWrapped" (fun a b -> (a, b)) [ f1 $ fst; f2 $ snd ]
+  make "WhereWrapped" (fun a b -> (a, b)) [ f1 $ fst; f2 $ snd ]
 
 let test_projection_sizes () =
   check_size ~name:"SsidStyle" ~expected:1 ssid_style_codec;
@@ -1752,33 +1763,33 @@ let test_projection_filenames () =
 let arith_codecs =
   let open Wire in
   let shl =
-    let a = Field.v "a" uint8 in
-    Codec.v "ArithShl"
+    let a = Field.make "a" uint8 in
+    Codec.make "ArithShl"
       (fun a l -> (a, l))
       Codec.
         [
           a $ fst;
-          Field.v "l" uint16be ~where:(fun l ->
+          Field.make "l" uint16be ~where:(fun l ->
               Expr.(Field.ref l >= Field.ref a lsl int 2))
           $ snd;
         ]
   in
-  let ihl = Field.v "IHL" (bits ~width:4 U8) in
+  let ihl = Field.make "IHL" (bits ~width:4 U8) in
   let mul =
-    Codec.v "ArithMul"
+    Codec.make "ArithMul"
       (fun v i l -> (v, i, l))
       Codec.
         [
-          (Field.v "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
+          (Field.make "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
           (ihl $ fun (_, i, _) -> i);
-          ( Field.v "Length" uint16be ~where:(fun l ->
+          ( Field.make "Length" uint16be ~where:(fun l ->
                 Expr.(Field.ref l >= Field.ref ihl * int 4))
           $ fun (_, _, l) -> l );
         ]
   in
-  let n = Field.v "n" int8 in
+  let n = Field.make "n" int8 in
   let signed =
-    Codec.v "ArithSigned"
+    Codec.make "ArithSigned"
       (fun n d -> (n, d))
       Codec.
         [
@@ -1786,24 +1797,24 @@ let arith_codecs =
           Field.optional "d" ~present:Expr.(Field.ref n >= int 5) uint8 $ snd;
         ]
   in
-  let m = Field.v "m" uint8 in
+  let m = Field.make "m" uint8 in
   let size =
-    Codec.v "ArithSize"
+    Codec.make "ArithSize"
       (fun m d -> (m, d))
       Codec.
         [
           m $ fst;
-          Field.v "d" (byte_array ~size:Expr.(Field.ref m lsl int 2)) $ snd;
+          Field.make "d" (byte_array ~size:Expr.(Field.ref m lsl int 2)) $ snd;
         ]
   in
-  let w = Field.v "v" uint8 in
+  let w = Field.make "v" uint8 in
   let sub =
-    Codec.v "ArithSub"
+    Codec.make "ArithSub"
       (fun v l -> (v, l))
       Codec.
         [
           w $ fst;
-          Field.v "l" uint8 ~where:(fun l ->
+          Field.make "l" uint8 ~where:(fun l ->
               Expr.(Field.ref w >= int 1 && Field.ref l >= Field.ref w - int 1))
           $ snd;
         ]
@@ -1813,9 +1824,11 @@ let arith_codecs =
      of a [uint32]. *)
   let k = max_int - 5 in
   let wide name cond =
-    Codec.v name Fun.id
+    Codec.make name Fun.id
       Codec.
-        [ Field.v "a" uint32be ~where:(fun f -> cond (Field.ref f)) $ Fun.id ]
+        [
+          Field.make "a" uint32be ~where:(fun f -> cond (Field.ref f)) $ Fun.id;
+        ]
   in
   let near62 = wide "ArithNear62" Expr.(fun a -> a + int k >= int max_int) in
   let near63 =

@@ -59,8 +59,8 @@ type t
 (** The order book, the stock of each locate and whether it is watched, the ring
     the orders are written to and the counts of the day. *)
 
-val v : unit -> t
-(** [v ()] is a handler with an empty book. *)
+val make : unit -> t
+(** [make ()] is a handler with an empty book. *)
 
 val book : t -> book
 (** [book t] is the order book of [t]. *)

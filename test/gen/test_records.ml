@@ -1,7 +1,7 @@
 module Records = Wire_gen.Records
 
 let test_records () =
-  let r = Records.v Schemas.checked in
+  let r = Records.make Schemas.checked in
   Alcotest.(check (list string))
     "members"
     [ "version"; "ihl"; "length"; "ttl"; "proto" ]
@@ -14,22 +14,25 @@ let test_records () =
    holds: each keeps its order, the later one takes [_2]. *)
 let test_alike () =
   let inner =
-    Wire.Codec.v "Inner"
+    Wire.Codec.make "Inner"
       (fun a b -> (a, b))
       Wire.Codec.
-        [ Wire.Field.v "A" Wire.uint8 $ fst; Wire.Field.v "a" Wire.uint8 $ snd ]
+        [
+          Wire.Field.make "A" Wire.uint8 $ fst;
+          Wire.Field.make "a" Wire.uint8 $ snd;
+        ]
   in
   let outer =
-    Wire.Codec.v "Outer"
+    Wire.Codec.make "Outer"
       (fun x y h -> (x, y, h))
       Wire.Codec.
         [
-          (Wire.Field.v "x" Wire.uint8 $ fun (x, _, _) -> x);
-          (Wire.Field.v "X" Wire.uint8 $ fun (_, y, _) -> y);
-          (Wire.Field.v "H" (Wire.codec inner) $ fun (_, _, h) -> h);
+          (Wire.Field.make "x" Wire.uint8 $ fun (x, _, _) -> x);
+          (Wire.Field.make "X" Wire.uint8 $ fun (_, y, _) -> y);
+          (Wire.Field.make "H" (Wire.codec inner) $ fun (_, _, h) -> h);
         ]
   in
-  let r = Records.v outer in
+  let r = Records.make outer in
   Alcotest.(check (list string))
     "members" [ "x"; "x_2"; "h" ]
     (List.map Records.member_name r.root.members);

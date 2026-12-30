@@ -36,13 +36,13 @@
     - a module whose codec holds a byte slice links [bytesrw], for the
       [Bytesrw.Bytes.Slice.t] it hands out.
 
-    A generator executable declares its modules with {!v} and hands them to
+    A generator executable declares its modules with {!make} and hands them to
     {!main}, which writes the files a dune rule's command line names:
     {v
     (* gen.ml *)
     let () =
       let folds = [ Wire_gen.fold Codec.[ Space.apid ] ] in
-      Wire_ocaml.(main [ v ~folds Space.packet_codec ])
+      Wire_ocaml.(main [ make ~folds Space.packet_codec ])
     v}
     {v
     (rule
@@ -65,7 +65,7 @@ type target = [ `OCaml | `OxCaml ]
 type t
 (** The type for the module generated from a codec. *)
 
-val v :
+val make :
   ?name:string ->
   ?target:target ->
   ?simd:bool ->
@@ -74,8 +74,8 @@ val v :
   ?maps:Wire_gen.map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c], which
-    never refers to [c]:
+(** [make ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c],
+    which never refers to [c]:
     - [name] is its name (defaults to the codec's name split at its words and
       lower-cased: [CapturedIPv4] is [captured_ipv4]);
     - [target] is the compiler it is for (defaults to the one the generator runs
@@ -169,7 +169,7 @@ val main : t list -> unit
 
 (** {1:modules The generated module}
 
-    The signatures every module {!v} writes meets, so a test ascribes it to
+    The signatures every module {!make} writes meets, so a test ascribes it to
     them: [module _ : Wire_ocaml.FIXED = Space_packet]. The codec's fields give
     the rest:
     {ul
@@ -432,9 +432,9 @@ module Views : sig
       of its presence, and its body, a member named [""], [None] where it has
       none. *)
 
-  val v : 'r Wire.Codec.t -> t
-  (** [v c] is the views the module of [c] has. Raises [Invalid_argument] for a
-      codec no fold covers. *)
+  val make : 'r Wire.Codec.t -> t
+  (** [make c] is the views the module of [c] has. Raises [Invalid_argument] for
+      a codec no fold covers. *)
 end
 
 (** {1:plan The plan}

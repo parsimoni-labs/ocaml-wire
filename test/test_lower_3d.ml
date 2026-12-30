@@ -6,13 +6,18 @@ let contains ~sub s = Re.execp (Re.compile (Re.str sub)) s
    [_RefByte_lk<n>], which is declared when the array is in a sub-codec too. *)
 let test_lookup_array_in_sub_codec () =
   let inner =
-    Codec.v "Inner"
+    Codec.make "Inner"
       (fun v -> v)
       Codec.
-        [ Field.v "k" (array ~len:(int 2) (lookup [ 0; 1; 2 ] uint8)) $ Fun.id ]
+        [
+          Field.make "k" (array ~len:(int 2) (lookup [ 0; 1; 2 ] uint8))
+          $ Fun.id;
+        ]
   in
   let outer =
-    Codec.v "Outer" (fun v -> v) Codec.[ Field.v "i" (codec inner) $ Fun.id ]
+    Codec.make "Outer"
+      (fun v -> v)
+      Codec.[ Field.make "i" (codec inner) $ Fun.id ]
   in
   let out =
     Private.Everparse.Raw.to_3d

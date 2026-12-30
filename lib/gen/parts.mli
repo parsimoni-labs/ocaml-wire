@@ -143,7 +143,7 @@ val walk_plan : ?maps:(string * typ) list -> 'a Wire.Codec.t -> Plan.t
     [maps] (defaults to none) read through them. Raises {!Plan.Unsupported} when
     [c] has none. *)
 
-val v :
+val make :
   by:string ->
   ?require:require ->
   ?simd:bool ->
@@ -153,7 +153,7 @@ val v :
   ?before_walk:(unit -> unit) ->
   'r Wire.Codec.t ->
   t
-(** [v ~by c] is the parts of the module of [c], with [folds] and [reduces].
+(** [make ~by c] is the parts of the module of [c], with [folds] and [reduces].
     [require] defaults to [`Record] with [simd] and to [`Any] otherwise; a fold
     and a reduction need the walk. [before_walk ()] is called once the parts and
     the names are checked, before the walk's folds and reductions are: the

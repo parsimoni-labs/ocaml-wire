@@ -1378,7 +1378,7 @@ and lane env ?bits (l : Ir.lane) xs =
   | Store_lanes, [ Var w; a ] -> v "store" [ buf w; at w; x a ]
   | Gather, [ Var w; stride ] -> v "gather" [ buf w; at w; expr env stride ]
   | Gather8, [ Var w; stride ] -> v "gather8" [ buf w; at w; expr env stride ]
-  | Splat, [ a ] -> v (if bits = 8 then "v8" else "v") [ expr env a ]
+  | Splat, [ a ] -> v (if bits = 8 then "splat8" else "splat") [ expr env a ]
   | Extract i, [ a ] -> v (s8 "get") [ x a; string_of_int i ]
   | Sum, [ a ] -> v (s8 "sum") [ x a ]
   | Before, [ p; a ] -> v (s8 "before") [ x p; x a ]
@@ -1902,5 +1902,6 @@ let mli target (m : Ir.modl) =
     [
       header m;
       (if m.doc = "" then "" else Fmt.str "(** %s *)\n\n" m.doc);
-      parts_mli cx ~portable ~items:None (Wire_gen.Sections.v target m.items);
+      parts_mli cx ~portable ~items:None
+        (Wire_gen.Sections.of_items target m.items);
     ]

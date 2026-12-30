@@ -18,7 +18,7 @@ let benchmark ~n_frames =
   let ocaml_result () = checksum st in
   let c_result () = c_tm_reassemble_checksum buf 0 in
   let t =
-    v "Wire OCaml" ~size:cadu_size ~reset:(fun () -> reset st) (step st)
+    make "Wire OCaml" ~size:cadu_size ~reset:(fun () -> reset st) (step st)
     |> with_c c_tm_reassemble buf
     |> with_expect ~equal:Int.equal ~pp:pp_checksum ~c:c_result ocaml_result
   in

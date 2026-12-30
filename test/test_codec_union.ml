@@ -14,14 +14,14 @@ type packet = {
   tail : UInt8.t;
 }
 
-let f_kind = Field.v "Kind" uint8
+let f_kind = Field.make "Kind" uint8
 
 let payload_cases =
   [
-    case ~index:(UInt8.v 1) uint16be
+    case ~index:(UInt8.of_int 1) uint16be
       ~inject:(fun v -> `Ping v)
       ~project:(function `Ping v -> Some v | _ -> None);
-    case ~index:(UInt8.v 2) uint32be
+    case ~index:(UInt8.of_int 2) uint32be
       ~inject:(fun v -> `Data v)
       ~project:(function `Data v -> Some v | _ -> None);
     default uint8
@@ -30,23 +30,23 @@ let payload_cases =
   ]
 
 let packet_codec =
-  Codec.v "UnionPacket"
+  Codec.make "UnionPacket"
     (fun kind checksum body tail -> { kind; checksum; body; tail })
     Codec.
       [
         (f_kind $ fun p -> p.kind);
-        (Field.v "Checksum" uint32be $ fun p -> p.checksum);
+        (Field.make "Checksum" uint32be $ fun p -> p.checksum);
         ( Field.union "Body" ~on:f_kind ~casetype:"UnionBody" payload_cases
         $ fun p -> p.body );
-        (Field.v "Tail" uint8 $ fun p -> p.tail);
+        (Field.make "Tail" uint8 $ fun p -> p.tail);
       ]
 
 let packet kind body =
   {
-    kind = UInt8.v kind;
+    kind = UInt8.of_int kind;
     checksum = UInt32.of_int32 0xdeadbeefl;
     body;
-    tail = UInt8.v 0x7e;
+    tail = UInt8.of_int 0x7e;
   }
 
 let encoded codec v =
@@ -63,7 +63,7 @@ let test_decode () =
          (Bytes.of_string "\x02\xde\xad\xbe\xef\x00\x00\x01\x00\x7e")
          ~off:0)
   in
-  Alcotest.(check bool) "data" true (r.body = `Data (UInt32.v 256));
+  Alcotest.(check bool) "data" true (r.body = `Data (UInt32.of_int 256));
   Alcotest.(check int) "tail" 0x7e (UInt8.to_int r.tail)
 
 let test_roundtrip () =
@@ -78,15 +78,18 @@ let test_roundtrip () =
       decode_ok
         (Result.map ignore (View.check packet_codec (Bytes.of_string s) ~off:0)))
     [
-      (packet 1 (`Ping (UInt16.v 0x1234)), "\x01\xde\xad\xbe\xef\x12\x34\x7e");
-      (packet 2 (`Data (UInt32.v 7)), "\x02\xde\xad\xbe\xef\x00\x00\x00\x07\x7e");
-      (packet 9 (`Other (UInt8.v 9, UInt8.v 5)), "\x09\xde\xad\xbe\xef\x05\x7e");
+      ( packet 1 (`Ping (UInt16.of_int 0x1234)),
+        "\x01\xde\xad\xbe\xef\x12\x34\x7e" );
+      ( packet 2 (`Data (UInt32.of_int 7)),
+        "\x02\xde\xad\xbe\xef\x00\x00\x00\x07\x7e" );
+      ( packet 9 (`Other (UInt8.of_int 9, UInt8.of_int 5)),
+        "\x09\xde\xad\xbe\xef\x05\x7e" );
     ]
 
 (* The value's case and the tag field are two fields of one record: writing a
    record where they disagree would not decode back to itself. *)
 let test_encode_mismatch () =
-  let p = packet 2 (`Ping (UInt16.v 1)) in
+  let p = packet 2 (`Ping (UInt16.of_int 1)) in
   Alcotest.(check bool)
     "refused" true
     (raises_invalid (fun () ->
@@ -95,23 +98,24 @@ let test_encode_mismatch () =
 (* The default branch carries its tag, but not one a case claims: those bytes
    would decode as the case. *)
 let test_encode_default_claimed () =
-  let p = packet 1 (`Other (UInt8.v 1, UInt8.v 5)) in
+  let p = packet 1 (`Other (UInt8.of_int 1, UInt8.of_int 5)) in
   Alcotest.(check bool)
     "refused" true
     (raises_invalid (fun () ->
          Codec.encode packet_codec p (Bytes.create 16) ~off:0))
 
 let closed_codec =
-  let f_tag = Field.v "Tag" uint8 in
-  Codec.v "UnionClosed"
+  let f_tag = Field.make "Tag" uint8 in
+  Codec.make "UnionClosed"
     (fun tag pad v -> (tag, pad, v))
     Codec.
       [
         (f_tag $ fun (t, _, _) -> t);
-        (Field.v "Pad" uint8 $ fun (_, p, _) -> p);
+        (Field.make "Pad" uint8 $ fun (_, p, _) -> p);
         ( Field.union "V" ~on:f_tag ~casetype:"UnionClosedV"
             [
-              case ~index:(UInt8.v 1) uint8 ~inject:Fun.id ~project:Option.some;
+              case ~index:(UInt8.of_int 1) uint8 ~inject:Fun.id
+                ~project:Option.some;
             ]
         $ fun (_, _, v) -> v );
       ]
@@ -140,16 +144,16 @@ let test_truncated () =
 (* Tags too large or too sparse for the lookup table take the comparing path;
    two unions may read the one tag. *)
 let wide_codec =
-  let f_ether = Field.v "EtherType" uint16be in
+  let f_ether = Field.make "EtherType" uint16be in
   let cases a b =
     [
-      case ~index:(UInt16.v 0x0800) a ~inject:Either.left
+      case ~index:(UInt16.of_int 0x0800) a ~inject:Either.left
         ~project:Either.find_left;
-      case ~index:(UInt16.v 0x86dd) b ~inject:Either.right
+      case ~index:(UInt16.of_int 0x86dd) b ~inject:Either.right
         ~project:Either.find_right;
     ]
   in
-  Codec.v "UnionWide"
+  Codec.make "UnionWide"
     (fun ether first second -> (ether, first, second))
     Codec.
       [
@@ -164,10 +168,14 @@ let wide_codec =
 
 let test_wide_tags () =
   let v4 =
-    (UInt16.v 0x0800, Either.Left (UInt8.v 4), Either.Left (UInt16.v 6))
+    ( UInt16.of_int 0x0800,
+      Either.Left (UInt8.of_int 4),
+      Either.Left (UInt16.of_int 6) )
   in
   let v6 =
-    (UInt16.v 0x86dd, Either.Right (UInt16.v 4), Either.Right (UInt8.v 6))
+    ( UInt16.of_int 0x86dd,
+      Either.Right (UInt16.of_int 4),
+      Either.Right (UInt8.of_int 6) )
   in
   List.iter
     (fun (v, expected) ->
@@ -180,14 +188,14 @@ let test_wide_tags () =
 
 (* A bitfield tag shares its byte with another field. *)
 let test_bitfield_tag () =
-  let f_kind = Field.v "Kind" (bits ~width:4 U8) in
+  let f_kind = Field.make "Kind" (bits ~width:4 U8) in
   let c =
-    Codec.v "UnionBits"
+    Codec.make "UnionBits"
       (fun kind flags v -> (kind, flags, v))
       Codec.
         [
           (f_kind $ fun (k, _, _) -> k);
-          (Field.v "Flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
+          (Field.make "Flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
           ( Field.union "V" ~on:f_kind ~casetype:"UnionBitsV"
               [
                 case ~index:3 uint16be ~inject:Either.left
@@ -198,7 +206,7 @@ let test_bitfield_tag () =
           $ fun (_, _, v) -> v );
         ]
   in
-  let v = (5, 0xa, Either.Right (UInt8.v 0x42)) in
+  let v = (5, 0xa, Either.Right (UInt8.of_int 0x42)) in
   let buf = Bytes.create (Codec.size c v) in
   Codec.encode c v buf ~off:0;
   Alcotest.(check int) "size" 2 (Bytes.length buf);
@@ -206,7 +214,7 @@ let test_bitfield_tag () =
   Alcotest.(check string) "decoded" "\x5a\x42" (encoded c back)
 
 let test_non_integer_tag_rejected () =
-  let f_name = Field.v "Name" (byte_array ~size:(int 2)) in
+  let f_name = Field.make "Name" (byte_array ~size:(int 2)) in
   Alcotest.(check bool)
     "refused" true
     (raises_invalid (fun () ->
@@ -216,7 +224,7 @@ let test_non_integer_tag_rejected () =
 (* A union selects by the native int [on] evaluates to, which an index the
    native int does not hold never equals: refused when built. *)
 let test_wide_index_rejected () =
-  let f_tag = Field.v "Tag" uint64 in
+  let f_tag = Field.make "Tag" uint64 in
   Alcotest.(check bool)
     "refused" true
     (raises_invalid (fun () ->
@@ -232,7 +240,7 @@ let test_wide_index_rejected () =
    3D's switch takes the default of the tag's 64 bits. With no default it is
    an [Invalid_tag] at the tag. *)
 let wide_tag_codec tag ~index ~default =
-  let f_tag = Field.v "Tag" tag in
+  let f_tag = Field.make "Tag" tag in
   let explicit =
     case ~index uint8
       ~inject:(fun v -> `Small v)
@@ -248,7 +256,7 @@ let wide_tag_codec tag ~index ~default =
       ]
     else [ explicit ]
   in
-  Codec.v "UnionWideTag"
+  Codec.make "UnionWideTag"
     (fun tag body -> (tag, body))
     Codec.
       [
@@ -324,14 +332,14 @@ let test_projection () =
 type sized = [ `Known of string | `Other of UInt8.t * string ]
 
 let sized_codec ~length =
-  let f_length = Field.v length uint8 in
-  let f_kind = Field.v "Kind" uint8 in
+  let f_length = Field.make length uint8 in
+  let f_kind = Field.make "Kind" uint8 in
   let len_of = function
-    | `Known s -> UInt8.v (String.length s)
-    | `Other (_, s) -> UInt8.v (String.length s + 1)
+    | `Known s -> UInt8.of_int (String.length s)
+    | `Other (_, s) -> UInt8.of_int (String.length s + 1)
   in
-  let kind_of = function `Known _ -> UInt8.v 1 | `Other (t, _) -> t in
-  Codec.v "UnionSized"
+  let kind_of = function `Known _ -> UInt8.of_int 1 | `Other (t, _) -> t in
+  Codec.make "UnionSized"
     (fun _ _ (body : sized) tail -> (body, tail))
     Codec.
       [
@@ -339,7 +347,7 @@ let sized_codec ~length =
         (f_kind $ fun (b, _) -> kind_of b);
         ( Field.union "Body" ~on:f_kind ~casetype:"UnionSizedBody"
             [
-              case ~index:(UInt8.v 1)
+              case ~index:(UInt8.of_int 1)
                 (byte_array ~size:(Field.ref f_length))
                 ~inject:(fun v -> `Known v)
                 ~project:(function `Known v -> Some v | _ -> None);
@@ -350,14 +358,14 @@ let sized_codec ~length =
                   | `Other (tag, v) -> Some (tag, v) | _ -> None);
             ]
         $ fun (b, _) -> b );
-        (Field.v "Tail" uint8 $ fun (_, t) -> t);
+        (Field.make "Tail" uint8 $ fun (_, t) -> t);
       ]
 
 let test_sized_roundtrip () =
   let c = sized_codec ~length:"Length" in
   List.iter
     (fun ((body : sized), wire) ->
-      let v = (body, UInt8.v 0x7e) in
+      let v = (body, UInt8.of_int 0x7e) in
       Alcotest.(check string) "bytes" wire (encoded c v);
       let back = decode_ok (Codec.decode c (Bytes.of_string wire) ~off:0) in
       Alcotest.(check bool) "value" true (back = v);
@@ -365,8 +373,8 @@ let test_sized_roundtrip () =
     [
       (`Known "abc", "\x03\x01abc\x7e");
       (`Known "", "\x00\x01\x7e");
-      (`Other (UInt8.v 9, "ab"), "\x03\x09ab\x7e");
-      (`Other (UInt8.v 9, ""), "\x01\x09\x7e");
+      (`Other (UInt8.of_int 9, "ab"), "\x03\x09ab\x7e");
+      (`Other (UInt8.of_int 9, ""), "\x01\x09\x7e");
     ]
 
 (* A length below the default's guard sizes its body below zero: the codec
@@ -407,23 +415,23 @@ let test_sized_projection () =
 (* A casetype reads its tag inline; its bodies may read the fields before it
    all the same. *)
 let test_inline_sized () =
-  let f_n = Field.v "n" uint8 in
+  let f_n = Field.make "n" uint8 in
   let c =
-    Codec.v "InlineSized"
+    Codec.make "InlineSized"
       (fun _ body -> body)
       Codec.
         [
           ( f_n $ function
-            | `A s -> UInt8.v (String.length s + 2)
-            | `B _ -> UInt8.v 0 );
-          Field.v "body"
+            | `A s -> UInt8.of_int (String.length s + 2)
+            | `B _ -> UInt8.of_int 0 );
+          Field.make "body"
             (casetype "InlineBody" uint8
                [
-                 case ~index:(UInt8.v 1)
+                 case ~index:(UInt8.of_int 1)
                    (byte_array ~size:Expr.(Field.ref f_n - int 2))
                    ~inject:(fun v -> `A v)
                    ~project:(function `A v -> Some v | _ -> None);
-                 case ~index:(UInt8.v 2) uint16be
+                 case ~index:(UInt8.of_int 2) uint16be
                    ~inject:(fun v -> `B v)
                    ~project:(function `B v -> Some v | _ -> None);
                ])
@@ -451,20 +459,20 @@ let test_inline_sized () =
    field of the record: under an optional or inside another case body there is
    no record around it. *)
 let test_sized_misplaced () =
-  let f_n = Field.v "n" uint8 in
+  let f_n = Field.make "n" uint8 in
   let reads =
     casetype "Reads" uint8
       [
-        case ~index:(UInt8.v 1)
+        case ~index:(UInt8.of_int 1)
           (byte_array ~size:(Field.ref f_n))
           ~inject:Fun.id ~project:Option.some;
       ]
   in
   let refused what field =
     match
-      Codec.v "Misplaced"
+      Codec.make "Misplaced"
         (fun _ x -> x)
-        Codec.[ (f_n $ fun _ -> UInt8.v 0); field ]
+        Codec.[ (f_n $ fun _ -> UInt8.of_int 0); field ]
     with
     | _ -> Alcotest.failf "%s: accepted" what
     | exception Invalid_argument msg ->
@@ -477,16 +485,20 @@ let test_sized_misplaced () =
       None);
   refused "inside a case body"
     Codec.(
-      Field.v "x"
+      Field.make "x"
         (casetype "Outer" uint8
-           [ case ~index:(UInt8.v 1) reads ~inject:Fun.id ~project:Option.some ])
+           [
+             case ~index:(UInt8.of_int 1) reads ~inject:Fun.id
+               ~project:Option.some;
+           ])
       $ Fun.id);
   Alcotest.(check bool)
     "as a field" false
     (raises_invalid (fun () ->
-         Codec.v "Placed"
+         Codec.make "Placed"
            (fun _ x -> x)
-           Codec.[ (f_n $ fun _ -> UInt8.v 0); Field.v "x" reads $ Fun.id ]))
+           Codec.
+             [ (f_n $ fun _ -> UInt8.of_int 0); Field.make "x" reads $ Fun.id ]))
 
 (* Dispatch is a table lookup and a call: decoding the union allocates only
    what its value does, checking it only the view it answers. *)
@@ -500,7 +512,7 @@ let test_validate_no_alloc () =
     done;
     Gc.minor_words () -. before
   in
-  let one = Codec.v "One" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
+  let one = Codec.make "One" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ] in
   let buf = Bytes.of_string "\x02\xde\xad\xbe\xef\x00\x00\x01\x00\x7e" in
   Alcotest.(check (float 0.)) "words" (words one buf) (words packet_codec buf)
 

@@ -36,7 +36,7 @@ module Codec = struct
        | f :: rest ->
            let name = field_name i f in
            let field =
-             Wire.Codec.( $ ) (Wire.Field.v name f.gen.typ) f.getter
+             Wire.Codec.( $ ) (Wire.Field.make name f.gen.typ) f.getter
            in
            let wire_fields, checks = go (i + 1) rest in
            ( Wire.Codec.(field :: wire_fields),
@@ -46,7 +46,7 @@ module Codec = struct
     go 0 fields
 
   (* The record value of each field's positive sample applied to the partial
-     builder, in [Wire.Codec.v]'s order. *)
+     builder, in [Wire.Codec.make]'s order. *)
   let rec positives_of : type f r. f -> (f, r) fields -> r Alcobar.gen =
    fun partial fields ->
     match fields with
@@ -132,11 +132,11 @@ module Codec = struct
         let tail = hostile_slots (i + 1) rest in
         if Option.is_some f.gen.adversarial_value then i :: tail else tail
 
-  let v : type f r.
+  let make : type f r.
       string -> ?equal:(r -> r -> bool) -> f -> (f, r) fields -> r t =
    fun name ?(equal = ( = )) builder fields ->
     let wire_fields, field_checks = wire_codec_fields fields in
-    let codec = Wire.Codec.v name builder wire_fields in
+    let codec = Wire.Codec.make name builder wire_fields in
     let typ = Wire.codec codec in
     let positives = field_positives fields in
     let n_fields = field_count fields in

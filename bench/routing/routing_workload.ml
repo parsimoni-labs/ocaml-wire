@@ -46,7 +46,7 @@ let generate_stream n =
         Space.packet_default with
         Space.apid;
         seq_count = i mod 16384;
-        data_len = Wire.UInt16.v (plen - 1);
+        data_len = Wire.UInt16.of_int (plen - 1);
       }
       buf ~off:o;
     off := o + hdr + plen;

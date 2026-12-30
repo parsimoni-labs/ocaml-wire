@@ -16,8 +16,8 @@ let test_roundtrip_be () =
   check_roundtrip "be roundtrip" ~set:UInt32.set_be ~get:UInt32.be 0xCAFE_BABEl
 
 let test_v_refuses_out_of_range () =
-  Alcotest.(check int) "in range" 0xFF (UInt32.to_int (UInt32.v 0xFF));
-  Alcotest.(check int) "identity" 42 (UInt32.to_int (UInt32.v 42));
+  Alcotest.(check int) "in range" 0xFF (UInt32.to_int (UInt32.of_int 0xFF));
+  Alcotest.(check int) "identity" 42 (UInt32.to_int (UInt32.of_int 42));
   (* [v] refuses a number the field cannot hold; [of_int32] reinterprets a
      bit pattern. *)
   Alcotest.(check int32)
@@ -26,7 +26,7 @@ let test_v_refuses_out_of_range () =
   if Sys.int_size > 32 then
     List.iter
       (fun n ->
-        match UInt32.v n with
+        match UInt32.of_int n with
         | v -> Alcotest.failf "v %d built %a" n UInt32.pp v
         | exception Invalid_argument _ -> ())
       [ -1; UInt32.mask32 + 1; max_int; min_int ];
@@ -35,14 +35,14 @@ let test_v_refuses_out_of_range () =
       (fun n ->
         Alcotest.(check bool)
           (Fmt.str "v_opt %d" n) true
-          (Option.is_none (UInt32.v_opt n)))
+          (Option.is_none (UInt32.of_int_opt n)))
       [ -1; UInt32.mask32 + 1; max_int; min_int ];
   Alcotest.(check (option int))
     "v_opt 42" (Some 42)
-    (Option.map UInt32.to_int (UInt32.v_opt 42));
+    (Option.map UInt32.to_int (UInt32.of_int_opt 42));
   Alcotest.(check (option int))
     "to_int_opt 42" (Some 42)
-    (UInt32.to_int_opt (UInt32.v 42));
+    (UInt32.to_int_opt (UInt32.of_int 42));
   Alcotest.(check bool)
     "to_int_opt of all-ones" (Sys.int_size > 32)
     (Option.is_some (UInt32.to_int_opt (UInt32.of_int32 (-1l))));
@@ -55,9 +55,9 @@ let test_byte_layout () =
   Alcotest.(check int) "le read" 0x04030201 (UInt32.to_int (UInt32.le buf 0));
   Alcotest.(check int) "be read" 0x01020304 (UInt32.to_int (UInt32.be buf 0));
   let out = Bytes.create 4 in
-  UInt32.set_le out 0 (UInt32.v 0x04030201);
+  UInt32.set_le out 0 (UInt32.of_int 0x04030201);
   Alcotest.(check string) "le write" "\x01\x02\x03\x04" (Bytes.to_string out);
-  UInt32.set_be out 0 (UInt32.v 0x01020304);
+  UInt32.set_be out 0 (UInt32.of_int 0x01020304);
   Alcotest.(check string) "be write" "\x01\x02\x03\x04" (Bytes.to_string out)
 
 (* A value with bit 31 set keeps it, even where a native int cannot hold it. *)

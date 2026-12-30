@@ -34,22 +34,22 @@ type inner_rec = { tag : Wire.UInt8.t; value : Wire.UInt16.t }
 type outer_rec = { hdr : Wire.UInt8.t; inner : inner_rec; trail : Wire.UInt8.t }
 
 let inner_codec =
-  Wire.Codec.v "Inner"
+  Wire.Codec.make "Inner"
     (fun tag value -> { tag; value })
     Wire.Codec.
       [
-        (Wire.Field.v "Tag" Wire.uint8 $ fun r -> r.tag);
-        (Wire.Field.v "Value" Wire.uint16be $ fun r -> r.value);
+        (Wire.Field.make "Tag" Wire.uint8 $ fun r -> r.tag);
+        (Wire.Field.make "Value" Wire.uint16be $ fun r -> r.value);
       ]
 
 let outer_codec =
-  Wire.Codec.v "Outer"
+  Wire.Codec.make "Outer"
     (fun hdr inner trail -> { hdr; inner; trail })
     Wire.Codec.
       [
-        (Wire.Field.v "Hdr" Wire.uint8 $ fun r -> r.hdr);
-        (Wire.Field.v "Inner" (Wire.codec inner_codec) $ fun r -> r.inner);
-        (Wire.Field.v "Trail" Wire.uint8 $ fun r -> r.trail);
+        (Wire.Field.make "Hdr" Wire.uint8 $ fun r -> r.hdr);
+        (Wire.Field.make "Inner" (Wire.codec inner_codec) $ fun r -> r.inner);
+        (Wire.Field.make "Trail" Wire.uint8 $ fun r -> r.trail);
       ]
 
 let outer_size = 5
@@ -77,12 +77,12 @@ type opt_rec = {
 }
 
 let opt_codec_present =
-  Wire.Codec.v "OptPresent"
+  Wire.Codec.make "OptPresent"
     (fun hdr data fecf -> { hdr; data; fecf })
     Wire.Codec.
       [
-        (Wire.Field.v "Hdr" Wire.uint16be $ fun r -> r.hdr);
-        (Wire.Field.v "Data" Wire.uint16be $ fun r -> r.data);
+        (Wire.Field.make "Hdr" Wire.uint16be $ fun r -> r.hdr);
+        (Wire.Field.make "Data" Wire.uint16be $ fun r -> r.data);
         ( Wire.Field.optional "FECF" ~present:(Wire.Expr.bool true) Wire.uint16be
         $ fun r -> r.fecf );
       ]
@@ -106,10 +106,10 @@ let opt_present_data n =
 
 type repeat_rec = { len : Wire.UInt8.t; items : inner_rec list }
 
-let f_r_len = Wire.Field.v "Len" Wire.uint8
+let f_r_len = Wire.Field.make "Len" Wire.uint8
 
 let repeat_codec =
-  Wire.Codec.v "Repeat"
+  Wire.Codec.make "Repeat"
     (fun len items -> { len; items })
     Wire.Codec.
       [
@@ -123,7 +123,7 @@ let repeat_size = 10
 
 let repeat_default =
   {
-    len = Wire.UInt8.v 9;
+    len = Wire.UInt8.of_int 9;
     items =
       [
         { tag = Wire.UInt8.zero; value = Wire.UInt16.zero };
@@ -164,7 +164,7 @@ type kexinit = {
   reserved : Wire.UInt32.t;
 }
 
-let kex_len name = Wire.Field.v name Wire.uint32be
+let kex_len name = Wire.Field.make name Wire.uint32be
 let f_kex_len = kex_len "KexLen"
 let f_hk_len = kex_len "HostKeyLen"
 let f_ec_len = kex_len "EncC2SLen"
@@ -177,10 +177,10 @@ let f_lc_len = kex_len "LangC2SLen"
 let f_ls_len = kex_len "LangS2CLen"
 
 let name_list name len_field =
-  Wire.Field.v name (Wire.byte_slice ~size:(Wire.Field.ref len_field))
+  Wire.Field.make name (Wire.byte_slice ~size:(Wire.Field.ref len_field))
 
 let kexinit_codec =
-  Wire.Codec.v "Kexinit"
+  Wire.Codec.make "Kexinit"
     (fun cookie _kl kex _hl hk _ecl ec _esl es _mcl mc _msl ms _ccl cc _csl cs
          _lcl lc _lsl ls first reserved ->
       {
@@ -200,30 +200,30 @@ let kexinit_codec =
       })
     Wire.Codec.
       [
-        ( Wire.Field.v "Cookie" (Wire.byte_slice ~size:(Wire.int 16)) $ fun r ->
-          r.cookie );
-        (f_kex_len $ fun r -> Wire.UInt32.v (Slice.length r.kex));
+        ( Wire.Field.make "Cookie" (Wire.byte_slice ~size:(Wire.int 16))
+        $ fun r -> r.cookie );
+        (f_kex_len $ fun r -> Wire.UInt32.of_int (Slice.length r.kex));
         (name_list "Kex" f_kex_len $ fun r -> r.kex);
-        (f_hk_len $ fun r -> Wire.UInt32.v (Slice.length r.host_key));
+        (f_hk_len $ fun r -> Wire.UInt32.of_int (Slice.length r.host_key));
         (name_list "HostKey" f_hk_len $ fun r -> r.host_key);
-        (f_ec_len $ fun r -> Wire.UInt32.v (Slice.length r.enc_c2s));
+        (f_ec_len $ fun r -> Wire.UInt32.of_int (Slice.length r.enc_c2s));
         (name_list "EncC2S" f_ec_len $ fun r -> r.enc_c2s);
-        (f_es_len $ fun r -> Wire.UInt32.v (Slice.length r.enc_s2c));
+        (f_es_len $ fun r -> Wire.UInt32.of_int (Slice.length r.enc_s2c));
         (name_list "EncS2C" f_es_len $ fun r -> r.enc_s2c);
-        (f_mc_len $ fun r -> Wire.UInt32.v (Slice.length r.mac_c2s));
+        (f_mc_len $ fun r -> Wire.UInt32.of_int (Slice.length r.mac_c2s));
         (name_list "MacC2S" f_mc_len $ fun r -> r.mac_c2s);
-        (f_ms_len $ fun r -> Wire.UInt32.v (Slice.length r.mac_s2c));
+        (f_ms_len $ fun r -> Wire.UInt32.of_int (Slice.length r.mac_s2c));
         (name_list "MacS2C" f_ms_len $ fun r -> r.mac_s2c);
-        (f_cc_len $ fun r -> Wire.UInt32.v (Slice.length r.comp_c2s));
+        (f_cc_len $ fun r -> Wire.UInt32.of_int (Slice.length r.comp_c2s));
         (name_list "CompC2S" f_cc_len $ fun r -> r.comp_c2s);
-        (f_cs_len $ fun r -> Wire.UInt32.v (Slice.length r.comp_s2c));
+        (f_cs_len $ fun r -> Wire.UInt32.of_int (Slice.length r.comp_s2c));
         (name_list "CompS2C" f_cs_len $ fun r -> r.comp_s2c);
-        (f_lc_len $ fun r -> Wire.UInt32.v (Slice.length r.lang_c2s));
+        (f_lc_len $ fun r -> Wire.UInt32.of_int (Slice.length r.lang_c2s));
         (name_list "LangC2S" f_lc_len $ fun r -> r.lang_c2s);
-        (f_ls_len $ fun r -> Wire.UInt32.v (Slice.length r.lang_s2c));
+        (f_ls_len $ fun r -> Wire.UInt32.of_int (Slice.length r.lang_s2c));
         (name_list "LangS2C" f_ls_len $ fun r -> r.lang_s2c);
-        (Wire.Field.v "FirstFollows" Wire.uint8 $ fun r -> r.first_follows);
-        (Wire.Field.v "Reserved" Wire.uint32be $ fun r -> r.reserved);
+        (Wire.Field.make "FirstFollows" Wire.uint8 $ fun r -> r.first_follows);
+        (Wire.Field.make "Reserved" Wire.uint32be $ fun r -> r.reserved);
       ]
 
 let kexinit_lists =

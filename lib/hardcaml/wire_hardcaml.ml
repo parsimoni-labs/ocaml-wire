@@ -429,7 +429,7 @@ let check_interface ~capacity ~max_length ~data ~length =
     || S.width length > integer_width
   then invalid_arg "Wire_hardcaml: invalid bounded input interface"
 
-let v ?pipeline ?max_length ~capacity ~data ~length plan =
+let make ?pipeline ?max_length ~capacity ~data ~length plan =
   (match (plan.P.inputs, plan.P.results) with
   | [], [] -> ()
   | _ -> invalid_arg "Wire_hardcaml: parameters");
@@ -539,8 +539,8 @@ module Stream = struct
         let right = List.filteri (fun i _ -> i >= half) xs in
         S.(sum word_width left +: sum word_width right)
 
-  let v ?(packing = Full_beats) ~capacity ~max_length ~clock ~reset ~valid ~data
-      ~keep ~last ~error ~output_ready plan =
+  let make ?(packing = Full_beats) ~capacity ~max_length ~clock ~reset ~valid
+      ~data ~keep ~last ~error ~output_ready plan =
     let bytes = S.width keep in
     if
       bytes < 1 || bytes > 64
@@ -718,7 +718,7 @@ module Stream = struct
     let buffer value = fst (buffered value) in
     let slots value = snd (buffered value) in
     let decoded =
-      v ~pipeline:(data_spec, first_valid) ~max_length ~capacity
+      make ~pipeline:(data_spec, first_valid) ~max_length ~capacity
         ~data:frame_data ~length:frame_extended plan
     in
     List.iteri

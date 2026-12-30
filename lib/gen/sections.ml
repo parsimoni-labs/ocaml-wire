@@ -69,7 +69,7 @@ let order (t : Target.t) =
   if t.rustdoc then [ Records; Checks; Fields; Values; Folds; Modules ]
   else [ Modules; Records; Checks; Fields; Values; Folds ]
 
-let rec v (t : Target.t) items =
+let rec of_items (t : Target.t) items =
   let in_ s =
     List.stable_sort
       (fun a b -> compare (rank a) (rank b))
@@ -84,7 +84,7 @@ let rec v (t : Target.t) items =
       items
   in
   let part = function
-    | Ir.Sub (name, l) -> Module { name; items = l; parts = v t l }
+    | Ir.Sub (name, l) -> Module { name; items = l; parts = of_items t l }
     | i -> Item i
   in
   let parts s = List.map part (in_ s) @ if s = Values then printers else [] in

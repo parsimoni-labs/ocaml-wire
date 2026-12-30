@@ -19,8 +19,8 @@ type 'a t = runtime -> Input_end.t -> bytes -> int -> at:int -> 'a Types.typ
     negative, when the body is written, such a size raises [Invalid_argument].
 *)
 
-val v : (int Types.expr -> eval) -> 'a Types.typ -> 'a t option
-(** [v compile t] binds [t] to the record, each of its sizes compiled by
+val make : (int Types.expr -> eval) -> 'a Types.typ -> 'a t option
+(** [make compile t] binds [t] to the record, each of its sizes compiled by
     [compile], or is [None] when its sizes are literals. A sub-codec reads its
     parameters through the runtime and is left as it is. *)
 

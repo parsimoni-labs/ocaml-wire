@@ -3,15 +3,15 @@ open Test_helpers
 
 (* Zero-terminated strings ([zeroterm] / [zeroterm_at_most]) *)
 
-let zt_f_name = Field.v "name" zeroterm
-let zt_f_tag = Field.v "tag" (zeroterm_at_most ~size:(int 8))
-let zt_f_n = Field.v "n" uint8
-let zt_codec = Codec.v "ZtRec" Fun.id Codec.[ zt_f_name $ Fun.id ]
+let zt_f_name = Field.make "name" zeroterm
+let zt_f_tag = Field.make "tag" (zeroterm_at_most ~size:(int 8))
+let zt_f_n = Field.make "n" uint8
+let zt_codec = Codec.make "ZtRec" Fun.id Codec.[ zt_f_name $ Fun.id ]
 
 type zt_bounded_rec = { tag : string; n : UInt8.t }
 
 let zt_bounded_codec =
-  Codec.v "ZtBoundedRec"
+  Codec.make "ZtBoundedRec"
     (fun tag n -> { tag; n })
     Codec.[ (zt_f_tag $ fun r -> r.tag); (zt_f_n $ fun r -> r.n) ]
 
@@ -23,7 +23,9 @@ let test_zeroterm_roundtrip () =
     "name" "hello"
     (decode_ok (Codec.decode zt_codec buf ~off:0));
   let bounded = Bytes.create 9 in
-  Codec.encode zt_bounded_codec { tag = "ab"; n = UInt8.v 7 } bounded ~off:0;
+  Codec.encode zt_bounded_codec
+    { tag = "ab"; n = UInt8.of_int 7 }
+    bounded ~off:0;
   Alcotest.(check int) "NUL after tag" 0 (Bytes.get_uint8 bounded 2);
   let r = decode_ok (Codec.decode zt_bounded_codec bounded ~off:0) in
   Alcotest.(check string) "tag" "ab" r.tag;
@@ -36,7 +38,7 @@ let test_zeroterm_empty () =
     "name" ""
     (decode_ok (Codec.decode zt_codec buf ~off:0));
   let bounded = Bytes.create 9 in
-  Codec.encode zt_bounded_codec { tag = ""; n = UInt8.v 0 } bounded ~off:0;
+  Codec.encode zt_bounded_codec { tag = ""; n = UInt8.of_int 0 } bounded ~off:0;
   let r = decode_ok (Codec.decode zt_bounded_codec bounded ~off:0) in
   Alcotest.(check string) "tag" "" r.tag
 
@@ -53,19 +55,19 @@ type zt_case = Zt of string | Zt_at_most of string
 let zt_case_typ : zt_case typ =
   casetype "ZtCase" uint8
     [
-      case ~index:(UInt8.v 1) zeroterm
+      case ~index:(UInt8.of_int 1) zeroterm
         ~inject:(fun s -> Zt s)
         ~project:(function Zt s -> Some s | _ -> None);
-      case ~index:(UInt8.v 2)
+      case ~index:(UInt8.of_int 2)
         (zeroterm_at_most ~size:(int 8))
         ~inject:(fun s -> Zt_at_most s)
         ~project:(function Zt_at_most s -> Some s | _ -> None);
     ]
 
 let zt_case_codec =
-  Codec.v "ZtCaseRec"
+  Codec.make "ZtCaseRec"
     (fun v -> v)
-    Codec.[ (Field.v "body" zt_case_typ $ fun v -> v) ]
+    Codec.[ (Field.make "body" zt_case_typ $ fun v -> v) ]
 
 (* Every encoder, of a field or of a case body, reports an embedded NUL with
    one message. *)
@@ -87,7 +89,7 @@ let test_zeroterm_nul_message_shared () =
       Codec.encode zt_codec nul field_buf ~off:0);
   check "Codec.encode zeroterm_at_most field" (fun () ->
       Codec.encode zt_bounded_codec
-        { tag = nul; n = UInt8.v 0 }
+        { tag = nul; n = UInt8.of_int 0 }
         (Bytes.create 9) ~off:0);
   let case_buf = Bytes.create 16 in
   check "Codec.encode zeroterm case body" (fun () ->
@@ -111,7 +113,7 @@ let test_zeroterm_region_message_shared () =
       ignore (encode_typ (zeroterm_at_most ~size:(int 8)) full));
   check "Codec.encode field" (fun () ->
       Codec.encode zt_bounded_codec
-        { tag = full; n = UInt8.v 0 }
+        { tag = full; n = UInt8.of_int 0 }
         (Bytes.create 9) ~off:0);
   check "Codec.encode case body" (fun () ->
       Codec.encode zt_case_codec (Zt_at_most full) (Bytes.create 16) ~off:0)

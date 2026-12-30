@@ -40,13 +40,13 @@ val to_int_opt : t -> int option
 (** [to_int_opt t] is the value as a native [int], or [None] where the [int]
     cannot hold it. *)
 
-val [@zero_alloc] v : int -> t
-(** [v n] is [n] as an unsigned 32-bit value. Raises [Invalid_argument] when [n]
-    is outside the range. {!v_opt} is its total counterpart. Use {!of_int32} to
-    reinterpret a bit pattern. *)
+val [@zero_alloc] of_int : int -> t
+(** [of_int n] is [n] as an unsigned 32-bit value. Raises [Invalid_argument]
+    when [n] is outside the range. {!of_int_opt} is its total counterpart. Use
+    {!of_int32} to reinterpret a bit pattern. *)
 
-val v_opt : int -> t option
-(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
+val of_int_opt : int -> t option
+(** [of_int_opt n] is [Some (of_int n)], or [None] where {!of_int} raises. *)
 
 val to_int32 : t -> int32
 (** [to_int32 t] is the value as an [int32] (its bit pattern, exact on every

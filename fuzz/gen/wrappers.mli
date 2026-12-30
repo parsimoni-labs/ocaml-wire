@@ -71,7 +71,7 @@ val param_input : Wire.UInt8.t t
 (** [param_input] is a codec referencing [Wire.Param.input] in its [~where]. *)
 
 val action : Wire.UInt8.t t
-(** [action] is a codec with [Wire.Field.v ~action:...]. *)
+(** [action] is a codec with [Wire.Field.make ~action:...]. *)
 
 val action_abort : Wire.UInt8.t t
 (** [action_abort] is a codec whose field's [~action] is {!Wire.Action.abort}.

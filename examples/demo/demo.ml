@@ -5,15 +5,15 @@ open Wire.Private.Everparse.Raw
 
 type minimal = { m_value : UInt8.t }
 
-let f_minimal_value = Field.v "Value" uint8
+let f_minimal_value = Field.make "Value" uint8
 let bf_minimal_value = Codec.(f_minimal_value $ fun m -> m.m_value)
 
 let minimal_codec =
-  Codec.v "Minimal" (fun v -> { m_value = v }) [ bf_minimal_value ]
+  Codec.make "Minimal" (fun v -> { m_value = v }) [ bf_minimal_value ]
 
 let minimal_struct = Private.Everparse.Raw.struct_of_codec minimal_codec
 let minimal_size = Codec.min_size minimal_codec
-let minimal_default = { m_value = UInt8.v 42 }
+let minimal_default = { m_value = UInt8.of_int 42 }
 
 let minimal_data n =
   Array.init n (fun i ->
@@ -32,19 +32,19 @@ type all_ints = {
   u64be : UInt64.t;
 }
 
-let f_ints_u64be = Field.v "U64BE" uint64be
+let f_ints_u64be = Field.make "U64BE" uint64be
 let bf_ints_u64be = Codec.(f_ints_u64be $ fun a -> a.u64be)
 
 let all_ints_codec =
-  Codec.v "AllInts"
+  Codec.make "AllInts"
     (fun u8 u16 u16be u32 u32be u64be -> { u8; u16; u16be; u32; u32be; u64be })
     Codec.
       [
-        (Field.v "U8" uint8 $ fun a -> a.u8);
-        (Field.v "U16" uint16 $ fun a -> a.u16);
-        (Field.v "U16BE" uint16be $ fun a -> a.u16be);
-        (Field.v "U32" uint32 $ fun a -> a.u32);
-        (Field.v "U32BE" uint32be $ fun a -> a.u32be);
+        (Field.make "U8" uint8 $ fun a -> a.u8);
+        (Field.make "U16" uint16 $ fun a -> a.u16);
+        (Field.make "U16BE" uint16be $ fun a -> a.u16be);
+        (Field.make "U32" uint32 $ fun a -> a.u32);
+        (Field.make "U32BE" uint32be $ fun a -> a.u32be);
         bf_ints_u64be;
       ]
 
@@ -53,11 +53,11 @@ let all_ints_size = Codec.min_size all_ints_codec
 
 let all_ints_default =
   {
-    u8 = UInt8.v 0xFF;
-    u16 = UInt16.v 0x1234;
-    u16be = UInt16.v 0x5678;
-    u32 = UInt32.v 0xDEADBEEF;
-    u32be = UInt32.v 0xCAFEBABE;
+    u8 = UInt8.of_int 0xFF;
+    u16 = UInt16.of_int 0x1234;
+    u16be = UInt16.of_int 0x5678;
+    u32 = UInt32.of_int 0xDEADBEEF;
+    u32be = UInt32.of_int 0xCAFEBABE;
     u64be = UInt64.of_int64 0x0102030405060708L;
   }
 
@@ -76,13 +76,14 @@ let all_ints_data n =
 
 type bf8 = { tag : int; value : int }
 
-let f_bf8_value = Field.v "Value" (bits ~width:5 U8)
+let f_bf8_value = Field.make "Value" (bits ~width:5 U8)
 let bf_bf8_value = Codec.(f_bf8_value $ fun b -> b.value)
 
 let bf8_codec =
-  Codec.v "Bitfield8"
+  Codec.make "Bitfield8"
     (fun tag value -> { tag; value })
-    Codec.[ (Field.v "Tag" (bits ~width:3 U8) $ fun b -> b.tag); bf_bf8_value ]
+    Codec.
+      [ (Field.make "Tag" (bits ~width:3 U8) $ fun b -> b.tag); bf_bf8_value ]
 
 let bf8_struct = Private.Everparse.Raw.struct_of_codec bf8_codec
 let bf8_size = Codec.min_size bf8_codec
@@ -99,16 +100,16 @@ let bf8_data n =
 
 type bf16 = { flag : int; type_ : int; id : int }
 
-let f_bf16_id = Field.v "Id" (bits ~width:11 U16be)
+let f_bf16_id = Field.make "Id" (bits ~width:11 U16be)
 let bf_bf16_id = Codec.(f_bf16_id $ fun b -> b.id)
 
 let bf16_codec =
-  Codec.v "Bitfield16"
+  Codec.make "Bitfield16"
     (fun flag type_ id -> { flag; type_; id })
     Codec.
       [
-        (Field.v "Flag" (bits ~width:1 U16be) $ fun b -> b.flag);
-        (Field.v "Type" (bits ~width:4 U16be) $ fun b -> b.type_);
+        (Field.make "Flag" (bits ~width:1 U16be) $ fun b -> b.flag);
+        (Field.make "Type" (bits ~width:4 U16be) $ fun b -> b.type_);
         bf_bf16_id;
       ]
 
@@ -127,17 +128,17 @@ let bf16_data n =
 
 type bf32 = { flags : int; chan : int; seq : int; pri : int }
 
-let f_bf32_pri = Field.v "Priority" (bits ~width:8 U32be)
+let f_bf32_pri = Field.make "Priority" (bits ~width:8 U32be)
 let bf_bf32_pri = Codec.(f_bf32_pri $ fun b -> b.pri)
 
 let bf32_codec =
-  Codec.v "Bitfield32"
+  Codec.make "Bitfield32"
     (fun flags chan seq pri -> { flags; chan; seq; pri })
     Codec.
       [
-        (Field.v "Flags" (bits ~width:4 U32be) $ fun b -> b.flags);
-        (Field.v "Channel" (bits ~width:6 U32be) $ fun b -> b.chan);
-        (Field.v "Seq" (bits ~width:14 U32be) $ fun b -> b.seq);
+        (Field.make "Flags" (bits ~width:4 U32be) $ fun b -> b.flags);
+        (Field.make "Channel" (bits ~width:6 U32be) $ fun b -> b.chan);
+        (Field.make "Seq" (bits ~width:14 U32be) $ fun b -> b.seq);
         bf_bf32_pri;
       ]
 
@@ -161,25 +162,25 @@ let bf32_data n =
 
 type bool_fields = { active : bool; valid : bool; mode : int; code : UInt8.t }
 
-let f_bool_active = Field.v "Active" (bit (bits ~width:1 U8))
+let f_bool_active = Field.make "Active" (bit (bits ~width:1 U8))
 let bf_bool_active = Codec.(f_bool_active $ fun b -> b.active)
 
 let bool_fields_codec =
-  Codec.v "BoolFields"
+  Codec.make "BoolFields"
     (fun active valid mode code -> { active; valid; mode; code })
     Codec.
       [
         bf_bool_active;
-        (Field.v "Valid" (bit (bits ~width:1 U8)) $ fun b -> b.valid);
-        (Field.v "Mode" (bits ~width:6 U8) $ fun b -> b.mode);
-        (Field.v "Code" uint8 $ fun b -> b.code);
+        (Field.make "Valid" (bit (bits ~width:1 U8)) $ fun b -> b.valid);
+        (Field.make "Mode" (bits ~width:6 U8) $ fun b -> b.mode);
+        (Field.make "Code" uint8 $ fun b -> b.code);
       ]
 
 let bool_fields_struct = Private.Everparse.Raw.struct_of_codec bool_fields_codec
 let bool_fields_size = Codec.min_size bool_fields_codec
 
 let bool_fields_default =
-  { active = true; valid = false; mode = 7; code = UInt8.v 0xAB }
+  { active = true; valid = false; mode = 7; code = UInt8.of_int 0xAB }
 
 let bool_fields_data n =
   Array.init n (fun i ->
@@ -204,11 +205,11 @@ type large_mixed = {
   timestamp : UInt64.t;
 }
 
-let f_mixed_timestamp = Field.v "Timestamp" uint64be
+let f_mixed_timestamp = Field.make "Timestamp" uint64be
 let bf_mixed_timestamp = Codec.(f_mixed_timestamp $ fun l -> l.timestamp)
 
 let large_mixed_codec =
-  Codec.v "LargeMixed"
+  Codec.make "LargeMixed"
     (fun sync version type_ spacecraft vcid count offset length crc timestamp ->
       {
         sync;
@@ -224,15 +225,15 @@ let large_mixed_codec =
       })
     Codec.
       [
-        (Field.v "SyncMarker" uint32be $ fun l -> l.sync);
-        (Field.v "Version" uint8 $ fun l -> l.version);
-        (Field.v "Type" uint8 $ fun l -> l.type_);
-        (Field.v "SpacecraftId" uint16be $ fun l -> l.spacecraft);
-        (Field.v "VCID" uint8 $ fun l -> l.vcid);
-        (Field.v "FrameCount" uint8 $ fun l -> l.count);
-        (Field.v "DataOffset" uint16be $ fun l -> l.offset);
-        (Field.v "DataLength" uint16be $ fun l -> l.length);
-        (Field.v "CRC" uint32be $ fun l -> l.crc);
+        (Field.make "SyncMarker" uint32be $ fun l -> l.sync);
+        (Field.make "Version" uint8 $ fun l -> l.version);
+        (Field.make "Type" uint8 $ fun l -> l.type_);
+        (Field.make "SpacecraftId" uint16be $ fun l -> l.spacecraft);
+        (Field.make "VCID" uint8 $ fun l -> l.vcid);
+        (Field.make "FrameCount" uint8 $ fun l -> l.count);
+        (Field.make "DataOffset" uint16be $ fun l -> l.offset);
+        (Field.make "DataLength" uint16be $ fun l -> l.length);
+        (Field.make "CRC" uint32be $ fun l -> l.crc);
         bf_mixed_timestamp;
       ]
 
@@ -241,15 +242,15 @@ let large_mixed_size = Codec.min_size large_mixed_codec
 
 let large_mixed_default =
   {
-    sync = UInt32.v 0x1ACFFC1D;
-    version = UInt8.v 2;
-    type_ = UInt8.v 0;
-    spacecraft = UInt16.v 0x01FF;
-    vcid = UInt8.v 3;
-    count = UInt8.v 66;
-    offset = UInt16.v 16;
-    length = UInt16.v 1024;
-    crc = UInt32.v 0xDEADBEEF;
+    sync = UInt32.of_int 0x1ACFFC1D;
+    version = UInt8.of_int 2;
+    type_ = UInt8.of_int 0;
+    spacecraft = UInt16.of_int 0x01FF;
+    vcid = UInt8.of_int 3;
+    count = UInt8.of_int 66;
+    offset = UInt16.of_int 16;
+    length = UInt16.of_int 1024;
+    crc = UInt32.of_int 0xDEADBEEF;
     timestamp = UInt64.of_int64 0x0102030405060708L;
   }
 
@@ -288,29 +289,29 @@ let int_of_priority = function
 type mapped = { priority : priority; value : UInt8.t }
 
 let f_mp_priority =
-  Field.v "Priority"
+  Field.make "Priority"
     (map
        ~decode:(fun v -> priority_of_int (UInt8.to_int v))
-       ~encode:(fun p -> UInt8.v (int_of_priority p))
+       ~encode:(fun p -> UInt8.of_int (int_of_priority p))
        uint8)
 
-let f_mp_value = Field.v "Value" uint8
+let f_mp_value = Field.make "Value" uint8
 let bf_mp_priority = Codec.(f_mp_priority $ fun m -> m.priority)
 
 let mapped_codec =
-  Codec.v "Mapped"
+  Codec.make "Mapped"
     (fun pri value -> { priority = pri; value })
     Codec.[ bf_mp_priority; (f_mp_value $ fun m -> m.value) ]
 
 let mapped_struct = Private.Everparse.Raw.struct_of_codec mapped_codec
 let mapped_size = Codec.min_size mapped_codec
-let mapped_default = { priority = High; value = UInt8.v 42 }
+let mapped_default = { priority = High; value = UInt8.of_int 42 }
 
 let mapped_data n =
   let buf = Bytes.create (n * mapped_size) in
   for i = 0 to n - 1 do
     Codec.encode mapped_codec
-      { priority = priority_of_int (i mod 4); value = UInt8.v (i mod 256) }
+      { priority = priority_of_int (i mod 4); value = UInt8.of_int (i mod 256) }
       buf ~off:(i * mapped_size)
   done;
   buf
@@ -321,16 +322,16 @@ type ptype = Telemetry | Telecommand
 type cases_demo = { type_ : ptype; id : int }
 
 let f_cd_type =
-  Field.v "PacketType"
+  Field.make "PacketType"
     (variants "PacketType"
        [ ("TM", Telemetry); ("TC", Telecommand) ]
        (bits ~width:1 U8))
 
-let f_cd_id = Field.v "Id" (bits ~width:7 U8)
+let f_cd_id = Field.make "Id" (bits ~width:7 U8)
 let bf_cd_type = Codec.(f_cd_type $ fun c -> c.type_)
 
 let cases_demo_codec =
-  Codec.v "CasesDemo"
+  Codec.make "CasesDemo"
     (fun ptype id -> { type_ = ptype; id })
     Codec.[ bf_cd_type; (f_cd_id $ fun c -> c.id) ]
 
@@ -356,29 +357,29 @@ type status = [ `Ok | `Warn | `Err | `Crit ]
 type enum_demo = { status : status; code : UInt8.t }
 
 let f_en_status =
-  Field.v "StatusCode"
+  Field.make "StatusCode"
     (variants "Status"
        [ ("OK", `Ok); ("WARN", `Warn); ("ERR", `Err); ("CRIT", `Crit) ]
        uint8)
 
-let f_en_code = Field.v "Code" uint8
+let f_en_code = Field.make "Code" uint8
 let bf_en_status = Codec.(f_en_status $ fun e -> e.status)
 
 let enum_demo_codec =
-  Codec.v "EnumDemo"
+  Codec.make "EnumDemo"
     (fun status code -> { status; code })
     Codec.[ bf_en_status; (f_en_code $ fun e -> e.code) ]
 
 let enum_demo_struct = Private.Everparse.Raw.struct_of_codec enum_demo_codec
 let enum_demo_size = Codec.min_size enum_demo_codec
-let enum_demo_default = { status = `Ok; code = UInt8.v 42 }
+let enum_demo_default = { status = `Ok; code = UInt8.of_int 42 }
 
 let enum_demo_data n =
   let buf = Bytes.create (n * enum_demo_size) in
   let statuses = [| `Ok; `Warn; `Err; `Crit |] in
   for i = 0 to n - 1 do
     Codec.encode enum_demo_codec
-      { status = statuses.(i mod 4); code = UInt8.v (i mod 256) }
+      { status = statuses.(i mod 4); code = UInt8.of_int (i mod 256) }
       buf ~off:(i * enum_demo_size)
   done;
   buf
@@ -388,25 +389,25 @@ let enum_demo_data n =
 type constrained = { version : UInt8.t; data : UInt8.t }
 
 let f_co_version =
-  Field.v "Version" ~where:(fun v -> Expr.(Field.ref v = int 0)) uint8
+  Field.make "Version" ~where:(fun v -> Expr.(Field.ref v = int 0)) uint8
 
-let f_co_data = Field.v "Data" uint8
+let f_co_data = Field.make "Data" uint8
 let bf_co_data = Codec.(f_co_data $ fun c -> c.data)
 
 let constrained_codec =
-  Codec.v "Constrained"
+  Codec.make "Constrained"
     (fun version data -> { version; data })
     Codec.[ (f_co_version $ fun c -> c.version); bf_co_data ]
 
 let constrained_struct = Private.Everparse.Raw.struct_of_codec constrained_codec
 let constrained_size = Codec.min_size constrained_codec
-let constrained_default = { version = UInt8.zero; data = UInt8.v 42 }
+let constrained_default = { version = UInt8.zero; data = UInt8.of_int 42 }
 
 let constrained_data n =
   let buf = Bytes.create (n * constrained_size) in
   for i = 0 to n - 1 do
     Codec.encode constrained_codec
-      { version = UInt8.zero; data = UInt8.v (i mod 256) }
+      { version = UInt8.zero; data = UInt8.of_int (i mod 256) }
       buf ~off:(i * constrained_size)
   done;
   buf
@@ -416,11 +417,12 @@ let constrained_data n =
 type lowercase_record = { x : UInt8.t; y : UInt16.t }
 
 let lowercase_codec =
-  Codec.v "lowercase_record"
+  Codec.make "lowercase_record"
     (fun x y -> { x; y })
     Codec.
       [
-        (Field.v "x" uint8 $ fun r -> r.x); (Field.v "y" uint16be $ fun r -> r.y);
+        (Field.make "x" uint8 $ fun r -> r.x);
+        (Field.make "y" uint16be $ fun r -> r.y);
       ]
 
 (* -- Reserved-word field names -- *)
@@ -428,17 +430,17 @@ let lowercase_codec =
 type reserved_fields = { type_ : UInt8.t; case : UInt8.t; value : UInt16.t }
 
 let reserved_fields_codec =
-  let f_type = Field.v "type" uint8 in
-  Codec.v "ReservedFields"
+  let f_type = Field.make "type" uint8 in
+  Codec.make "ReservedFields"
     (fun t c v -> { type_ = t; case = c; value = v })
     Codec.
       [
         (f_type $ fun r -> r.type_);
-        ( Field.v "case"
+        ( Field.make "case"
             ~where:(fun _ -> Expr.(Field.ref f_type <= int 10))
             uint8
         $ fun r -> r.case );
-        (Field.v "value" uint16be $ fun r -> r.value);
+        (Field.make "value" uint16be $ fun r -> r.value);
       ]
 
 (* -- Bitfields MSB-first on a U8 -- *)
@@ -446,12 +448,12 @@ let reserved_fields_codec =
 type bf_reorder = { a : int; b : int }
 
 let bf_reorder_codec =
-  Codec.v "BfReorder"
+  Codec.make "BfReorder"
     (fun a b -> { a; b })
     Codec.
       [
-        (Field.v "a" (bits ~width:3 U8) $ fun r -> r.a);
-        (Field.v "b" (bits ~width:5 U8) $ fun r -> r.b);
+        (Field.make "a" (bits ~width:3 U8) $ fun r -> r.a);
+        (Field.make "b" (bits ~width:5 U8) $ fun r -> r.b);
       ]
 
 (* -- Constrained bitfield -- *)
@@ -459,13 +461,13 @@ let bf_reorder_codec =
 type bf_constrained = { version : int; flags : int }
 
 let bf_constrained_codec =
-  let f_version = Field.v "Version" (bits ~width:4 U8) in
-  Codec.v "BfConstrained"
+  let f_version = Field.make "Version" (bits ~width:4 U8) in
+  Codec.make "BfConstrained"
     (fun version flags -> { version; flags })
     Codec.
       [
         (f_version $ fun r -> r.version);
-        ( Field.v "Flags"
+        ( Field.make "Flags"
             ~where:(fun _ -> Expr.(Field.ref f_version <= int 5))
             (bits ~width:4 U8)
         $ fun r -> r.flags );

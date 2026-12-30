@@ -568,15 +568,16 @@ let test_cut_facts () =
 let test_le_stores () =
   let c =
     Wire.Codec.(
-      v "Le"
+      make "Le"
         (fun x w y -> (x, w, y))
         [
-          (Wire.Field.v "x" Wire.uint8 $ fun (x, _, _) -> x);
-          (Wire.Field.v "w" (Wire.bits ~width:15 Wire.U16) $ fun (_, w, _) -> w);
-          (Wire.Field.v "y" Wire.uint8 $ fun (_, _, y) -> y);
+          (Wire.Field.make "x" Wire.uint8 $ fun (x, _, _) -> x);
+          ( Wire.Field.make "w" (Wire.bits ~width:15 Wire.U16) $ fun (_, w, _) ->
+            w );
+          (Wire.Field.make "y" Wire.uint8 $ fun (_, _, y) -> y);
         ])
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "x"; "w"; "y" ] ] c in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths [ "x"; "w"; "y" ] ] c in
   let fs =
     get
       (Wire_fstar.Private.files ~codec:"Le"
@@ -612,14 +613,14 @@ let test_le_stores () =
 let test_le_word64 () =
   let c =
     Wire.Codec.(
-      v "Le64"
+      make "Le64"
         (fun x y -> (x, y))
         [
-          (Wire.Field.v "x" Wire.uint32 $ fun (x, _) -> x);
-          (Wire.Field.v "y" Wire.uint32 $ fun (_, y) -> y);
+          (Wire.Field.make "x" Wire.uint32 $ fun (x, _) -> x);
+          (Wire.Field.make "y" Wire.uint32 $ fun (_, y) -> y);
         ])
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "x"; "y" ] ] c in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths [ "x"; "y" ] ] c in
   let fs =
     get
       (Wire_fstar.Private.files ~codec:"Le64"
@@ -645,16 +646,18 @@ let test_le_word64 () =
 let test_be_stores () =
   let c =
     Wire.Codec.(
-      v "Be"
+      make "Be"
         (fun a b c d -> (a, b, c, d))
         [
-          (Wire.Field.v "a" Wire.uint8 $ fun (a, _, _, _) -> a);
-          (Wire.Field.v "b" Wire.uint8 $ fun (_, b, _, _) -> b);
-          (Wire.Field.v "c" Wire.uint8 $ fun (_, _, c, _) -> c);
-          (Wire.Field.v "d" Wire.uint8 $ fun (_, _, _, d) -> d);
+          (Wire.Field.make "a" Wire.uint8 $ fun (a, _, _, _) -> a);
+          (Wire.Field.make "b" Wire.uint8 $ fun (_, b, _, _) -> b);
+          (Wire.Field.make "c" Wire.uint8 $ fun (_, _, c, _) -> c);
+          (Wire.Field.make "d" Wire.uint8 $ fun (_, _, _, d) -> d);
         ])
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "a"; "b"; "c"; "d" ] ] c in
+  let m =
+    Wire_gen.make ~folds:[ Wire_gen.fold_paths [ "a"; "b"; "c"; "d" ] ] c
+  in
   let fs =
     get
       (Wire_fstar.Private.files ~codec:"Be"
@@ -676,7 +679,7 @@ let test_be_stores () =
 (* The F* files of the codec [c] whose fold hands out [paths], for both
    targets. *)
 let codec_files name c paths =
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths paths ] c in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths paths ] c in
   get
     (Wire_fstar.Private.files ~codec:name
        (Wire.Private.Gen.to_struct c)
@@ -690,22 +693,22 @@ let codec_files name c paths =
    the divisor is zero, as OCaml does. *)
 let test_div_rem () =
   let c0 =
-    Wire.Field.v "c0" Wire.uint8 ~where:(fun r ->
+    Wire.Field.make "c0" Wire.uint8 ~where:(fun r ->
         Wire.Expr.(Wire.Field.ref r mod Wire.int 2 = Wire.int 0))
   in
   let c1 =
-    Wire.Field.v "c1" Wire.uint8 ~where:(fun r ->
+    Wire.Field.make "c1" Wire.uint8 ~where:(fun r ->
         Wire.Expr.(Wire.Field.ref r / Wire.int 3 < Wire.int 50))
   in
   let c2 =
-    Wire.Field.v "c2" Wire.uint8 ~where:(fun r ->
+    Wire.Field.make "c2" Wire.uint8 ~where:(fun r ->
         Wire.Expr.(
           Wire.Field.ref c1 = Wire.int 0
           || Wire.Field.ref r = Wire.Field.ref c0 mod Wire.Field.ref c1))
   in
   let c =
     Wire.Codec.(
-      v "Even"
+      make "Even"
         (fun a b c -> (a, b, c))
         [
           (c0 $ fun (a, _, _) -> a);
@@ -731,11 +734,11 @@ let test_div_rem () =
 let test_floats () =
   let c =
     Wire.Codec.(
-      v "Floats"
+      make "Floats"
         (fun a b -> (a, b))
         [
-          (Wire.Field.v "a" Wire.float32be $ fun (a, _) -> a);
-          (Wire.Field.v "b" Wire.float64 $ fun (_, b) -> b);
+          (Wire.Field.make "a" Wire.float32be $ fun (a, _) -> a);
+          (Wire.Field.make "b" Wire.float64 $ fun (_, b) -> b);
         ])
   in
   let fs = codec_files "Floats" c [ "a"; "b" ] in
@@ -759,17 +762,17 @@ let test_floats () =
    check loads the byte itself. *)
 let test_checked_back () =
   let bits name ~width hi =
-    Wire.Field.v name (Wire.bits ~width Wire.U8) ~where:(fun r ->
+    Wire.Field.make name (Wire.bits ~width Wire.U8) ~where:(fun r ->
         Wire.Expr.(Wire.Field.ref r <= Wire.int hi))
   in
   let c =
     Wire.Codec.(
-      v "Bits"
+      make "Bits"
         (fun a b c -> (a, b, c))
         [
           (bits "a" ~width:3 5 $ fun (a, _, _) -> a);
           (bits "b" ~width:5 20 $ fun (_, b, _) -> b);
-          (Wire.Field.v "c" Wire.uint8 $ fun (_, _, c) -> c);
+          (Wire.Field.make "c" Wire.uint8 $ fun (_, _, c) -> c);
         ])
   in
   let fs = codec_files "Bits" c [ "a"; "b"; "c" ] in
@@ -788,15 +791,16 @@ let test_checked_back () =
    condition holds and the default where it does not; one the codec never
    reads is its default, a unit in 3D. *)
 let test_optional_or () =
-  let gate = Wire.Field.v "gate" Wire.uint8 in
+  let gate = Wire.Field.make "gate" Wire.uint8 in
   let payload =
     Wire.Field.optional_or "payload"
       ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
-      ~default:(Wire.UInt16.v 0xCAFE) Wire.uint16be
+      ~default:(Wire.UInt16.of_int 0xCAFE)
+      Wire.uint16be
   in
   let c =
     Wire.Codec.(
-      v "Gated"
+      make "Gated"
         (fun g p -> (g, p))
         [ (gate $ fun (g, _) -> g); (payload $ fun (_, p) -> p) ])
   in
@@ -808,31 +812,31 @@ let test_optional_or () =
     [ "(if ((P.of_u8 c1) <> 0) then (P.of_u16 c2) else 51966)" ];
   let absent =
     Wire.Field.optional_or "v" ~present:(Wire.Expr.bool false)
-      ~default:(Wire.UInt8.v 42) Wire.uint8
+      ~default:(Wire.UInt8.of_int 42) Wire.uint8
   in
-  let c = Wire.Codec.(v "Absent" (fun v -> v) [ (absent $ fun v -> v) ]) in
+  let c = Wire.Codec.(make "Absent" (fun v -> v) [ (absent $ fun v -> v) ]) in
   let fs = codec_files "Absent" c [ "v" ] in
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
 
 (* An optional field inside another is refused, named, since F* does not
    check 3d.exe's parser of such a codec in a usable time. *)
 let test_nested_optional () =
-  let tag = Wire.Field.v "tag" Wire.uint8 in
-  let a = Wire.Field.v "a" Wire.uint8 in
+  let tag = Wire.Field.make "tag" Wire.uint8 in
+  let a = Wire.Field.make "a" Wire.uint8 in
   let inner =
     Wire.Codec.(
-      v "Inner"
+      make "Inner"
         (fun a _ -> a)
         [
           (a $ fun a -> a);
-          ( Wire.Field.v "b" (Wire.byte_array ~size:(Wire.Field.ref a))
+          ( Wire.Field.make "b" (Wire.byte_array ~size:(Wire.Field.ref a))
           $ fun _ -> "" );
         ])
   in
-  let k = Wire.Field.v "k" Wire.uint8 in
+  let k = Wire.Field.make "k" Wire.uint8 in
   let mid =
     Wire.Codec.(
-      v "Mid"
+      make "Mid"
         (fun k o -> (k, o))
         [
           (k $ fun (k, _) -> k);
@@ -844,7 +848,7 @@ let test_nested_optional () =
   in
   let c =
     Wire.Codec.(
-      v "Outer"
+      make "Outer"
         (fun t o -> (t, o))
         [
           (tag $ fun (t, _) -> t);
@@ -854,7 +858,7 @@ let test_nested_optional () =
           $ fun (_, o) -> o );
         ])
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "tag" ] ] c in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths [ "tag" ] ] c in
   match
     Wire_fstar.Private.files ~codec:"Outer"
       (Wire.Private.Gen.to_struct c)
@@ -870,22 +874,22 @@ let test_nested_optional () =
    binding: a pattern typed at [value] normalises all of it again, and each
    output read under the case of its own destructures the case again. *)
 let test_answer_once () =
-  let tag = Wire.Field.v "tag" Wire.uint8 in
-  let a = Wire.Field.v "a" Wire.uint8 in
+  let tag = Wire.Field.make "tag" Wire.uint8 in
+  let a = Wire.Field.make "a" Wire.uint8 in
   let inner =
     Wire.Codec.(
-      v "Pair"
+      make "Pair"
         (fun a b _ -> (a, b))
         [
           (a $ fun (a, _) -> a);
-          (Wire.Field.v "b" Wire.uint8 $ fun (_, b) -> b);
-          ( Wire.Field.v "c" (Wire.byte_array ~size:(Wire.Field.ref a))
+          (Wire.Field.make "b" Wire.uint8 $ fun (_, b) -> b);
+          ( Wire.Field.make "c" (Wire.byte_array ~size:(Wire.Field.ref a))
           $ fun _ -> "" );
         ])
   in
   let c =
     Wire.Codec.(
-      v "Once"
+      make "Once"
         (fun t o -> (t, o))
         [
           (tag $ fun (t, _) -> t);
@@ -921,12 +925,12 @@ let test_answer_once () =
 let test_strings () =
   let c =
     Wire.Codec.(
-      v "Str"
+      make "Str"
         (fun a s -> (a, s))
         [
-          (Wire.Field.v "a" Wire.uint16 $ fun (a, _) -> a);
-          ( Wire.Field.v "s" (Wire.byte_array ~size:(Wire.int 3)) $ fun (_, s) ->
-            s );
+          (Wire.Field.make "a" Wire.uint16 $ fun (a, _) -> a);
+          ( Wire.Field.make "s" (Wire.byte_array ~size:(Wire.int 3))
+          $ fun (_, s) -> s );
         ])
   in
   let fs = codec_files "Str" c [ "a" ] in
@@ -965,11 +969,11 @@ let test_walk_alone () =
 let test_all_bytes () =
   let c =
     Wire.Codec.(
-      v "Rest"
+      make "Rest"
         (fun a r -> (a, r))
         [
-          (Wire.Field.v "a" Wire.uint8 $ fun (a, _) -> a);
-          (Wire.Field.v "r" Wire.all_bytes $ fun (_, r) -> r);
+          (Wire.Field.make "a" Wire.uint8 $ fun (a, _) -> a);
+          (Wire.Field.make "r" Wire.all_bytes $ fun (_, r) -> r);
         ])
   in
   let fs = codec_files "Rest" c [ "a" ] in
@@ -993,18 +997,20 @@ let test_all_bytes () =
    check scans it at an offset whose sign it does not test. *)
 let test_nul_terminated () =
   let one n t =
-    Wire.Codec.v n (fun v -> v) Wire.Codec.[ (Wire.Field.v "v" t $ fun v -> v) ]
+    Wire.Codec.make n
+      (fun v -> v)
+      Wire.Codec.[ (Wire.Field.make "v" t $ fun v -> v) ]
   in
   let past =
-    Wire.Codec.v "Past"
+    Wire.Codec.make "Past"
       (fun tag s -> (tag, s))
       Wire.Codec.
         [
-          Wire.Field.v "tag" Wire.uint8 $ fst;
-          Wire.Field.v "s" (Wire.codec (one "PastS" Wire.zeroterm)) $ snd;
+          Wire.Field.make "tag" Wire.uint8 $ fst;
+          Wire.Field.make "s" (Wire.codec (one "PastS" Wire.zeroterm)) $ snd;
         ]
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [] ] past in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths [] ] past in
   (match
      Wire_fstar.Private.files ~codec:"Past"
        (Wire.Private.Gen.to_struct past)
@@ -1030,9 +1036,9 @@ let test_nul_terminated () =
    reads them; the walk's scan is the same test. *)
 let test_all_zeros () =
   let c =
-    Wire.Codec.v "Zeros"
+    Wire.Codec.make "Zeros"
       (fun v -> v)
-      Wire.Codec.[ (Wire.Field.v "v" Wire.all_zeros $ fun v -> v) ]
+      Wire.Codec.[ (Wire.Field.make "v" Wire.all_zeros $ fun v -> v) ]
   in
   let fs = codec_files "Zeros" c [] in
   has ~what:"Zeros.Flat.fsti"
@@ -1047,22 +1053,24 @@ let test_all_zeros () =
    the window holds the span's end, as the caller's test showed, so the
    count is not negative, in the check and in the walk of a frame. *)
 let test_tail_reaches () =
-  let gate = Wire.Field.v "gate" Wire.uint8 in
-  let len = Wire.Field.v "len" Wire.uint8 in
-  let span = Wire.Field.v "span" (Wire.byte_array ~size:(Wire.Field.ref len)) in
+  let gate = Wire.Field.make "gate" Wire.uint8 in
+  let len = Wire.Field.make "len" Wire.uint8 in
+  let span =
+    Wire.Field.make "span" (Wire.byte_array ~size:(Wire.Field.ref len))
+  in
   let payload =
     Wire.Field.optional "payload"
       ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
       Wire.uint16be
   in
-  let tail = Wire.Field.v "tail" Wire.all_zeros in
+  let tail = Wire.Field.make "tail" Wire.all_zeros in
   let c =
-    Wire.Codec.v "Reach"
+    Wire.Codec.make "Reach"
       (fun g _ s p t -> (g, s, p, t))
       Wire.Codec.
         [
           (gate $ fun (g, _, _, _) -> g);
-          (len $ fun (_, s, _, _) -> Wire.UInt8.v (String.length s));
+          (len $ fun (_, s, _, _) -> Wire.UInt8.of_int (String.length s));
           (span $ fun (_, s, _, _) -> s);
           (payload $ fun (_, _, p, _) -> p);
           (tail $ fun (_, _, _, t) -> t);
@@ -1108,16 +1116,16 @@ let test_signed_casetype () =
   let typ =
     Wire.casetype "Sig" Wire.int8
       [
-        Wire.case ~index:(Wire.SInt8.v (-1)) Wire.uint16be
+        Wire.case ~index:(Wire.SInt8.of_int (-1)) Wire.uint16be
           ~inject:(fun v -> `A v)
           ~project:(function `A v -> Some v | _ -> None);
-        Wire.case ~index:(Wire.SInt8.v (-2)) Wire.uint32be
+        Wire.case ~index:(Wire.SInt8.of_int (-2)) Wire.uint32be
           ~inject:(fun v -> `B v)
           ~project:(function `B v -> Some v | _ -> None);
       ]
   in
   let c =
-    Wire.Codec.v "Sig" Fun.id Wire.Codec.[ Wire.Field.v "v" typ $ Fun.id ]
+    Wire.Codec.make "Sig" Fun.id Wire.Codec.[ Wire.Field.make "v" typ $ Fun.id ]
   in
   let fs = codec_files "Sig" c [ "v.case_m1"; "v.case_m2" ] in
   has ~what:"Sig.Flat.fsti" (file "Sig.Flat.fsti" fs)
@@ -1140,17 +1148,17 @@ let test_lists () =
    constant size is; one of floats as that of their bits. *)
 let test_record_lists () =
   let pair =
-    Wire.Codec.v "Pair"
+    Wire.Codec.make "Pair"
       (fun a b -> (a, b))
       Wire.Codec.
         [
-          Wire.Field.v "a" Wire.uint8 $ fst;
-          Wire.Field.v "b" Wire.uint16be $ snd;
+          Wire.Field.make "a" Wire.uint8 $ fst;
+          Wire.Field.make "b" Wire.uint16be $ snd;
         ]
   in
-  let n = Wire.Field.v "n" Wire.uint8 in
+  let n = Wire.Field.make "n" Wire.uint8 in
   let c =
-    Wire.Codec.v "Pairs"
+    Wire.Codec.make "Pairs"
       (fun n items -> (n, items))
       Wire.Codec.
         [
@@ -1166,11 +1174,11 @@ let test_record_lists () =
   has ~what:"Pairs.Flat.fst" (file "Pairs.Flat.fst" fs)
     [ "let nlist_total_3"; "k.LP.parser_kind_low == 3"; "U32.v n % 3 == 0" ];
   let c =
-    Wire.Codec.v "Floats"
+    Wire.Codec.make "Floats"
       (fun v -> v)
       Wire.Codec.
         [
-          ( Wire.Field.v "v" (Wire.array ~len:(Wire.int 5) Wire.float64be)
+          ( Wire.Field.make "v" (Wire.array ~len:(Wire.int 5) Wire.float64be)
           $ fun v -> v );
         ]
   in
@@ -1184,11 +1192,11 @@ let test_record_lists () =
    and the scanner's loop over them is WireGen.Loop.elems. *)
 let test_checked_lists () =
   let bounded =
-    Wire.Codec.v "Bounded"
+    Wire.Codec.make "Bounded"
       (fun v -> v)
       Wire.Codec.
         [
-          ( Wire.Field.v "x" Wire.uint8 ~where:(fun r ->
+          ( Wire.Field.make "x" Wire.uint8 ~where:(fun r ->
                 Wire.Expr.(Wire.Field.ref r >= Wire.int 10))
           $ fun v -> v );
         ]
@@ -1209,18 +1217,19 @@ let test_checked_lists () =
       [ "WireGen.Loop.elems " ]
   in
   let c =
-    Wire.Codec.v "Boundeds"
+    Wire.Codec.make "Boundeds"
       (fun v -> v)
       Wire.Codec.
         [
-          ( Wire.Field.v "v" (Wire.array ~len:(Wire.int 3) (Wire.codec bounded))
+          ( Wire.Field.make "v"
+              (Wire.array ~len:(Wire.int 3) (Wire.codec bounded))
           $ fun v -> v );
         ]
   in
   checked "Boundeds" (codec_files "Boundeds" c []);
-  let n = Wire.Field.v "n" Wire.uint8 in
+  let n = Wire.Field.make "n" Wire.uint8 in
   let c =
-    Wire.Codec.v "Bounds"
+    Wire.Codec.make "Bounds"
       (fun n items -> (n, items))
       Wire.Codec.
         [
@@ -1233,22 +1242,22 @@ let test_checked_lists () =
   checked "Bounds" (codec_files "Bounds" c [ "n" ]);
   (* Where the bytes decide both the start and the size of the list, Z3
      does not take 3D's list for the test: refused. *)
-  let k = Wire.Field.v "k" Wire.uint8 in
+  let k = Wire.Field.make "k" Wire.uint8 in
   let c =
-    Wire.Codec.v "Late"
+    Wire.Codec.make "Late"
       (fun n k b items -> (n, k, b, items))
       Wire.Codec.
         [
           (n $ fun (n, _, _, _) -> n);
           (k $ fun (_, k, _, _) -> k);
-          ( Wire.Field.v "b" (Wire.byte_array ~size:(Wire.Field.ref n))
+          ( Wire.Field.make "b" (Wire.byte_array ~size:(Wire.Field.ref n))
           $ fun (_, _, b, _) -> b );
           ( Wire.Field.repeat "items" ~size:(Wire.Field.ref k)
               (Wire.codec bounded)
           $ fun (_, _, _, items) -> items );
         ]
   in
-  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "n"; "k" ] ] c in
+  let m = Wire_gen.make ~folds:[ Wire_gen.fold_paths [ "n"; "k" ] ] c in
   match
     Wire_fstar.Private.files ~codec:"Late"
       (Wire.Private.Gen.to_struct c)
@@ -1264,13 +1273,13 @@ let test_checked_lists () =
    quotient and a remainder, each mask with its lemma. *)
 let test_wide_literals () =
   let w =
-    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+    Wire.Field.make "v" Wire.uint64be ~where:(fun v ->
         Wire.Expr.(Wire.Field.int64 v <= Wire.Expr.int64 1000L))
   in
-  let g = Wire.Field.v "g" ~where:Wire.is_finite Wire.float64 in
+  let g = Wire.Field.make "g" ~where:Wire.is_finite Wire.float64 in
   let c =
     Wire.Codec.(
-      v "Wide"
+      make "Wide"
         (fun v g -> (v, g))
         [ (w $ fun (v, _) -> v); (g $ fun (_, g) -> g) ])
   in
@@ -1285,13 +1294,13 @@ let test_wide_literals () =
 (* A shift right of a word by a constant is the quotient by its power of
    two, as 3D's [>>] is. *)
 let test_shift_right () =
-  let n = Wire.Field.v "n" Wire.uint32be in
+  let n = Wire.Field.make "n" Wire.uint32be in
   let hi = Wire.Expr.(Wire.Field.ref n lsr Wire.int 16) in
   let c =
     Wire.Codec.(
-      v "Shift"
+      make "Shift"
         (fun n body -> (n, body))
-        [ n $ fst; Wire.Field.v "body" (Wire.byte_slice ~size:hi) $ snd ])
+        [ n $ fst; Wire.Field.make "body" (Wire.byte_slice ~size:hi) $ snd ])
   in
   let fs = codec_files "Shift" c [ "n" ] in
   has ~what:"Shift.Flat.fsti"
@@ -1302,10 +1311,10 @@ let test_shift_right () =
    bytes are read where its condition holds, which hands out its value,
    and [None] where it does not. *)
 let test_optional_scalar () =
-  let tag = Wire.Field.v "tag" Wire.uint8 in
+  let tag = Wire.Field.make "tag" Wire.uint8 in
   let c =
     Wire.Codec.(
-      v "Maybe"
+      make "Maybe"
         (fun tag value -> (tag, value))
         [
           tag $ fst;

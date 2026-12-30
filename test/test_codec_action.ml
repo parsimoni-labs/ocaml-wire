@@ -5,7 +5,7 @@ open Test_helpers
 
 let test_action_fires_decode_env () =
   let env =
-    Codec.env projection_codec |> Param.bind projection_limit (UInt8.v 10)
+    Codec.env projection_codec |> Param.bind projection_limit (UInt8.of_int 10)
   in
   let buf = Bytes.of_string "\x05" in
   Alcotest.(check int)
@@ -19,17 +19,17 @@ let test_action_fires_decode_env () =
 let test_action_fires_on_check () =
   (* A check runs the field actions: a return_bool action that rejects odd
      values refuses an odd record, and a view of an even one reads it. *)
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:
           (Action.on_success
              [ Action.return_bool Expr.(Field.ref f_ref mod int 2 = int 0) ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "ActionGet" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "ActionGet" (fun v -> v) [ cf_v ] in
   let get_v = reader codec cf_v in
   Alcotest.(check int)
     "get even" 0x42
@@ -42,16 +42,16 @@ let test_action_validate_does_not_writeback () =
   (* [View.check] runs the actions on scratch storage, so their outputs never
      reach the caller's [env]. *)
   let action_out2 = Param.output "act_out2" uint8 in
-  let f_ref2 = Field.v "v" uint8 in
+  let f_ref2 = Field.make "v" uint8 in
   let cf_v2 =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:
           (Action.on_success [ Action.assign action_out2 (Field.ref f_ref2) ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "ActionValidate" (fun v -> v) [ cf_v2 ] in
+  let codec = Codec.make "ActionValidate" (fun v -> v) [ cf_v2 ] in
   let env = Codec.env codec in
   let buf = Bytes.of_string "\x42" in
   decode_ok (Result.map ignore (View.check ~env codec buf ~off:0));
@@ -60,8 +60,8 @@ let test_action_validate_does_not_writeback () =
     (UInt8.to_int (Param.get env action_out2))
 
 let test_get_noaction () =
-  let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
-  let codec = Codec.v "NoAction" (fun v -> v) [ cf_v ] in
+  let cf_v = Codec.(Field.make "v" uint8 $ fun v -> v) in
+  let codec = Codec.make "NoAction" (fun v -> v) [ cf_v ] in
   let buf = Bytes.of_string "\x42" in
   let get_v = reader codec cf_v in
   Alcotest.(check int) "get returns value" 0x42 (UInt8.to_int (get_v buf 0))
@@ -69,10 +69,10 @@ let test_get_noaction () =
 let test_check_action_abort_field () =
   let cf_v =
     Codec.(
-      Field.v "v" ~action:(Action.on_success [ Action.abort ]) uint8 $ fun v ->
-      v)
+      Field.make "v" ~action:(Action.on_success [ Action.abort ]) uint8
+      $ fun v -> v)
   in
-  let codec = Codec.v "AbortGet" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "AbortGet" (fun v -> v) [ cf_v ] in
   Alcotest.(check bool)
     "refused" false
     (accepts codec (Bytes.of_string "\x42") 0)
@@ -81,12 +81,12 @@ let test_check_action_abort_field () =
    field and in a record that starts at byte 3. *)
 let test_abort_placed_at_field () =
   let codec =
-    Codec.v "AbortAt"
+    Codec.make "AbortAt"
       (fun _ v -> v)
       Codec.
         [
-          (Field.v "u" uint8 $ fun _ -> UInt8.v 0);
-          Field.v "v" ~action:(Action.on_success [ Action.abort ]) uint8
+          (Field.make "u" uint8 $ fun _ -> UInt8.of_int 0);
+          Field.make "v" ~action:(Action.on_success [ Action.abort ]) uint8
           $ Fun.id;
         ]
   in
@@ -98,8 +98,8 @@ let test_abort_placed_at_field () =
         (Fmt.str "%a" Error.pp e)
 
 let test_get_noaction_ignores_env () =
-  let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
-  let codec = Codec.v "NoActEnv" (fun v -> v) [ cf_v ] in
+  let cf_v = Codec.(Field.make "v" uint8 $ fun v -> v) in
+  let codec = Codec.make "NoActEnv" (fun v -> v) [ cf_v ] in
   let env = Codec.env codec in
   let get_v = reader ~env codec cf_v in
   Alcotest.(check int)
@@ -110,10 +110,10 @@ let test_check_action_with_inputparam () =
   (* The action compares against the input param bound in [env]. *)
   let limit = Param.input "limit" uint8 in
   let out = Param.output "result" uint8 in
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:
           (Action.on_success
              [
@@ -123,8 +123,8 @@ let test_check_action_with_inputparam () =
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "InputParam" (fun v -> v) [ cf_v ] in
-  let env = Codec.env codec |> Param.bind limit (UInt8.v 50) in
+  let codec = Codec.make "InputParam" (fun v -> v) [ cf_v ] in
+  let env = Codec.env codec |> Param.bind limit (UInt8.of_int 50) in
   let buf_ok = Bytes.of_string "\x30" in
   let buf_bad = Bytes.of_string "\x40" in
   let get_v = reader ~env codec cf_v in
@@ -137,17 +137,17 @@ let test_check_action_inputparam_noenv () =
   (* An unbound input param has no value to compare against, so the check
      raises rather than reading it as 0. *)
   let limit = Param.input "lim2" uint8 in
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:
           (Action.on_success
              [ Action.return_bool Expr.(Field.ref f_ref <= Param.expr limit) ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "NoEnvInput" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "NoEnvInput" (fun v -> v) [ cf_v ] in
   (match accepts codec (Bytes.of_string "\x04") 0 with
   | _ -> Alcotest.fail "expected check to refuse an unbound action param"
   | exception Invalid_argument msg ->
@@ -169,14 +169,16 @@ let test_check_action_inputparam_noenv () =
 let test_embed_param_sized () =
   let elen = Param.input "elen" uint8 in
   let sub =
-    Codec.v "EmbSub"
+    Codec.make "EmbSub"
       (fun d -> d)
-      Codec.[ Field.v "data" (byte_array ~size:(Param.expr elen)) $ Fun.id ]
+      Codec.[ Field.make "data" (byte_array ~size:(Param.expr elen)) $ Fun.id ]
   in
   let outer =
-    Codec.v "EmbOuter" (fun s -> s) Codec.[ Field.v "s" (codec sub) $ Fun.id ]
+    Codec.make "EmbOuter"
+      (fun s -> s)
+      Codec.[ Field.make "s" (codec sub) $ Fun.id ]
   in
-  let env = Codec.env outer |> Param.bind elen (UInt8.v 3) in
+  let env = Codec.env outer |> Param.bind elen (UInt8.of_int 3) in
   let n = Codec.size outer "abc" in
   Alcotest.(check int) "wire size" 3 n;
   let buf = Bytes.create n in
@@ -190,13 +192,14 @@ let test_embed_param_sized () =
 let test_check_embed_param_fixed () =
   let limit = Param.input "get_embed_limit" uint8 in
   let f_v =
-    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr limit))
+    Field.make "v" uint8 ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr limit))
   in
-  let sub = Codec.v "GetEmbedSub" Fun.id Codec.[ f_v $ Fun.id ] in
-  let f_sub = Field.v "sub" (codec sub) in
+  let sub = Codec.make "GetEmbedSub" Fun.id Codec.[ f_v $ Fun.id ] in
+  let f_sub = Field.make "sub" (codec sub) in
   let cf_sub = Codec.(f_sub $ Fun.id) in
-  let outer = Codec.v "GetEmbedOuter" Fun.id Codec.[ cf_sub ] in
-  let env = Codec.env outer |> Param.bind limit (UInt8.v 10) in
+  let outer = Codec.make "GetEmbedOuter" Fun.id Codec.[ cf_sub ] in
+  let env = Codec.env outer |> Param.bind limit (UInt8.of_int 10) in
   Alcotest.(check bool)
     "embedded validation sees env" true
     (accepts ~env outer (Bytes.of_string "\x05") 0);
@@ -209,12 +212,14 @@ let test_check_embed_param_fixed () =
 let test_embed_param_requires_env () =
   let elen = Param.input "elen2" uint8 in
   let sub =
-    Codec.v "EmbSub2"
+    Codec.make "EmbSub2"
       (fun d -> d)
-      Codec.[ Field.v "data" (byte_array ~size:(Param.expr elen)) $ Fun.id ]
+      Codec.[ Field.make "data" (byte_array ~size:(Param.expr elen)) $ Fun.id ]
   in
   let outer =
-    Codec.v "EmbOuter2" (fun s -> s) Codec.[ Field.v "s" (codec sub) $ Fun.id ]
+    Codec.make "EmbOuter2"
+      (fun s -> s)
+      Codec.[ Field.make "s" (codec sub) $ Fun.id ]
   in
   Alcotest.(check bool)
     "encode without env rejected" true
@@ -223,10 +228,14 @@ let test_embed_param_requires_env () =
 (* A sub-codec's constraint is enforced when the sub is embedded, matching its
    standalone behaviour. *)
 let test_embed_where_enforced () =
-  let f_v = Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int 10)) in
-  let sub = Codec.v "WSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
+  let f_v =
+    Field.make "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int 10))
+  in
+  let sub = Codec.make "WSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
   let outer =
-    Codec.v "WOuter" (fun s -> s) Codec.[ Field.v "s" (codec sub) $ Fun.id ]
+    Codec.make "WOuter"
+      (fun s -> s)
+      Codec.[ Field.make "s" (codec sub) $ Fun.id ]
   in
   Alcotest.(check bool)
     "violating value rejected when embedded" true
@@ -239,18 +248,18 @@ let test_embed_where_enforced () =
 
 let test_embed_output_param () =
   let out = Param.output "embedded_out" uint8 in
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.make "v" uint8 in
   let sub_field =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:(Action.on_success [ Action.assign out (Field.ref f_v) ])
         uint8
       $ Fun.id)
   in
-  let sub = Codec.v "EmbeddedOutputSub" Fun.id Codec.[ sub_field ] in
+  let sub = Codec.make "EmbeddedOutputSub" Fun.id Codec.[ sub_field ] in
   let outer =
-    Codec.v "EmbeddedOutputOuter" Fun.id
-      Codec.[ Field.v "sub" (codec sub) $ Fun.id ]
+    Codec.make "EmbeddedOutputOuter" Fun.id
+      Codec.[ Field.make "sub" (codec sub) $ Fun.id ]
   in
   let env = Codec.env outer in
   Alcotest.(check int)
@@ -262,11 +271,11 @@ let test_embed_output_param () =
 (* An output keeps every bit of a [uint64] assigned to it, past the native
    int. *)
 let wide_codec name out typ =
-  let x = Field.v "x" typ in
-  Codec.v name Fun.id
+  let x = Field.make "x" typ in
+  Codec.make name Fun.id
     Codec.
       [
-        Field.v "x" typ
+        Field.make "x" typ
           ~action:(Action.on_success [ Action.assign out (Field.ref x) ])
         $ Fun.id;
       ]
@@ -278,7 +287,8 @@ let wide64 = wide_codec "WideOut64" wide_out64 uint64be
 let wide32 = wide_codec "WideOut32" wide_out32 uint32be
 
 let wide_embed =
-  Codec.v "WideOutOuter" Fun.id Codec.[ Field.v "sub" (codec wide64) $ Fun.id ]
+  Codec.make "WideOutOuter" Fun.id
+    Codec.[ Field.make "sub" (codec wide64) $ Fun.id ]
 
 let wide_bits = [ 0x4000_0000_0000_0000L; 0x8000_0000_0000_0001L; -1L ]
 
@@ -323,16 +333,18 @@ let test_output_wide () =
 let test_embed_param_repeat () =
   let rlim = Param.input "rlim" uint8 in
   let f_v =
-    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr rlim))
+    Field.make "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr rlim))
   in
-  let sub = Codec.v "RSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
-  let f_n = Field.v "n" uint8 in
+  let sub = Codec.make "RSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
+  let f_n = Field.make "n" uint8 in
   let f_items = Field.repeat "items" ~size:(Field.ref f_n) (codec sub) in
   let outer =
-    Codec.v "RepOuter" (fun n xs -> (n, xs)) Codec.[ f_n $ fst; f_items $ snd ]
+    Codec.make "RepOuter"
+      (fun n xs -> (n, xs))
+      Codec.[ f_n $ fst; f_items $ snd ]
   in
-  let v = (UInt8.v 3, List.map UInt8.v [ 1; 5; 9 ]) in
-  let env = Codec.env outer |> Param.bind rlim (UInt8.v 100) in
+  let v = (UInt8.of_int 3, List.map UInt8.of_int [ 1; 5; 9 ]) in
+  let env = Codec.env outer |> Param.bind rlim (UInt8.of_int 100) in
   let n = Codec.size outer v in
   let buf = Bytes.create n in
   Codec.encode ~env outer v buf ~off:0;
@@ -345,15 +357,15 @@ let test_embed_param_repeat () =
 let test_decode_action_output_only () =
   (* An action that only assigns accepts every value. *)
   let out = Param.output "out_only" uint8 in
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:(Action.on_success [ Action.assign out (Field.ref f_ref) ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "OutOnly" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "OutOnly" (fun v -> v) [ cf_v ] in
   let env = Codec.env codec in
   let get_v buf off = decode_ok (Codec.decode ~env codec buf ~off) in
   Alcotest.(check int)
@@ -367,20 +379,20 @@ let test_decode_action_output_only () =
 
 let test_decode_action_varthen_assign () =
   let out = Param.output "doubled" uint16be in
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:
           (Action.on_success
              [
                Action.var "tmp" Expr.(Field.ref f_ref * int 2);
-               Action.assign out (Field.ref (Field.v "tmp" uint8));
+               Action.assign out (Field.ref (Field.make "tmp" uint8));
              ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "VarAssign" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "VarAssign" (fun v -> v) [ cf_v ] in
   let env = Codec.env codec in
   let get_v buf off = decode_ok (Codec.decode ~env codec buf ~off) in
   Alcotest.(check int)
@@ -390,19 +402,19 @@ let test_decode_action_varthen_assign () =
 
 let test_decode_action_crossfield_ref () =
   (* The action of [y] reads the earlier field [x]. *)
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let out = Param.output "sum" uint16be in
   let cf_x = Codec.(f_x $ fun (x, _) -> x) in
   let cf_y =
     Codec.(
-      Field.v "y"
+      Field.make "y"
         ~action:
           (Action.on_success
              [ Action.assign out Expr.(Field.ref f_x + int 100) ])
         uint8
       $ fun (_, y) -> y)
   in
-  let codec = Codec.v "CrossRef" (fun x y -> (x, y)) [ cf_x; cf_y ] in
+  let codec = Codec.make "CrossRef" (fun x y -> (x, y)) [ cf_x; cf_y ] in
   let env = Codec.env codec in
   let buf = Bytes.of_string "\x0A\x14" in
   let _, y = decode_ok (Codec.decode ~env codec buf ~off:0) in
@@ -414,19 +426,21 @@ let test_decode_action_crossfield_ref () =
 let test_validate_constraint_only () =
   let cf_x =
     Codec.(
-      Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 10)) uint8
+      Field.make "x" ~where:(fun x -> Expr.(Field.ref x <= int 10)) uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "ConstOnly" (fun v -> v) [ cf_x ] in
+  let codec = Codec.make "ConstOnly" (fun v -> v) [ cf_x ] in
   let good = Bytes.of_string "\x05" in
   let bad = Bytes.of_string "\x0B" in
   decode_ok (Result.map ignore (View.check codec good ~off:0));
   expect_constraint_fail (View.check codec bad ~off:0)
 
 let test_validate_where_only () =
-  let f_x = Field.v "x" uint8 ~where:(fun v -> Expr.(Field.ref v = int 42)) in
+  let f_x =
+    Field.make "x" uint8 ~where:(fun v -> Expr.(Field.ref v = int 42))
+  in
   let cf_x = Codec.(f_x $ fun v -> v) in
-  let codec = Codec.v "WhereOnly" (fun v -> v) [ cf_x ] in
+  let codec = Codec.make "WhereOnly" (fun v -> v) [ cf_x ] in
   let good = Bytes.of_string "\x2A" in
   let bad = Bytes.of_string "\x00" in
   decode_ok (Result.map ignore (View.check codec good ~off:0));
@@ -440,15 +454,15 @@ let sized_limit = 9
 
 let sized_sub =
   let f_v =
-    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int sized_limit))
+    Field.make "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int sized_limit))
   in
-  Codec.v "SizedSub" Fun.id Codec.[ f_v $ Fun.id ]
+  Codec.make "SizedSub" Fun.id Codec.[ f_v $ Fun.id ]
 
-let sized_f_n = Field.v "n" uint8
+let sized_f_n = Field.make "n" uint8
 
 let sized_n =
   Codec.(
-    Field.v "n"
+    Field.make "n"
       ~action:
         (Action.on_success [ Action.assign sized_out (Field.ref sized_f_n) ])
       uint8
@@ -456,13 +470,14 @@ let sized_n =
 
 let sized_pad =
   Codec.(
-    Field.v "pad" (byte_array ~size:(Field.ref sized_f_n)) $ fun (_, p, _) -> p)
+    Field.make "pad" (byte_array ~size:(Field.ref sized_f_n)) $ fun (_, p, _) ->
+    p)
 
-let sized_last typ = Codec.(Field.v "s" typ $ fun (_, _, s) -> s)
+let sized_last typ = Codec.(Field.make "s" typ $ fun (_, _, s) -> s)
 
 (* [n] sizes [pad] and sets the output, then a sub-codec with a constraint. *)
 let sized_then_sub =
-  Codec.v "SizedThenSub"
+  Codec.make "SizedThenSub"
     (fun n p s -> (n, p, s))
     [ sized_n; sized_pad; sized_last (codec sized_sub) ]
 
@@ -470,10 +485,12 @@ let sized_then_sub =
 let sized_then_own =
   let own =
     Codec.(
-      Field.v "s" ~where:(fun s -> Expr.(Field.ref s <= int sized_limit)) uint8
+      Field.make "s"
+        ~where:(fun s -> Expr.(Field.ref s <= int sized_limit))
+        uint8
       $ fun (_, _, s) -> s)
   in
-  Codec.v "SizedThenOwn" (fun n p s -> (n, p, s)) [ sized_n; sized_pad; own ]
+  Codec.make "SizedThenOwn" (fun n p s -> (n, p, s)) [ sized_n; sized_pad; own ]
 
 let sized_show (n, p, s) =
   Fmt.str "%d %S %d" (UInt8.to_int n) p (UInt8.to_int s)
@@ -482,14 +499,14 @@ let sized_show (n, p, s) =
    bytes: at offset 0 with and without an env, at offset 2, as a field of
    another codec, and in a fixed and a param-sized region. *)
 let sized_entries name c =
-  let field typ = Codec.v (name ^ typ) Fun.id in
-  let frame = field "Frame" Codec.[ Field.v "r" (codec c) $ Fun.id ] in
+  let field typ = Codec.make (name ^ typ) Fun.id in
+  let frame = field "Frame" Codec.[ Field.make "r" (codec c) $ Fun.id ] in
   let region span =
-    Codec.[ Field.v "r" (nested_at_most ~size:span (codec c)) $ Fun.id ]
+    Codec.[ Field.make "r" (nested_at_most ~size:span (codec c)) $ Fun.id ]
   in
   let fixed = field "Region" (region (int 4)) in
   let sized = field "ParamRegion" (region (Param.expr sized_slot)) in
-  let slot () = Codec.env sized |> Param.bind sized_slot (UInt8.v 4) in
+  let slot () = Codec.env sized |> Param.bind sized_slot (UInt8.of_int 4) in
   fun input ->
     let shifted = Bytes.cat (Bytes.of_string "\xee\xee") input in
     [
@@ -566,27 +583,27 @@ let test_output_sizes_later_field () =
   Alcotest.(check bool)
     "a size reading an output is refused" true
     (raises_invalid (fun () ->
-         Codec.v "SizedByOutput"
+         Codec.make "SizedByOutput"
            (fun n p s -> (n, p, s))
            [
              sized_n;
              Codec.(
-               Field.v "pad" (byte_array ~size:(Param.expr sized_out))
+               Field.make "pad" (byte_array ~size:(Param.expr sized_out))
                $ fun (_, p, _) -> p);
              sized_last uint8;
            ]))
 
 let test_decode_two_envs_same_field () =
   let out = Param.output "out_two" uint8 in
-  let f_ref = Field.v "v" uint8 in
+  let f_ref = Field.make "v" uint8 in
   let cf_v =
     Codec.(
-      Field.v "v"
+      Field.make "v"
         ~action:(Action.on_success [ Action.assign out (Field.ref f_ref) ])
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "TwoEnvs" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "TwoEnvs" (fun v -> v) [ cf_v ] in
   let env1 = Codec.env codec in
   let env2 = Codec.env codec in
   let get env buf = ignore (decode_ok (Codec.decode ~env codec buf ~off:0)) in
@@ -599,19 +616,19 @@ let test_decode_two_envs_same_field () =
 let test_encode_shared_bitfield () =
   (* With the default [Msb_first], the first-declared field [a] is the top
      nibble. *)
-  let f_a = Field.v "a" (bits ~width:4 U8) in
+  let f_a = Field.make "a" (bits ~width:4 U8) in
   let cf_a = Codec.(f_a $ fun a -> a) in
   let codec1 =
     let open Codec in
-    v "EncBf1"
+    make "EncBf1"
       (fun a _b -> a)
-      [ cf_a; (Field.v "b" (bits ~width:4 U8) $ fun _ -> 0) ]
+      [ cf_a; (Field.make "b" (bits ~width:4 U8) $ fun _ -> 0) ]
   in
   let _codec2 =
     let open Codec in
-    v "EncBf2"
+    make "EncBf2"
       (fun _b a -> a)
-      [ (Field.v "b" (bits ~width:4 U8) $ fun _ -> 0); cf_a ]
+      [ (Field.make "b" (bits ~width:4 U8) $ fun _ -> 0); cf_a ]
   in
   let buf = Bytes.make 1 '\x00' in
   Codec.encode codec1 0xA buf ~off:0;
@@ -622,19 +639,19 @@ let test_encode_shared_bitfield () =
 let test_same_field_two_codecs () =
   (* One field, at offset 0 in [codec1] and at offset 2 in [codec2], is read
      at its own offset by each. *)
-  let f_x = Field.v "x" uint16be in
+  let f_x = Field.make "x" uint16be in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
     let open Codec in
-    v "TwoCodec1"
+    make "TwoCodec1"
       (fun x _y -> x)
-      [ cf_x; (Field.v "y" uint16be $ fun _ -> UInt16.zero) ]
+      [ cf_x; (Field.make "y" uint16be $ fun _ -> UInt16.zero) ]
   in
   let codec2 =
     let open Codec in
-    v "TwoCodec2"
+    make "TwoCodec2"
       (fun _pad x -> x)
-      [ (Field.v "pad" uint16be $ fun _ -> UInt16.zero); cf_x ]
+      [ (Field.make "pad" uint16be $ fun _ -> UInt16.zero); cf_x ]
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0xAAAA;
@@ -647,28 +664,28 @@ let test_same_field_two_codecs () =
     (UInt16.to_int ((reader codec2 cf_x) buf 0))
 
 let test_samefield_twocodecs_set () =
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.make "v" uint8 in
   let cf_v = Codec.(f_v $ fun v -> v) in
   let codec1 =
     let open Codec in
-    v "SetTwo1"
+    make "SetTwo1"
       (fun v _pad -> v)
-      [ cf_v; (Field.v "pad" uint8 $ fun _ -> UInt8.v 0) ]
+      [ cf_v; (Field.make "pad" uint8 $ fun _ -> UInt8.of_int 0) ]
   in
   let codec2 =
     let open Codec in
-    v "SetTwo2"
+    make "SetTwo2"
       (fun _pad v -> v)
-      [ (Field.v "pad" uint8 $ fun _ -> UInt8.v 0); cf_v ]
+      [ (Field.make "pad" uint8 $ fun _ -> UInt8.of_int 0); cf_v ]
   in
   let buf = Bytes.make 2 '\x00' in
   let set c buf x = setter c cf_v buf 0 x in
-  set codec1 buf (UInt8.v 0xAA);
+  set codec1 buf (UInt8.of_int 0xAA);
   Alcotest.(check int) "codec1 set -> byte 0" 0xAA (Bytes.get_uint8 buf 0);
   Alcotest.(check int)
     "codec1 set -> byte 1 untouched" 0 (Bytes.get_uint8 buf 1);
   Bytes.fill buf 0 2 '\x00';
-  set codec2 buf (UInt8.v 0xBB);
+  set codec2 buf (UInt8.of_int 0xBB);
   Alcotest.(check int)
     "codec2 set -> byte 0 untouched" 0 (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "codec2 set -> byte 1" 0xBB (Bytes.get_uint8 buf 1)
@@ -676,19 +693,19 @@ let test_samefield_twocodecs_set () =
 let test_samefield_twocodecs_decode () =
   (* Building a second codec on the same field leaves the first codec's decode
      at its own offset. *)
-  let f_x = Field.v "x" uint16be in
+  let f_x = Field.make "x" uint16be in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
     let open Codec in
-    v "DecTwo1"
+    make "DecTwo1"
       (fun x _y -> x)
-      [ cf_x; (Field.v "y" uint16be $ fun _ -> UInt16.zero) ]
+      [ cf_x; (Field.make "y" uint16be $ fun _ -> UInt16.zero) ]
   in
   let _codec2 =
     let open Codec in
-    v "DecTwo2"
+    make "DecTwo2"
       (fun _pad x -> x)
-      [ (Field.v "pad" uint16be $ fun _ -> UInt16.zero); cf_x ]
+      [ (Field.make "pad" uint16be $ fun _ -> UInt16.zero); cf_x ]
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x1234;
@@ -700,41 +717,41 @@ let test_samefield_twocodecs_decode () =
 let test_samefield_twocodecs_encode () =
   (* Building a second codec on the same field leaves the first codec's encode
      at its own offset. *)
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.make "v" uint8 in
   let cf_v = Codec.(f_v $ fun v -> v) in
   let codec1 =
     let open Codec in
-    v "EncTwo1"
+    make "EncTwo1"
       (fun v _pad -> v)
-      [ cf_v; (Field.v "pad" uint8 $ fun _ -> UInt8.v 0) ]
+      [ cf_v; (Field.make "pad" uint8 $ fun _ -> UInt8.of_int 0) ]
   in
   let _codec2 =
     let open Codec in
-    v "EncTwo2"
+    make "EncTwo2"
       (fun _pad v -> v)
-      [ (Field.v "pad" uint8 $ fun _ -> UInt8.v 0); cf_v ]
+      [ (Field.make "pad" uint8 $ fun _ -> UInt8.of_int 0); cf_v ]
   in
   let buf = Bytes.make 2 '\x00' in
-  Codec.encode codec1 (UInt8.v 0xAA) buf ~off:0;
+  Codec.encode codec1 (UInt8.of_int 0xAA) buf ~off:0;
   Alcotest.(check int) "byte 0" 0xAA (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "byte 1" 0x00 (Bytes.get_uint8 buf 1)
 
 let test_same_bitfield_two_codecs () =
   (* With the default [Msb_first], [a] is the top nibble of [codec1] and the
      bottom nibble of [codec2]. *)
-  let f_a = Field.v "a" (bits ~width:4 U8) in
+  let f_a = Field.make "a" (bits ~width:4 U8) in
   let cf_a = Codec.(f_a $ fun a -> a) in
   let codec1 =
     let open Codec in
-    v "BfTwo1"
+    make "BfTwo1"
       (fun a _b -> a)
-      [ cf_a; (Field.v "b" (bits ~width:4 U8) $ fun _ -> 0) ]
+      [ cf_a; (Field.make "b" (bits ~width:4 U8) $ fun _ -> 0) ]
   in
   let codec2 =
     let open Codec in
-    v "BfTwo2"
+    make "BfTwo2"
       (fun _b a -> a)
-      [ (Field.v "b" (bits ~width:4 U8) $ fun _ -> 0); cf_a ]
+      [ (Field.make "b" (bits ~width:4 U8) $ fun _ -> 0); cf_a ]
   in
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0xA3;
@@ -744,20 +761,20 @@ let test_same_bitfield_two_codecs () =
 let test_samefield_reader_before_secondseal () =
   (* A reader built before a second codec takes the same field keeps reading
      at its own codec's offset. *)
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
     let open Codec in
-    v "ReadTwo1"
+    make "ReadTwo1"
       (fun x _y -> x)
-      [ cf_x; (Field.v "y" uint8 $ fun _ -> UInt8.v 0) ]
+      [ cf_x; (Field.make "y" uint8 $ fun _ -> UInt8.of_int 0) ]
   in
   let get_x_1 = reader codec1 cf_x in
   let _codec2 =
     let open Codec in
-    v "ReadTwo2"
+    make "ReadTwo2"
       (fun _pad x -> x)
-      [ (Field.v "pad" uint8 $ fun _ -> UInt8.v 0); cf_x ]
+      [ (Field.make "pad" uint8 $ fun _ -> UInt8.of_int 0); cf_x ]
   in
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0xAA;

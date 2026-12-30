@@ -15,19 +15,22 @@ type tcp = {
 }
 
 let data_offset =
-  Field.v "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
+  Field.make "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
       Expr.(Field.ref x >= int 5))
 
-let tcp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
-let tcp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
-let tcp_seq = Codec.(Field.v "seq" uint32be $ fun r -> r.seq)
-let tcp_ack = Codec.(Field.v "ack" uint32be $ fun r -> r.ack)
+let tcp_src_port = Codec.(Field.make "src_port" uint16be $ fun r -> r.src_port)
+let tcp_dst_port = Codec.(Field.make "dst_port" uint16be $ fun r -> r.dst_port)
+let tcp_seq = Codec.(Field.make "seq" uint32be $ fun r -> r.seq)
+let tcp_ack = Codec.(Field.make "ack" uint32be $ fun r -> r.ack)
 let tcp_data_offset = Codec.(data_offset $ fun r -> r.data_offset)
-let tcp_flags = Codec.(Field.v "flags" (bits ~width:9 U16be) $ fun r -> r.flags)
-let tcp_window = Codec.(Field.v "window" uint16be $ fun r -> r.window)
+
+let tcp_flags =
+  Codec.(Field.make "flags" (bits ~width:9 U16be) $ fun r -> r.flags)
+
+let tcp_window = Codec.(Field.make "window" uint16be $ fun r -> r.window)
 
 let tcp =
-  Codec.v "StackTCP"
+  Codec.make "StackTCP"
     (fun src_port dst_port seq ack data_offset reserved flags window checksum
          urgent options ->
       {
@@ -50,12 +53,12 @@ let tcp =
         tcp_seq;
         tcp_ack;
         tcp_data_offset;
-        (Field.v "reserved" (bits ~width:3 U16be) $ fun r -> r.reserved);
+        (Field.make "reserved" (bits ~width:3 U16be) $ fun r -> r.reserved);
         tcp_flags;
         tcp_window;
-        (Field.v "checksum" uint16be $ fun r -> r.checksum);
-        (Field.v "urgent" uint16be $ fun r -> r.urgent);
-        ( Field.v "options"
+        (Field.make "checksum" uint16be $ fun r -> r.checksum);
+        (Field.make "urgent" uint16be $ fun r -> r.urgent);
+        ( Field.make "options"
             (byte_slice ~size:Expr.((Field.ref data_offset lsl int 2) - int 20))
         $ fun r -> r.options );
       ]
@@ -69,14 +72,14 @@ type udp = {
 }
 
 let udp_length =
-  Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
+  Field.make "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
 
-let udp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
-let udp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
+let udp_src_port = Codec.(Field.make "src_port" uint16be $ fun r -> r.src_port)
+let udp_dst_port = Codec.(Field.make "dst_port" uint16be $ fun r -> r.dst_port)
 let udp_length_field = Codec.(udp_length $ fun r -> r.length)
 
 let udp =
-  Codec.v "StackUDP"
+  Codec.make "StackUDP"
     (fun src_port dst_port length checksum payload ->
       { src_port; dst_port; length; checksum; payload })
     Codec.
@@ -84,8 +87,8 @@ let udp =
         udp_src_port;
         udp_dst_port;
         udp_length_field;
-        (Field.v "checksum" uint16be $ fun r -> r.checksum);
-        ( Field.v "payload"
+        (Field.make "checksum" uint16be $ fun r -> r.checksum);
+        ( Field.make "payload"
             (byte_slice ~size:Expr.(Field.ref udp_length - int 8))
         $ fun r -> r.payload );
       ]
@@ -111,15 +114,16 @@ type ipv4 = {
 }
 
 let ihl =
-  Field.v "ihl" (bits ~width:4 U8) ~where:(fun x -> Expr.(Field.ref x >= int 5))
+  Field.make "ihl" (bits ~width:4 U8) ~where:(fun x ->
+      Expr.(Field.ref x >= int 5))
 
 let total_length =
-  Field.v "total_length" uint16be ~where:(fun x ->
+  Field.make "total_length" uint16be ~where:(fun x ->
       Expr.(Field.ref x >= Field.ref ihl lsl int 2))
 
-let flags = Field.v "flags" (bits ~width:3 U16be)
-let fragment_offset = Field.v "fragment_offset" (bits ~width:13 U16be)
-let protocol = Field.v "protocol" uint8
+let flags = Field.make "flags" (bits ~width:3 U16be)
+let fragment_offset = Field.make "fragment_offset" (bits ~width:13 U16be)
+let protocol = Field.make "protocol" uint8
 let payload_size = Expr.(Field.ref total_length - (Field.ref ihl lsl int 2))
 
 let unfragmented =
@@ -151,10 +155,10 @@ let ipv4_of_fields version ihl dscp ecn total_length identification flags
   }
 
 let ipv4_total_length = Codec.(total_length $ fun r -> r.total_length)
-let ipv4_ttl = Codec.(Field.v "ttl" uint8 $ fun r -> r.ttl)
+let ipv4_ttl = Codec.(Field.make "ttl" uint8 $ fun r -> r.ttl)
 let ipv4_protocol = Codec.(protocol $ fun r -> r.protocol)
-let ipv4_src = Codec.(Field.v "src" uint32be $ fun r -> r.src)
-let ipv4_dst = Codec.(Field.v "dst" uint32be $ fun r -> r.dst)
+let ipv4_src = Codec.(Field.make "src" uint32be $ fun r -> r.src)
+let ipv4_dst = Codec.(Field.make "dst" uint32be $ fun r -> r.dst)
 
 let ipv4_tcp =
   Codec.(
@@ -169,25 +173,25 @@ let ipv4_udp =
     $ fun r -> r.udp)
 
 let ipv4 =
-  Codec.v "StackIPv4" ipv4_of_fields
+  Codec.make "StackIPv4" ipv4_of_fields
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+        ( Field.make "version" (bits ~width:4 U8) ~where:(fun x ->
               Expr.(Field.ref x = int 4))
         $ fun r -> r.version );
         (ihl $ fun r -> r.ihl);
-        (Field.v "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
-        (Field.v "ecn" (bits ~width:2 U8) $ fun r -> r.ecn);
+        (Field.make "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
+        (Field.make "ecn" (bits ~width:2 U8) $ fun r -> r.ecn);
         ipv4_total_length;
-        (Field.v "identification" uint16be $ fun r -> r.identification);
+        (Field.make "identification" uint16be $ fun r -> r.identification);
         (flags $ fun r -> r.flags);
         (fragment_offset $ fun r -> r.fragment_offset);
         ipv4_ttl;
         ipv4_protocol;
-        (Field.v "checksum" uint16be $ fun r -> r.checksum);
+        (Field.make "checksum" uint16be $ fun r -> r.checksum);
         ipv4_src;
         ipv4_dst;
-        ( Field.v "options"
+        ( Field.make "options"
             (byte_slice ~size:Expr.((Field.ref ihl lsl int 2) - int 20))
         $ fun r -> r.options );
         ipv4_tcp;
@@ -205,7 +209,7 @@ type t = {
   ipv4 : ipv4 option;
 }
 
-let ether_type = Field.v "ether_type" uint16be
+let ether_type = Field.make "ether_type" uint16be
 let eth_ether_type = Codec.(ether_type $ fun r -> r.ether_type)
 
 let eth_ipv4 =
@@ -216,12 +220,12 @@ let eth_ipv4 =
     $ fun r -> r.ipv4)
 
 let codec =
-  Codec.v "EthernetStack"
+  Codec.make "EthernetStack"
     (fun dst src ether_type ipv4 -> { dst; src; ether_type; ipv4 })
     Codec.
       [
-        (Field.v "dst" (byte_slice ~size:(int 6)) $ fun r -> r.dst);
-        (Field.v "src" (byte_slice ~size:(int 6)) $ fun r -> r.src);
+        (Field.make "dst" (byte_slice ~size:(int 6)) $ fun r -> r.dst);
+        (Field.make "src" (byte_slice ~size:(int 6)) $ fun r -> r.src);
         eth_ether_type;
         eth_ipv4;
       ]
@@ -256,13 +260,13 @@ type udp_header = {
 }
 
 let udp_header_src_port =
-  Codec.(Field.v "src_port" uint16be $ fun (r : udp_header) -> r.src_port)
+  Codec.(Field.make "src_port" uint16be $ fun (r : udp_header) -> r.src_port)
 
 let udp_header_dst_port =
-  Codec.(Field.v "dst_port" uint16be $ fun (r : udp_header) -> r.dst_port)
+  Codec.(Field.make "dst_port" uint16be $ fun (r : udp_header) -> r.dst_port)
 
 let udp_header =
-  Codec.v "StackUDPHeader"
+  Codec.make "StackUDPHeader"
     (fun src_port dst_port length checksum ->
       { src_port; dst_port; length; checksum })
     Codec.
@@ -270,7 +274,7 @@ let udp_header =
         udp_header_src_port;
         udp_header_dst_port;
         (udp_length $ fun (r : udp_header) -> r.length);
-        (Field.v "checksum" uint16be $ fun (r : udp_header) -> r.checksum);
+        (Field.make "checksum" uint16be $ fun (r : udp_header) -> r.checksum);
       ]
 
 type captured_ipv4 = {
@@ -299,10 +303,10 @@ let captured_ipv4_protocol =
   Codec.(protocol $ fun (r : captured_ipv4) -> r.protocol)
 
 let captured_ipv4_src =
-  Codec.(Field.v "src" uint32be $ fun (r : captured_ipv4) -> r.src)
+  Codec.(Field.make "src" uint32be $ fun (r : captured_ipv4) -> r.src)
 
 let captured_ipv4_dst =
-  Codec.(Field.v "dst" uint32be $ fun (r : captured_ipv4) -> r.dst)
+  Codec.(Field.make "dst" uint32be $ fun (r : captured_ipv4) -> r.dst)
 
 let captured_ipv4_tcp =
   Codec.(
@@ -315,7 +319,7 @@ let captured_ipv4_udp =
     $ fun (r : captured_ipv4) -> r.udp)
 
 let captured_ipv4 =
-  Codec.v "CapturedIPv4"
+  Codec.make "CapturedIPv4"
     (fun version ihl dscp ecn total_length identification flags fragment_offset
          ttl protocol checksum src dst options tcp udp ->
       {
@@ -338,23 +342,24 @@ let captured_ipv4 =
       })
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+        ( Field.make "version" (bits ~width:4 U8) ~where:(fun x ->
               Expr.(Field.ref x = int 4))
         $ fun (r : captured_ipv4) -> r.version );
         (ihl $ fun (r : captured_ipv4) -> r.ihl);
-        (Field.v "dscp" (bits ~width:6 U8) $ fun (r : captured_ipv4) -> r.dscp);
-        (Field.v "ecn" (bits ~width:2 U8) $ fun (r : captured_ipv4) -> r.ecn);
+        ( Field.make "dscp" (bits ~width:6 U8) $ fun (r : captured_ipv4) ->
+          r.dscp );
+        (Field.make "ecn" (bits ~width:2 U8) $ fun (r : captured_ipv4) -> r.ecn);
         captured_ipv4_total_length;
-        ( Field.v "identification" uint16be $ fun (r : captured_ipv4) ->
+        ( Field.make "identification" uint16be $ fun (r : captured_ipv4) ->
           r.identification );
         (flags $ fun (r : captured_ipv4) -> r.flags);
         (fragment_offset $ fun (r : captured_ipv4) -> r.fragment_offset);
-        (Field.v "ttl" uint8 $ fun (r : captured_ipv4) -> r.ttl);
+        (Field.make "ttl" uint8 $ fun (r : captured_ipv4) -> r.ttl);
         captured_ipv4_protocol;
-        (Field.v "checksum" uint16be $ fun (r : captured_ipv4) -> r.checksum);
+        (Field.make "checksum" uint16be $ fun (r : captured_ipv4) -> r.checksum);
         captured_ipv4_src;
         captured_ipv4_dst;
-        ( Field.v "options"
+        ( Field.make "options"
             (byte_slice ~size:Expr.((Field.ref ihl lsl int 2) - int 20))
         $ fun (r : captured_ipv4) -> r.options );
         captured_ipv4_tcp;
@@ -382,7 +387,7 @@ type ipv6 = {
   udp : udp_header option;
 }
 
-let next_header = Field.v "next_header" uint8
+let next_header = Field.make "next_header" uint8
 
 let ipv6_of_fields version traffic_class flow_label payload_length next_header
     hop_limit src0 src1 src2 src3 dst0 dst1 dst2 dst3 tcp udp =
@@ -406,10 +411,10 @@ let ipv6_of_fields version traffic_class flow_label payload_length next_header
   }
 
 let word label (of_ipv6 : ipv6 -> UInt32.t) =
-  Codec.(Field.v label uint32be $ of_ipv6)
+  Codec.(Field.make label uint32be $ of_ipv6)
 
 let ipv6_payload_length =
-  Codec.(Field.v "payload_length" uint16be $ fun r -> r.payload_length)
+  Codec.(Field.make "payload_length" uint16be $ fun r -> r.payload_length)
 
 let ipv6_next_header = Codec.(next_header $ fun r -> r.next_header)
 let ipv6_src0 = word "src0" (fun r -> r.src0)
@@ -436,18 +441,18 @@ let ipv6_udp =
     $ fun r -> r.udp)
 
 let ipv6 =
-  Codec.v "StackIPv6" ipv6_of_fields
+  Codec.make "StackIPv6" ipv6_of_fields
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U32be) ~where:(fun x ->
+        ( Field.make "version" (bits ~width:4 U32be) ~where:(fun x ->
               Expr.(Field.ref x = int 6))
         $ fun r -> r.version );
-        ( Field.v "traffic_class" (bits ~width:8 U32be) $ fun r ->
+        ( Field.make "traffic_class" (bits ~width:8 U32be) $ fun r ->
           r.traffic_class );
-        (Field.v "flow_label" (bits ~width:20 U32be) $ fun r -> r.flow_label);
+        (Field.make "flow_label" (bits ~width:20 U32be) $ fun r -> r.flow_label);
         ipv6_payload_length;
         ipv6_next_header;
-        (Field.v "hop_limit" uint8 $ fun r -> r.hop_limit);
+        (Field.make "hop_limit" uint8 $ fun r -> r.hop_limit);
         ipv6_src0;
         ipv6_src1;
         ipv6_src2;
@@ -485,12 +490,14 @@ let capture_ipv6 =
     $ fun (r : capture) -> r.ipv6)
 
 let capture =
-  Codec.v "CapturedStack"
+  Codec.make "CapturedStack"
     (fun dst src ether_type ipv4 ipv6 -> { dst; src; ether_type; ipv4; ipv6 })
     Codec.
       [
-        (Field.v "dst" (byte_slice ~size:(int 6)) $ fun (r : capture) -> r.dst);
-        (Field.v "src" (byte_slice ~size:(int 6)) $ fun (r : capture) -> r.src);
+        ( Field.make "dst" (byte_slice ~size:(int 6)) $ fun (r : capture) ->
+          r.dst );
+        ( Field.make "src" (byte_slice ~size:(int 6)) $ fun (r : capture) ->
+          r.src );
         capture_ether_type;
         capture_ipv4;
         capture_ipv6;

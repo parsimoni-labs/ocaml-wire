@@ -26,8 +26,8 @@ let outcome f =
   | exception Invalid_argument m -> "invalid " ^ m
   | exception Failure m -> "failure " ^ m
 
-let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
-let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (v ~target c))
+let ml c = Wire_ocaml.(to_ml (make ~target:`OCaml c))
+let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (make ~target c))
 let rand = Random.State.make [| 11 |]
 let kind_index = function `A -> 0 | `B -> 1 | `C -> 2
 let code_index c = Char.code c - Char.code 'a'
@@ -85,10 +85,10 @@ let test_flags () =
         {
           G_flags.ack = r.ack;
           syn = r.syn;
-          kind = UInt8.v (kind_index r.kind);
+          kind = UInt8.of_int (kind_index r.kind);
           on = r.on;
           wide = r.wide;
-          code = UInt8.v (code_index r.code);
+          code = UInt8.of_int (code_index r.code);
         }
         out ~off:0;
       Alcotest.(check string)
@@ -555,7 +555,7 @@ let test_fold_cases () =
             records))
   in
   let msgs : Schemas.msg list =
-    [ `Port 0xbeef; `Addr (-7l); `Proto `Udp; `Other (UInt8.v 9, 42) ]
+    [ `Port 0xbeef; `Addr (-7l); `Proto `Udp; `Other (UInt8.of_int 9, 42) ]
   in
   let tag = function
     | `Port _ -> 1
@@ -567,7 +567,7 @@ let test_fold_cases () =
     List.mapi
       (fun i msg ->
         {
-          Schemas.tag = UInt8.v (tag msg);
+          Schemas.tag = UInt8.of_int (tag msg);
           msg;
           rest = String.make (i mod 3) 'r';
         })
@@ -588,8 +588,8 @@ let test_fold_cases () =
     (Result.map_error ignore got);
   let tags : Schemas.mapped_tags list =
     [
-      { kind = 101; alt = `A (UInt8.v 3); own = `D (150, 7) };
-      { kind = 120; alt = `D (120, 5); own = `A (UInt8.v 1) };
+      { kind = 101; alt = `A (UInt8.of_int 3); own = `D (150, 7) };
+      { kind = 120; alt = `D (120, 5); own = `A (UInt8.of_int 1) };
     ]
   in
   let got =
@@ -609,15 +609,15 @@ let test_fold_cases () =
 let test_refused () =
   let m64 = map ~decode:Fun.id ~encode:Fun.id uint64be in
   let refused what c maps needle =
-    match Wire_ocaml.(to_ml (v ~target:`OCaml ~maps c)) with
+    match Wire_ocaml.(to_ml (make ~target:`OCaml ~maps c)) with
     | _ -> Alcotest.failf "%s: generated" what
     | exception Invalid_argument m ->
         if not (contains m needle) then Alcotest.failf "%s: %s" what m
   in
   refused "64 bits"
-    (Codec.v "WideMapped"
+    (Codec.make "WideMapped"
        (fun a b -> (a, b))
-       Codec.[ Field.v "w" m64 $ fst; Field.v "rest" all_bytes $ snd ])
+       Codec.[ Field.make "w" m64 $ fst; Field.make "rest" all_bytes $ snd ])
     [ Wire_gen.map "M.m64" ~typ:"int64" m64 ]
     "field w: a map of a 64-bit integer"
 

@@ -1051,8 +1051,8 @@ let collect_param_handles codec_name struct_fields where =
         handles := packed :: !handles
     | Some (Param.Pack existing) ->
         if p.Types.id <> existing.Types.id then
-          Fmt.invalid_arg "Codec.v %S: duplicate parameter name %S" codec_name
-            p.name
+          Fmt.invalid_arg "Codec.make %S: duplicate parameter name %S"
+            codec_name p.name
   in
   iter_param_refs_fields visit struct_fields where;
   List.rev !handles

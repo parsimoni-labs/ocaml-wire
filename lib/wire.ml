@@ -218,7 +218,7 @@ module Private = struct
   module Reduce = struct
     include Reduce_impl
 
-    let v = Fun.id
+    let of_reduce = Fun.id
   end
 
   module Eval = Eval
@@ -282,7 +282,9 @@ module Codec = struct
     | ( :: ) : ('a, 'r) field * ('f, 'k, 'r) fields -> ('a -> 'f, 'k, 'r) fields
 
   let ( $ ) f proj = C.def (C.( $ ) f proj)
-  let v name ?doc make fields = C.v name ?doc make (C.fields_of_defs fields)
+
+  let make name ?doc constructor fields =
+    C.make name ?doc constructor (C.fields_of_defs fields)
 
   type ('s, 'r) layer = ('s, 'r) C.layer
 

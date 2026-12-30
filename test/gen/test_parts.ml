@@ -1,20 +1,22 @@
 open Wire
 module Parts = Wire_gen.Parts
 
-let a = Field.v "a" uint8
+let a = Field.make "a" uint8
 
 (* Two bytes: a fixed record and a walk. *)
 let fixed =
-  Codec.v "Fixed" (fun a b -> (a, b)) Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+  Codec.make "Fixed"
+    (fun a b -> (a, b))
+    Codec.[ a $ fst; Field.make "b" uint8 $ snd ]
 
 (* A length and that many bytes: a walk, and no fixed record. *)
 let sized =
-  let n = Field.v "n" uint8 in
-  Codec.v "Sized"
+  let n = Field.make "n" uint8 in
+  Codec.make "Sized"
     (fun n s -> (n, s))
-    Codec.[ n $ fst; Field.v "s" (byte_array ~size:(Field.ref n)) $ snd ]
+    Codec.[ n $ fst; Field.make "s" (byte_array ~size:(Field.ref n)) $ snd ]
 
-let parts ?maps c = Parts.v ~by:"Test_parts" ?maps c
+let parts ?maps c = Parts.make ~by:"Test_parts" ?maps c
 let absent = Alcotest.(list (pair string string))
 
 let test_fixed () =
@@ -30,17 +32,17 @@ let test_variable () =
   Alcotest.(check (list string)) "absent" [ "record" ] (List.map fst p.absent)
 
 (* A byte under a map, then a length and its bytes. *)
-let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8
+let m = map ~decode:UInt8.to_int ~encode:UInt8.of_int uint8
 
 let mapped_sized =
-  let n = Field.v "n" uint8 in
-  Codec.v "Mapped_sized"
+  let n = Field.make "n" uint8 in
+  Codec.make "Mapped_sized"
     (fun m n s -> (m, n, s))
     Codec.
       [
-        (Field.v "m" m $ fun (m, _, _) -> m);
+        (Field.make "m" m $ fun (m, _, _) -> m);
         (n $ fun (_, n, _) -> n);
-        (Field.v "s" (byte_array ~size:(Field.ref n)) $ fun (_, _, s) -> s);
+        (Field.make "s" (byte_array ~size:(Field.ref n)) $ fun (_, _, s) -> s);
       ]
 
 let maps = [ ("M.of_int", Wire_gen.Plan.Typ m) ]
@@ -48,7 +50,9 @@ let maps = [ ("M.of_int", Wire_gen.Plan.Typ m) ]
 (* A field under a map keeps both parts of a fixed record. *)
 let test_mapped () =
   let mapped =
-    Codec.v "Mapped" (fun m b -> (m, b)) Codec.[ Field.v "m" m $ fst; a $ snd ]
+    Codec.make "Mapped"
+      (fun m b -> (m, b))
+      Codec.[ Field.make "m" m $ fst; a $ snd ]
   in
   let p = parts ~maps mapped in
   Alcotest.(check bool) "record" true (Option.is_some p.record);
@@ -74,9 +78,9 @@ let test_mapped_variable () =
 let test_refused () =
   let wide = map ~decode:Fun.id ~encode:Fun.id uint64be in
   let c =
-    Codec.v "Wide"
+    Codec.make "Wide"
       (fun w s -> (w, s))
-      Codec.[ Field.v "w" wide $ fst; Field.v "s" all_bytes $ snd ]
+      Codec.[ Field.make "w" wide $ fst; Field.make "s" all_bytes $ snd ]
   in
   match parts ~maps:[ ("M.wide", Wire_gen.Plan.Typ wide) ] c with
   | (_ : Parts.t) -> Alcotest.fail "declared"

@@ -30,8 +30,8 @@ let test_fold () =
 
 (* An optional byte gated by [present] over a field [x] of type [t]. *)
 let gated t present =
-  let x = Field.v "x" t in
-  Codec.v "Gated"
+  let x = Field.make "x" t in
+  Codec.make "Gated"
     (fun x y -> (x, y))
     Codec.
       [
@@ -48,10 +48,10 @@ let test_arithmetic () =
     (src (gated uint8 (fun x -> Expr.(x * x >= int 0))))
     "(f1_x * f1_x)";
   let x =
-    Field.v "x" uint32be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
+    Field.make "x" uint32be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
   in
   let refined =
-    Codec.v "Refined"
+    Codec.make "Refined"
       (fun x m -> (x, m))
       Codec.
         [
@@ -96,7 +96,7 @@ let test_arithmetic () =
 (* A closed enum's membership is a check like any other. *)
 let test_enum () =
   let e = enum "E" [ ("a", 1); ("b", 2) ] uint8 in
-  let c = Codec.v "E" Fun.id Codec.[ Field.v "e" e $ Fun.id ] in
+  let c = Codec.make "E" Fun.id Codec.[ Field.make "e" e $ Fun.id ] in
   let check = "if (!((f1_e == 1i64) || (f1_e == 2i64))) { None }" in
   has "enum" (section (folded c) "fn fold_frame") check;
   has "enum, no field" (section (rs ~fold:[] c) "fn fold_frame") check

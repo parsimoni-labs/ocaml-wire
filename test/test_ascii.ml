@@ -316,7 +316,7 @@ let wide pred =
   struct_ "Wide"
     [
       Wire.Private.Named
-        (Field.v "mask" ~where:(fun f -> pred (Field.int64 f)) uint64be);
+        (Field.make "mask" ~where:(fun f -> pred (Field.int64 f)) uint64be);
     ]
 
 let test_int64_operators () =

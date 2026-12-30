@@ -67,9 +67,9 @@ module Views = struct
 
   (* The outputs of a record reached by the path [prefix] are named after it,
      with the field's name as the folds hand it out, unescaped. *)
-  let v c =
+  let make c =
     let t =
-      (Option.get (Wire_gen.Parts.v ~by:"Wire_ocaml" ~require:`Walk c).walk)
+      (Option.get (Wire_gen.Parts.make ~by:"Wire_ocaml" ~require:`Walk c).walk)
         .views
     in
     let global prefix name =
@@ -173,7 +173,7 @@ let lang = function
 
 type t = { gen : Wire_gen.t; target : target; tree : Wire_gen.Ir.modl }
 
-(* [f ()], its refusal named after [by] where {!Wire_gen.v} names itself. *)
+(* [f ()], its refusal named after [by] where {!Wire_gen.make} names itself. *)
 let refusing ~by f =
   let prefix = "Wire_gen:" in
   try f ()
@@ -181,11 +181,11 @@ let refusing ~by f =
     let n = String.length prefix in
     invalid_arg (by ^ ":" ^ String.sub msg n (String.length msg - n))
 
-let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
-    ?maps codec =
+let make ?name ?(target = building) ?(simd = false) ?(folds = [])
+    ?(reduces = []) ?maps codec =
   let gen =
     refusing ~by:"Wire_ocaml" (fun () ->
-        Wire_gen.v ?name ~simd ~folds ~reduces ?maps codec)
+        Wire_gen.make ?name ~simd ~folds ~reduces ?maps codec)
   in
   if simd && target <> `OxCaml then
     Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec:(Gen.to_struct codec).name

@@ -50,11 +50,11 @@ let test_repeat_decode_multiple () =
 let test_repeat_encode () =
   let v =
     {
-      length = UInt8.v 6;
+      length = UInt8.of_int 6;
       items =
         [
-          { tag = UInt8.v 0x01; value = UInt16.v 0x0001 };
-          { tag = UInt8.v 0x02; value = UInt16.v 0x0002 };
+          { tag = UInt8.of_int 0x01; value = UInt16.of_int 0x0001 };
+          { tag = UInt8.of_int 0x02; value = UInt16.of_int 0x0002 };
         ];
     }
   in
@@ -76,9 +76,9 @@ let expect_repeat_encode_error label codec value =
         (contains ~sub:"repeat" msg)
 
 let test_repeat_exact_budget () =
-  let f_size = Field.v "size" uint8 in
+  let f_size = Field.make "size" uint8 in
   let fixed =
-    Codec.v "RepeatFixedBudget"
+    Codec.make "RepeatFixedBudget"
       (fun size items -> (size, items))
       Codec.
         [
@@ -89,12 +89,13 @@ let test_repeat_exact_budget () =
   (match Codec.decode fixed (Bytes.of_string "\x01\xaa") ~off:0 with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "fixed-width repeat accepted a remainder");
-  expect_repeat_encode_error "fixed underrun" fixed (UInt8.v 6, [ UInt16.v 1 ]);
+  expect_repeat_encode_error "fixed underrun" fixed
+    (UInt8.of_int 6, [ UInt16.of_int 1 ]);
   expect_repeat_encode_error "fixed overshoot" fixed
-    (UInt8.v 2, [ UInt16.v 1; UInt16.v 2 ]);
-  let f_var_size = Field.v "size" uint8 in
+    (UInt8.of_int 2, [ UInt16.of_int 1; UInt16.of_int 2 ]);
+  let f_var_size = Field.make "size" uint8 in
   let variable =
-    Codec.v "RepeatVariableBudget"
+    Codec.make "RepeatVariableBudget"
       (fun size items -> (size, items))
       Codec.
         [
@@ -109,12 +110,12 @@ let test_repeat_exact_budget () =
 let test_repeat_roundtrip () =
   let items =
     [
-      { tag = UInt8.v 0x0A; value = UInt16.v 0x000A };
-      { tag = UInt8.v 0x0B; value = UInt16.v 0x000B };
-      { tag = UInt8.v 0x0C; value = UInt16.v 0x000C };
+      { tag = UInt8.of_int 0x0A; value = UInt16.of_int 0x000A };
+      { tag = UInt8.of_int 0x0B; value = UInt16.of_int 0x000B };
+      { tag = UInt8.of_int 0x0C; value = UInt16.of_int 0x000C };
     ]
   in
-  let original : container = { length = UInt8.v 9; items } in
+  let original : container = { length = UInt8.of_int 9; items } in
   let buf = Bytes.create 10 in
   Codec.encode repeat_codec original buf ~off:0;
   let decoded = decode_ok (Codec.decode repeat_codec buf ~off:0) in
@@ -134,10 +135,10 @@ let test_repeat_roundtrip () =
 
 type int_container = { count : UInt8.t; values : UInt16.t list }
 
-let f_ic_count = Field.v "Count" uint8
+let f_ic_count = Field.make "Count" uint8
 
 let repeat_int_codec =
-  Codec.v "IntContainer"
+  Codec.make "IntContainer"
     (fun count values -> { count; values })
     Codec.
       [
@@ -163,7 +164,10 @@ let test_repeat_primitive () =
    from the record, so a buffer of that size holds the whole encoding. *)
 let test_repeat_size_of_value () =
   let v =
-    { count = UInt8.v 6; values = List.map UInt16.v [ 0x1111; 0x2222; 0x3333 ] }
+    {
+      count = UInt8.of_int 6;
+      values = List.map UInt16.of_int [ 0x1111; 0x2222; 0x3333 ];
+    }
   in
   let n = Codec.size repeat_int_codec v in
   Alcotest.(check int) "size_of_value" 7 n;
@@ -182,17 +186,17 @@ let test_repeat_size_of_value () =
 
 type repeat_trailer = { len : UInt8.t; items : inner list; check : UInt8.t }
 
-let f_rt_len = Field.v "Len" uint8
+let f_rt_len = Field.make "Len" uint8
 
 let repeat_trailer_codec =
-  Codec.v "RepeatTrailer"
+  Codec.make "RepeatTrailer"
     (fun len items check -> { len; items; check })
     Codec.
       [
         (f_rt_len $ fun r -> r.len);
         ( Field.repeat "Items" ~size:(Field.ref f_rt_len) (codec inner_codec)
         $ fun r -> r.items );
-        (Field.v "Check" uint8 $ fun r -> r.check);
+        (Field.make "Check" uint8 $ fun r -> r.check);
       ]
 
 let test_repeat_with_trailer () =
@@ -212,24 +216,24 @@ let test_repeat_with_trailer () =
 
 type var_inner = { len : UInt8.t; data : string }
 
-let f_vi_len = Field.v "Len" uint8
+let f_vi_len = Field.make "Len" uint8
 
 let var_inner_codec =
-  Codec.v "VarInner"
+  Codec.make "VarInner"
     (fun len data -> { len; data })
     Codec.
       [
         (f_vi_len $ fun r -> r.len);
-        ( Field.v "Data" (byte_array ~size:(Field.ref f_vi_len)) $ fun r ->
+        ( Field.make "Data" (byte_array ~size:(Field.ref f_vi_len)) $ fun r ->
           r.data );
       ]
 
 type var_container = { size : UInt16.t; items : var_inner list }
 
-let f_vc_size = Field.v "Size" uint16be
+let f_vc_size = Field.make "Size" uint16be
 
 let var_repeat_codec =
-  Codec.v "VarContainer"
+  Codec.make "VarContainer"
     (fun size items -> { size; items })
     Codec.
       [

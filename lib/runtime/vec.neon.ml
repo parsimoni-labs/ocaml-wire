@@ -92,11 +92,11 @@ external extract64 : (int[@untagged]) -> (int64x2[@unboxed]) -> (int64[@unboxed]
   = "caml_vec128_unreachable" "caml_neon_int64x2_extract"
 [@@noalloc] [@@builtin]
 
-let[@inline] v n = dup (low_of (Int32.of_int n))
+let[@inline] splat n = dup (low_of (Int32.of_int n))
 
 let[@inline] v4 a b c d =
   insert 3
-    (insert 2 (insert 1 (v a) (Int32.of_int b)) (Int32.of_int c))
+    (insert 2 (insert 1 (splat a) (Int32.of_int b)) (Int32.of_int c))
     (Int32.of_int d)
 
 let[@inline] get a i =
@@ -172,7 +172,7 @@ external insert8 : (int[@untagged]) -> (t[@unboxed]) -> int8# -> (t[@unboxed]) @
   = "caml_vec128_unreachable" "caml_neon_int8x16_insert"
 [@@noalloc] [@@builtin]
 
-let[@inline] v8 n = v ((n land 0xFF) * 0x0101_0101)
+let[@inline] splat8 n = splat ((n land 0xFF) * 0x0101_0101)
 
 let[@inline] get8 a i =
   let x =

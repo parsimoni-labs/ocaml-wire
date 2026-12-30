@@ -108,7 +108,7 @@ let build_field_checks acc ~populate ~access ~name ~action ~constraint_ =
   (full, check_only, List.length action_vanames)
 
 let rec apply_struct_field acc inner_struct =
-  let inner_v = v inner_struct in
+  let inner_v = make inner_struct in
   let static_off = match acc.next_off with Static n -> n | Dynamic _ -> -1 in
   let off_fn = acc_off_fn acc in
   let validator _arr runtime input_end buf base =
@@ -199,7 +199,7 @@ and apply_field_to_validator_acc acc (Types.Field f) =
         slot_typs = acc.slot_typs;
       }
 
-and v (s : Types.struct_) : t =
+and make (s : Types.struct_) : t =
   let acc =
     List.fold_left apply_field_to_validator_acc (empty_validator_acc ())
       s.fields

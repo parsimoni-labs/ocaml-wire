@@ -709,11 +709,12 @@ let test_fold () =
 (* DER in binary: the DER validator runs on exactly the region and consumes
    all of it. *)
 let framed_spki () =
-  let len = Field.v "len" uint16be in
+  let len = Field.make "len" uint16be in
   let spki =
-    Field.v "spki" (nested ~size:(Field.ref len) (codec (Asn1.codec (spki ()))))
+    Field.make "spki"
+      (nested ~size:(Field.ref len) (codec (Asn1.codec (spki ()))))
   in
-  Codec.v "Framed" mk Codec.[ len $ fst; spki $ snd ]
+  Codec.make "Framed" mk Codec.[ len $ fst; spki $ snd ]
 
 let test_der_in_binary () =
   let c = framed_spki () in
@@ -757,14 +758,14 @@ let test_der_in_binary () =
 (* DER under an optional: present, the region holds the DER value; absent,
    no byte is read or written. *)
 let opt_spki () =
-  let flag = Field.v "flag" uint8 in
-  let len = Field.v "len" uint8 in
+  let flag = Field.make "flag" uint8 in
+  let len = Field.make "len" uint8 in
   let spki =
     Field.optional "spki"
       ~present:Expr.(Field.ref flag <> int 0)
       (nested ~size:(Field.ref len) (codec (Asn1.codec (spki ()))))
   in
-  Codec.v "OptFramed" mk3 (tuple3 flag len spki)
+  Codec.make "OptFramed" mk3 (tuple3 flag len spki)
 
 let test_der_in_optional () =
   let c = opt_spki () in
@@ -779,12 +780,14 @@ let test_der_in_optional () =
   (match verdict c present with
   | Ok (_, _, Some k) -> Alcotest.(check string) "key" "k" (snd k.key)
   | _ -> Alcotest.fail "present: no key");
-  writes ~msg:"present" c (UInt8.v 1, UInt8.v n, Some v) (to_hex present);
+  writes ~msg:"present" c
+    (UInt8.of_int 1, UInt8.of_int n, Some v)
+    (to_hex present);
   accepts ~msg:"absent" c (frame 0 0 "");
   (match verdict c (frame 0 0 "") with
   | Ok (_, _, None) -> ()
   | _ -> Alcotest.fail "absent: a key");
-  writes ~msg:"absent" c (UInt8.v 0, UInt8.v 0, None) "0000";
+  writes ~msg:"absent" c (UInt8.of_int 0, UInt8.of_int 0, None) "0000";
   (* absent, the length names no region *)
   accepts ~msg:"absent with a length" c (frame 0 n "");
   (* BIT STRING with 8 unused bits *)
@@ -797,25 +800,25 @@ let test_der_in_optional () =
 let test_der_outside_nested () =
   let der = codec (Asn1.codec Asn1.bool) in
   rejects ~msg:"holds a DER codec outside nested ~size" (fun () ->
-      Codec.v "Bare" Fun.id Codec.[ Field.v "b" der $ Fun.id ]);
+      Codec.make "Bare" Fun.id Codec.[ Field.make "b" der $ Fun.id ]);
   rejects ~msg:"holds a DER codec outside nested ~size" (fun () ->
-      Codec.v "AtMost" Fun.id
-        Codec.[ Field.v "b" (nested_at_most ~size:(int 3) der) $ Fun.id ]);
+      Codec.make "AtMost" Fun.id
+        Codec.[ Field.make "b" (nested_at_most ~size:(int 3) der) $ Fun.id ]);
   rejects ~msg:"holds a DER codec outside nested ~size" (fun () ->
-      Codec.v "Opt" Fun.id
+      Codec.make "Opt" Fun.id
         Codec.[ Field.optional "b" ~present:(Expr.bool true) der $ Fun.id ]);
   builds (fun () ->
-      Codec.v "Nested" Fun.id
-        Codec.[ Field.v "b" (nested ~size:(int 3) der) $ Fun.id ])
+      Codec.make "Nested" Fun.id
+        Codec.[ Field.make "b" (nested ~size:(int 3) der) $ Fun.id ])
 
 (* Binary in DER: an OCTET STRING whose contents the binary codec checks, in
    full. *)
 let hdr =
   let version =
-    Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
+    Field.make "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
   in
-  let length = Field.v "length" uint16be in
-  Codec.v "Hdr" mk Codec.[ version $ fst; length $ snd ]
+  let length = Field.make "length" uint16be in
+  Codec.make "Hdr" mk Codec.[ version $ fst; length $ snd ]
 
 let tagged_hdr () =
   let label = Asn1.required "name" Asn1.utf8_string in
@@ -825,7 +828,7 @@ let tagged_hdr () =
 
 let test_binary_in_der () =
   let c = tagged_hdr () in
-  let v = ("x", (UInt8.v 1, UInt16.v 7), Some (UInt16.v 9)) in
+  let v = ("x", (UInt8.of_int 1, UInt16.of_int 7), Some (UInt16.of_int 9)) in
   let s = Codec.to_string c v in
   Alcotest.(check string) "bytes" "300c0c0178040301000704020009" (to_hex s);
   accepts c s;
@@ -836,7 +839,7 @@ let test_binary_in_der () =
   (* a cut binary record *)
   refuses c (of_hex "300b0c01780402010004020009");
   rejects_write ~msg:"rejected by its own constraints" c
-    ("x", (UInt8.v 2, UInt16.v 7), None)
+    ("x", (UInt8.of_int 2, UInt16.of_int 7), None)
 
 (* EverParse's vectors *)
 

@@ -330,18 +330,18 @@ let packet_payload_corpus () =
 
 let small_scan at_most =
   let open Wire in
-  let size_f = Field.v "size" uint8 in
+  let size_f = Field.make "size" uint8 in
   let inner = if at_most then nested_at_most else nested in
   let codec =
-    Codec.v
+    Codec.make
       (if at_most then "ScanAtMost" else "ScanExact")
       (fun size_f value tail -> (size_f, value, tail))
       Codec.
         [
           (size_f $ fun (x, _, _) -> x);
-          ( Field.v "value" (inner ~size:(Field.ref size_f) uint16be)
+          ( Field.make "value" (inner ~size:(Field.ref size_f) uint16be)
           $ fun (_, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, x) -> x);
         ]
   in
   let project (n, v, t) =
@@ -372,17 +372,17 @@ let small_scan at_most =
 let const_region_scan at_most =
   let open Wire in
   let leaf =
-    Codec.v "ConstLeaf" Fun.id Codec.[ Field.v "v" uint32be $ Fun.id ]
+    Codec.make "ConstLeaf" Fun.id Codec.[ Field.make "v" uint32be $ Fun.id ]
   in
   let inner = if at_most then nested_at_most else nested in
   let codec =
-    Codec.v
+    Codec.make
       (if at_most then "ScanConstAtMost" else "ScanConstExact")
       (fun t a -> (t, a))
       Codec.
         [
-          Field.v "t" uint8 $ fst;
-          Field.v "a" (inner ~size:(int 4) (codec leaf)) $ snd;
+          Field.make "t" uint8 $ fst;
+          Field.make "a" (inner ~size:(int 4) (codec leaf)) $ snd;
         ]
   in
   let project (t, a) = [ ("t", UInt8.to_int t); ("a_v", UInt32.to_int a) ] in
@@ -405,13 +405,13 @@ let const_region_scan at_most =
 
 let optional_scan ~region =
   let open Wire in
-  let tag = Field.v "tag" uint8 and size_f = Field.v "size" uint8 in
+  let tag = Field.make "tag" uint8 and size_f = Field.make "size" uint8 in
   let inner =
     if region then nested_at_most ~size:(Field.ref size_f) uint16be
     else uint16be
   in
   let codec =
-    Codec.v
+    Codec.make
       (if region then "ScanOptionalRegion" else "ScanOptionalScalar")
       (fun tag size_f value tail -> (tag, size_f, value, tail))
       Codec.
@@ -420,7 +420,7 @@ let optional_scan ~region =
           (size_f $ fun (_, x, _, _) -> x);
           ( Field.optional "value" ~present:Expr.(Field.ref tag = int 1) inner
           $ fun (_, _, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, _, x) -> x);
         ]
   in
   let project (tag, size_f, value, tail) =
@@ -459,9 +459,9 @@ let optional_scan ~region =
    out its value and its presence by path. *)
 let nested_optional_scan =
   let open Wire in
-  let kind = Field.v "kind" uint8 in
+  let kind = Field.make "kind" uint8 in
   let inner =
-    Codec.v "ScanNestedOptionalInner"
+    Codec.make "ScanNestedOptionalInner"
       (fun kind value tail -> (kind, value, tail))
       Codec.
         [
@@ -470,13 +470,14 @@ let nested_optional_scan =
               ~present:Expr.(Field.ref kind = int 1)
               uint16be
           $ fun (_, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, x) -> x);
         ]
   in
   let codec =
-    Codec.v "ScanNestedOptional"
+    Codec.make "ScanNestedOptional"
       (fun tag inner -> (tag, inner))
-      Codec.[ Field.v "tag" uint8 $ fst; Field.v "inner" (codec inner) $ snd ]
+      Codec.
+        [ Field.make "tag" uint8 $ fst; Field.make "inner" (codec inner) $ snd ]
   in
   let project (tag, (kind, value, tail)) =
     [
@@ -508,14 +509,14 @@ let nested_optional_scan =
 let scan_words =
   let open Wire in
   let codec =
-    Codec.v "ScanWords"
+    Codec.make "ScanWords"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
-          (Field.v "signed_be" int32be $ fun (a, _, _, _) -> a);
-          (Field.v "unsigned_le" uint32 $ fun (_, b, _, _) -> b);
-          (Field.v "signed_le" int32 $ fun (_, _, c, _) -> c);
-          (Field.v "unsigned_be" uint32be $ fun (_, _, _, d) -> d);
+          (Field.make "signed_be" int32be $ fun (a, _, _, _) -> a);
+          (Field.make "unsigned_le" uint32 $ fun (_, b, _, _) -> b);
+          (Field.make "signed_le" int32 $ fun (_, _, c, _) -> c);
+          (Field.make "unsigned_be" uint32be $ fun (_, _, _, d) -> d);
         ]
   in
   Scan
@@ -544,10 +545,10 @@ let scan_words =
    must not decide a nested dispatch over another wire byte. *)
 let branch_codec =
   let open Wire in
-  let tag = Field.v "tag" uint8 in
-  let inner_tag = Field.v "tag" uint8 in
+  let tag = Field.make "tag" uint8 in
+  let inner_tag = Field.make "tag" uint8 in
   let inner =
-    Codec.v "ScanBranchInner"
+    Codec.make "ScanBranchInner"
       (fun tag value -> (tag, value))
       Codec.
         [
@@ -560,7 +561,7 @@ let branch_codec =
   in
   let one = Expr.(Field.ref tag = int 1)
   and two = Expr.(Field.ref tag = int 2) in
-  Codec.v "ScanBranches"
+  Codec.make "ScanBranches"
     (fun tag one two other tail -> (tag, one, two, other, tail))
     Codec.
       [
@@ -570,7 +571,7 @@ let branch_codec =
         (Field.optional "two" ~present:two uint16be $ fun (_, _, x, _, _) -> x);
         ( Field.optional "other" ~present:Expr.(not (one || two)) uint8
         $ fun (_, _, _, x, _) -> x );
-        (Field.v "tail" uint8 $ fun (_, _, _, _, x) -> x);
+        (Field.make "tail" uint8 $ fun (_, _, _, _, x) -> x);
       ]
 
 let branch_values (tag, one, two, other, tail) =
@@ -623,17 +624,17 @@ let branch_scan =
    changes presence, field values and consumed length, including on truncation. *)
 let bit_guard_codec name base bit_order width =
   let open Wire in
-  let a = Field.v "a" (bits ~bit_order ~width:3 base) in
-  let b = Field.v "b" (bits ~bit_order ~width:2 base) in
+  let a = Field.make "a" (bits ~bit_order ~width:3 base) in
+  let b = Field.make "b" (bits ~bit_order ~width:2 base) in
   let x = Expr.((Field.ref a land lnot (int 2)) lsr int 1) in
   let y = Field.ref b in
-  Codec.v name
+  Codec.make name
     (fun a b padding zero nonzero tail -> (a, b, padding, zero, nonzero, tail))
     Codec.
       [
         (a $ fun (x, _, _, _, _, _) -> x);
         (b $ fun (_, x, _, _, _, _) -> x);
-        ( Field.v "padding" (bits ~bit_order ~width:(width - 5) base)
+        ( Field.make "padding" (bits ~bit_order ~width:(width - 5) base)
         $ fun (_, _, x, _, _, _) -> x );
         ( Field.optional "zero" ~present:Expr.(x = int 0 && int 0 = y) uint8
         $ fun (_, _, _, x, _, _) -> x );
@@ -641,7 +642,7 @@ let bit_guard_codec name base bit_order width =
             ~present:Expr.(int 0 <> x || y <> int 0)
             uint16be
         $ fun (_, _, _, _, x, _) -> x );
-        (Field.v "tail" uint8 $ fun (_, _, _, _, _, x) -> x);
+        (Field.make "tail" uint8 $ fun (_, _, _, _, _, x) -> x);
       ]
 
 let bit_guard_values (a, b, padding, zero, nonzero, tail) =
@@ -754,21 +755,21 @@ let refined_size_corpus =
 let refined_size_scan =
   let open Wire in
   let checked =
-    Field.v "size" uint8 ~where:(fun x -> Expr.(Field.ref x >= int 5))
+    Field.make "size" uint8 ~where:(fun x -> Expr.(Field.ref x >= int 5))
   in
   let inner =
-    Codec.v "ScanRefinedSizeInner"
+    Codec.make "ScanRefinedSizeInner"
       (fun size data -> (size, data))
       Codec.
         [
           checked $ fst;
-          Field.v "data" (byte_slice ~size:Expr.(Field.ref checked - int 5))
+          Field.make "data" (byte_slice ~size:Expr.(Field.ref checked - int 5))
           $ snd;
         ]
   in
-  let tag = Field.v "tag" uint8 and size_f = Field.v "size" uint8 in
+  let tag = Field.make "tag" uint8 and size_f = Field.make "size" uint8 in
   let codec =
-    Codec.v "ScanRefinedSizes"
+    Codec.make "ScanRefinedSizes"
       (fun tag inner size_f data tail -> (tag, inner, size_f, data, tail))
       Codec.
         [
@@ -778,9 +779,9 @@ let refined_size_scan =
               (codec inner)
           $ fun (_, x, _, _, _) -> x );
           (size_f $ fun (_, _, x, _, _) -> x);
-          ( Field.v "data" (byte_slice ~size:Expr.(Field.ref size_f - int 5))
+          ( Field.make "data" (byte_slice ~size:Expr.(Field.ref size_f - int 5))
           $ fun (_, _, _, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, _, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, _, _, x) -> x);
         ]
   in
   Scan
@@ -801,13 +802,13 @@ let region_word = Wire.(nested_at_most ~size:(int 4) uint32be)
 
 let region_inner =
   let open Wire in
-  Codec.v "ScanRegionInner"
+  Codec.make "ScanRegionInner"
     (fun x y w -> (x, y, w))
     Codec.
       [
-        (Field.v "x" uint8 $ fun (x, _, _) -> x);
-        (Field.v "y" uint8 $ fun (_, y, _) -> y);
-        (Field.v "w" region_word $ fun (_, _, w) -> w);
+        (Field.make "x" uint8 $ fun (x, _, _) -> x);
+        (Field.make "y" uint8 $ fun (_, y, _) -> y);
+        (Field.make "w" region_word $ fun (_, _, w) -> w);
       ]
 
 let region_inner_values name (x, y, w) =
@@ -818,7 +819,7 @@ let region_inner_values name (x, y, w) =
 
 let region_cases body =
   let open Wire in
-  let tag = Field.v "tag" uint8 in
+  let tag = Field.make "tag" uint8 in
   let zero = Expr.(Field.ref tag = int 0) in
   ( tag,
     Field.optional "a" ~present:zero body,
@@ -845,27 +846,27 @@ let region_corpus () =
 
 let region_in_case_scan =
   let open Wire in
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let case =
-    Codec.v "ScanRegionCase"
+    Codec.make "ScanRegionCase"
       (fun h len r -> (h, len, r))
       Codec.
         [
-          (Field.v "h" region_word $ fun (x, _, _) -> x);
+          (Field.make "h" region_word $ fun (x, _, _) -> x);
           (len $ fun (_, x, _) -> x);
-          ( Field.v "r"
+          ( Field.make "r"
               (nested_at_most ~size:(Field.ref len) (codec region_inner))
           $ fun (_, _, x) -> x );
         ]
   in
   let tag, a, b = region_cases (codec case) in
   let codec =
-    Codec.v "ScanRegionInCase"
+    Codec.make "ScanRegionInCase"
       (fun tag pad a b -> (tag, pad, a, b))
       Codec.
         [
           (tag $ fun (x, _, _, _) -> x);
-          (Field.v "pad" uint8 $ fun (_, x, _, _) -> x);
+          (Field.make "pad" uint8 $ fun (_, x, _, _) -> x);
           (a $ fun (_, _, x, _) -> x);
           (b $ fun (_, _, _, x) -> x);
         ]
@@ -891,21 +892,21 @@ let region_in_case_scan =
 let region_after_cases_scan =
   let open Wire in
   let tag, a, b = region_cases region_word in
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let codec =
-    Codec.v "ScanRegionAfterCases"
+    Codec.make "ScanRegionAfterCases"
       (fun tag pad a b len r tail -> (tag, pad, a, b, len, r, tail))
       Codec.
         [
           (tag $ fun (x, _, _, _, _, _, _) -> x);
-          (Field.v "pad" uint8 $ fun (_, x, _, _, _, _, _) -> x);
+          (Field.make "pad" uint8 $ fun (_, x, _, _, _, _, _) -> x);
           (a $ fun (_, _, x, _, _, _, _) -> x);
           (b $ fun (_, _, _, x, _, _, _) -> x);
           (len $ fun (_, _, _, _, x, _, _) -> x);
-          ( Field.v "r"
+          ( Field.make "r"
               (nested_at_most ~size:(Field.ref len) (codec region_inner))
           $ fun (_, _, _, _, _, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, _, _, _, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, _, _, _, _, x) -> x);
         ]
   in
   let word name w = [ (name, UInt32.to_int w) ] in
@@ -1122,24 +1123,26 @@ let capture_corpus () =
    bytes, and one of a remainder's bytes plus a sum of sizes. *)
 let arith_codec =
   let open Wire in
-  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let a = Field.make "a" uint8 and b = Field.make "b" uint8 in
   let quotient = Expr.(Field.ref a / (Field.ref b + int 1)) in
-  let q = Field.v "q" uint8 ~where:(fun q -> Expr.(Field.ref q = quotient)) in
+  let q =
+    Field.make "q" uint8 ~where:(fun q -> Expr.(Field.ref q = quotient))
+  in
   let r =
-    Field.v "r" uint8 ~where:(fun r ->
+    Field.make "r" uint8 ~where:(fun r ->
         Expr.(Field.ref b = int 0 || Field.ref r = Field.ref a mod Field.ref b))
   in
   let pad =
     Expr.((to_uint32 (Field.ref a) mod int 3) + (sizeof_this + sizeof uint16be))
   in
   let tail =
-    Field.v "tail" uint8 ~where:(fun t ->
+    Field.make "tail" uint8 ~where:(fun t ->
         Expr.(
           Wire.Private.(of_expr (Types.Expr.to_uint64 (expr (Field.ref t))))
           land int 1
           = to_uint8 (Field.ref a) land int 1))
   in
-  Codec.v "ScanArith"
+  Codec.make "ScanArith"
     (fun a b q r data pad tail -> (a, b, q, r, data, pad, tail))
     Codec.
       [
@@ -1147,9 +1150,10 @@ let arith_codec =
         (b $ fun (_, x, _, _, _, _, _) -> x);
         (q $ fun (_, _, x, _, _, _, _) -> x);
         (r $ fun (_, _, _, x, _, _, _) -> x);
-        ( Field.v "data" (byte_array ~size:quotient)
+        ( Field.make "data" (byte_array ~size:quotient)
         $ fun (_, _, _, _, x, _, _) -> x );
-        (Field.v "pad" (byte_array ~size:pad) $ fun (_, _, _, _, _, x, _) -> x);
+        ( Field.make "pad" (byte_array ~size:pad) $ fun (_, _, _, _, _, x, _) ->
+          x );
         (tail $ fun (_, _, _, _, _, _, x) -> x);
       ]
 
@@ -1234,12 +1238,16 @@ type num_record = {
 
 let num_codec =
   let open Wire in
-  let n = Field.v "n" uint8 ~where:(fun n -> Expr.(Field.ref n <= int 7)) in
-  let u = Field.v "u" uint64be ~where:(fun u -> Expr.(Field.ref u >= int 2)) in
-  let i = Field.v "i" int64 ~where:(fun i -> Expr.(Field.ref i <> int 7)) in
-  let f = Field.v "f" float32 ~where:(fun f -> Expr.(Field.ref f <> int 0)) in
-  let g = Field.v "g" float64be ~where:(fun g -> is_finite g) in
-  Codec.v "ScanNum"
+  let n = Field.make "n" uint8 ~where:(fun n -> Expr.(Field.ref n <= int 7)) in
+  let u =
+    Field.make "u" uint64be ~where:(fun u -> Expr.(Field.ref u >= int 2))
+  in
+  let i = Field.make "i" int64 ~where:(fun i -> Expr.(Field.ref i <> int 7)) in
+  let f =
+    Field.make "f" float32 ~where:(fun f -> Expr.(Field.ref f <> int 0))
+  in
+  let g = Field.make "g" float64be ~where:(fun g -> is_finite g) in
+  Codec.make "ScanNum"
     (fun n u i f v w o d g tail -> { n; u; i; f; v; w; o; d; g; tail })
     Codec.
       [
@@ -1247,13 +1255,13 @@ let num_codec =
         (u $ fun r -> r.u);
         (i $ fun r -> r.i);
         (f $ fun r -> r.f);
-        (Field.v "v" (uint ~endian:Little 3) $ fun r -> r.v);
-        (Field.v "w" (uint 5) $ fun r -> r.w);
+        (Field.make "v" (uint ~endian:Little 3) $ fun r -> r.v);
+        (Field.make "w" (uint 5) $ fun r -> r.w);
         ( Field.optional "o" ~present:Expr.(Field.ref i = int 9) uint64
         $ fun r -> r.o );
-        (Field.v "d" (uint_var (Field.ref n)) $ fun r -> r.d);
+        (Field.make "d" (uint_var (Field.ref n)) $ fun r -> r.d);
         (g $ fun r -> r.g);
-        (Field.v "tail" uint8 $ fun r -> r.tail);
+        (Field.make "tail" uint8 $ fun r -> r.tail);
       ]
 
 (* A fold holds a field of 64 bits, and a float's bits, as an [int64], which
@@ -1371,35 +1379,38 @@ type tail_record = {
 let tail_codec =
   let open Wire in
   let rest =
-    Codec.v "ScanTailRest"
+    Codec.make "ScanTailRest"
       (fun level rest -> (level, rest))
-      Codec.[ Field.v "level" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+      Codec.
+        [ Field.make "level" uint8 $ fst; Field.make "rest" all_bytes $ snd ]
   in
   let body =
-    Codec.v "ScanTailBody"
+    Codec.make "ScanTailBody"
       (fun kind inner -> (kind, inner))
-      Codec.[ Field.v "kind" uint8 $ fst; Field.v "inner" (codec rest) $ snd ]
+      Codec.
+        [ Field.make "kind" uint8 $ fst; Field.make "inner" (codec rest) $ snd ]
   in
   let note =
-    Codec.v "ScanTailNote" Fun.id Codec.[ Field.v "text" zeroterm $ Fun.id ]
+    Codec.make "ScanTailNote" Fun.id
+      Codec.[ Field.make "text" zeroterm $ Fun.id ]
   in
   let trailer =
-    Codec.v "ScanTailTrailer"
+    Codec.make "ScanTailTrailer"
       (fun mark pad -> (mark, pad))
-      Codec.[ Field.v "mark" uint8 $ fst; Field.v "pad" all_zeros $ snd ]
+      Codec.[ Field.make "mark" uint8 $ fst; Field.make "pad" all_zeros $ snd ]
   in
-  let flags = Field.v "flags" uint8 and len = Field.v "size" uint8 in
+  let flags = Field.make "flags" uint8 and len = Field.make "size" uint8 in
   let bit n = Expr.(Field.ref flags land int n <> int 0) in
-  Codec.v "ScanTail"
+  Codec.make "ScanTail"
     (fun flags size name body note trailer ->
       { flags; size; name; body; note; trailer })
     Codec.
       [
         (flags $ fun r -> r.flags);
         (len $ fun r -> r.size);
-        (Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name);
-        ( Field.v "body" (nested ~size:(Field.ref len) (codec body)) $ fun r ->
-          r.body );
+        (Field.make "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name);
+        ( Field.make "body" (nested ~size:(Field.ref len) (codec body))
+        $ fun r -> r.body );
         (Field.optional "note" ~present:(bit 1) (codec note) $ fun r -> r.note);
         ( Field.optional "trailer" ~present:(bit 2) (codec trailer) $ fun r ->
           r.trailer );
@@ -1533,20 +1544,21 @@ type elems_record = {
 let elems_codec =
   let open Wire in
   let point =
-    Codec.v "ScanElemsPoint"
+    Codec.make "ScanElemsPoint"
       (fun x y -> (x, y))
       Codec.
         [
-          Field.v "x" uint8 $ fst;
-          Field.v "y" uint16be ~where:(fun y -> Expr.(Field.ref y < int 1000))
+          Field.make "x" uint8 $ fst;
+          Field.make "y" uint16be ~where:(fun y ->
+              Expr.(Field.ref y < int 1000))
           $ snd;
         ]
   in
   let level =
-    Codec.v "ScanElemsLevel" Fun.id
+    Codec.make "ScanElemsLevel" Fun.id
       Codec.
         [
-          Field.v "v" uint8 ~where:(fun v ->
+          Field.make "v" uint8 ~where:(fun v ->
               Expr.(Field.ref v >= int 10 && Field.ref v <= int 100))
           $ Fun.id;
         ]
@@ -1554,21 +1566,22 @@ let elems_codec =
   let colour =
     enum "ScanElemsColour" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8
   in
-  let count = Field.v "count" uint8 and pairs = Field.v "pairs" uint8 in
-  Codec.v "ScanElems"
+  let count = Field.make "count" uint8 and pairs = Field.make "pairs" uint8 in
+  Codec.make "ScanElems"
     (fun count pairs words colours points levels last ->
       { count; pairs; words; colours; points; levels; last })
     Codec.
       [
         (count $ fun r -> r.count);
         (pairs $ fun r -> r.pairs);
-        (Field.v "words" (array ~len:(int 3) uint16be) $ fun r -> r.words);
+        (Field.make "words" (array ~len:(int 3) uint16be) $ fun r -> r.words);
         ( Field.repeat "colours" ~size:(Field.ref count) colour $ fun r ->
           r.colours );
         ( Field.repeat "points" ~size:(Field.ref pairs) (codec point) $ fun r ->
           r.points );
-        (Field.v "levels" (array ~len:(int 2) (codec level)) $ fun r -> r.levels);
-        (Field.v "last" uint8 $ fun r -> r.last);
+        ( Field.make "levels" (array ~len:(int 2) (codec level)) $ fun r ->
+          r.levels );
+        (Field.make "last" uint8 $ fun r -> r.last);
       ]
 
 let elems_values r =

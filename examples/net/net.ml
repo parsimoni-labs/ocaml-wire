@@ -12,21 +12,21 @@ type ethernet = {
   payload : Slice.t;
 }
 
-let f_eth_ethertype = Field.v "EtherType" uint16be
+let f_eth_ethertype = Field.make "EtherType" uint16be
 
 let f_eth_payload =
-  Field.v "Payload" (byte_slice ~size:(int ethernet_payload_size))
+  Field.make "Payload" (byte_slice ~size:(int ethernet_payload_size))
 
 let bf_eth_ethertype = Codec.(f_eth_ethertype $ fun e -> e.ethertype)
 let bf_eth_payload = Codec.(f_eth_payload $ fun e -> e.payload)
 
 let ethernet_codec =
-  Codec.v "Ethernet" ~doc:"Ethernet II (DIX) frame header; IEEE 802.3"
+  Codec.make "Ethernet" ~doc:"Ethernet II (DIX) frame header; IEEE 802.3"
     (fun dst src etype payload -> { dst; src; ethertype = etype; payload })
     Codec.
       [
-        (Field.v "DstMAC" (byte_slice ~size:(int 6)) $ fun e -> e.dst);
-        (Field.v "SrcMAC" (byte_slice ~size:(int 6)) $ fun e -> e.src);
+        (Field.make "DstMAC" (byte_slice ~size:(int 6)) $ fun e -> e.dst);
+        (Field.make "SrcMAC" (byte_slice ~size:(int 6)) $ fun e -> e.src);
         bf_eth_ethertype;
         bf_eth_payload;
       ]
@@ -57,76 +57,80 @@ type ipv4 = {
 
 let bf_ip_version =
   Codec.(
-    Field.v "Version" ~doc:"RFC 791 3.1: version, 4 for IPv4" (bits ~width:4 U8)
+    Field.make "Version" ~doc:"RFC 791 3.1: version, 4 for IPv4"
+      (bits ~width:4 U8)
     $ fun p -> p.version)
 
 let bf_ip_ihl =
   Codec.(
-    Field.v "IHL" ~doc:"RFC 791 3.1: header length in 32-bit words"
+    Field.make "IHL" ~doc:"RFC 791 3.1: header length in 32-bit words"
       (bits ~width:4 U8)
     $ fun p -> p.ihl)
 
 let bf_ip_dscp =
   Codec.(
-    Field.v "DSCP" ~doc:"RFC 2474: differentiated services codepoint"
+    Field.make "DSCP" ~doc:"RFC 2474: differentiated services codepoint"
       (bits ~width:6 U8)
     $ fun p -> p.dscp)
 
 let bf_ip_ecn =
   Codec.(
-    Field.v "ECN" ~doc:"RFC 3168: explicit congestion notification"
+    Field.make "ECN" ~doc:"RFC 3168: explicit congestion notification"
       (bits ~width:2 U8)
     $ fun p -> p.ecn)
 
 let bf_ip_total_length =
   Codec.(
-    Field.v "TotalLength" ~doc:"RFC 791 3.1: total length in octets" uint16be
+    Field.make "TotalLength" ~doc:"RFC 791 3.1: total length in octets" uint16be
     $ fun p -> p.total_length)
 
 let bf_ip_identification =
   Codec.(
-    Field.v "Identification" ~doc:"RFC 791 3.1: fragment reassembly identifier"
-      uint16be
+    Field.make "Identification"
+      ~doc:"RFC 791 3.1: fragment reassembly identifier" uint16be
     $ fun p -> p.identification)
 
 let bf_ip_flags =
   Codec.(
-    Field.v "Flags" ~doc:"RFC 791 3.1: control flags (DF, MF)"
+    Field.make "Flags" ~doc:"RFC 791 3.1: control flags (DF, MF)"
       (bits ~width:3 U16be)
     $ fun p -> p.flags)
 
 let bf_ip_fragment_offset =
   Codec.(
-    Field.v "FragmentOffset"
+    Field.make "FragmentOffset"
       ~doc:"RFC 791 3.1: fragment offset in 8-octet units"
       (bits ~width:13 U16be)
     $ fun p -> p.fragment_offset)
 
 let bf_ip_ttl =
-  Codec.(Field.v "TTL" ~doc:"RFC 791 3.1: time to live" uint8 $ fun p -> p.ttl)
+  Codec.(
+    Field.make "TTL" ~doc:"RFC 791 3.1: time to live" uint8 $ fun p -> p.ttl)
 
 let bf_ip_checksum =
   Codec.(
-    Field.v "HeaderChecksum" ~doc:"RFC 791 3.1: header checksum" uint16be
+    Field.make "HeaderChecksum" ~doc:"RFC 791 3.1: header checksum" uint16be
     $ fun p -> p.checksum)
 
 let f_ip_protocol =
-  Field.v "Protocol" ~doc:"RFC 791 3.1: next-level protocol (6 TCP, 17 UDP)"
+  Field.make "Protocol" ~doc:"RFC 791 3.1: next-level protocol (6 TCP, 17 UDP)"
     uint8
 
-let f_ip_src = Field.v "SrcAddr" ~doc:"RFC 791 3.1: source address" uint32be
+let f_ip_src = Field.make "SrcAddr" ~doc:"RFC 791 3.1: source address" uint32be
 
 let f_ip_dst =
-  Field.v "DstAddr" ~doc:"RFC 791 3.1: destination address" uint32be
+  Field.make "DstAddr" ~doc:"RFC 791 3.1: destination address" uint32be
 
-let f_ip_payload = Field.v "Payload" (byte_slice ~size:(int ipv4_payload_size))
+let f_ip_payload =
+  Field.make "Payload" (byte_slice ~size:(int ipv4_payload_size))
+
 let bf_ip_protocol = Codec.(f_ip_protocol $ fun p -> p.protocol)
 let bf_ip_src = Codec.(f_ip_src $ fun p -> p.src)
 let bf_ip_dst = Codec.(f_ip_dst $ fun p -> p.dst)
 let bf_ip_payload = Codec.(f_ip_payload $ fun p -> p.payload)
 
 let ipv4_codec =
-  Codec.v "IPv4" ~doc:"IPv4 header, RFC 791 section 3.1"
+  Codec.make "IPv4" ~doc:"IPv4 header, RFC 791 section 3.1"
     (fun version ihl dscp ecn total_length identification flags fragment_offset
          ttl protocol checksum src dst payload ->
       {
@@ -189,17 +193,17 @@ type tcp = {
   urgent_ptr : UInt16.t;
 }
 
-let f_tcp_src_port = Field.v "SrcPort" uint16be
-let f_tcp_dst_port = Field.v "DstPort" uint16be
-let f_tcp_syn = Field.v "SYN" (bit (bits ~width:1 U16be))
-let f_tcp_ack = Field.v "ACK" (bit (bits ~width:1 U16be))
+let f_tcp_src_port = Field.make "SrcPort" uint16be
+let f_tcp_dst_port = Field.make "DstPort" uint16be
+let f_tcp_syn = Field.make "SYN" (bit (bits ~width:1 U16be))
+let f_tcp_ack = Field.make "ACK" (bit (bits ~width:1 U16be))
 let bf_tcp_src_port = Codec.(f_tcp_src_port $ fun t -> t.src_port)
 let bf_tcp_dst_port = Codec.(f_tcp_dst_port $ fun t -> t.dst_port)
 let bf_tcp_syn = Codec.(f_tcp_syn $ fun t -> t.syn)
 let bf_tcp_ack = Codec.(f_tcp_ack $ fun t -> t.ack)
 
 let tcp_codec =
-  Codec.v "TCP"
+  Codec.make "TCP"
     ~doc:"TCP header, RFC 9293 section 3.1, with the NS bit of RFC 3540"
     (fun src_port dst_port seq ack_num data_offset reserved ns cwr ece urg ack
          psh rst syn fin window checksum urgent_ptr ->
@@ -227,22 +231,22 @@ let tcp_codec =
       [
         bf_tcp_src_port;
         bf_tcp_dst_port;
-        (Field.v "SeqNum" uint32be $ fun t -> t.seq);
-        (Field.v "AckNum" uint32be $ fun t -> t.ack_num);
-        (Field.v "DataOffset" (bits ~width:4 U16be) $ fun t -> t.data_offset);
-        (Field.v "Reserved" (bits ~width:3 U16be) $ fun t -> t.reserved);
-        (Field.v "NS" (bit (bits ~width:1 U16be)) $ fun t -> t.ns);
-        (Field.v "CWR" (bit (bits ~width:1 U16be)) $ fun t -> t.cwr);
-        (Field.v "ECE" (bit (bits ~width:1 U16be)) $ fun t -> t.ece);
-        (Field.v "URG" (bit (bits ~width:1 U16be)) $ fun t -> t.urg);
+        (Field.make "SeqNum" uint32be $ fun t -> t.seq);
+        (Field.make "AckNum" uint32be $ fun t -> t.ack_num);
+        (Field.make "DataOffset" (bits ~width:4 U16be) $ fun t -> t.data_offset);
+        (Field.make "Reserved" (bits ~width:3 U16be) $ fun t -> t.reserved);
+        (Field.make "NS" (bit (bits ~width:1 U16be)) $ fun t -> t.ns);
+        (Field.make "CWR" (bit (bits ~width:1 U16be)) $ fun t -> t.cwr);
+        (Field.make "ECE" (bit (bits ~width:1 U16be)) $ fun t -> t.ece);
+        (Field.make "URG" (bit (bits ~width:1 U16be)) $ fun t -> t.urg);
         bf_tcp_ack;
-        (Field.v "PSH" (bit (bits ~width:1 U16be)) $ fun t -> t.psh);
-        (Field.v "RST" (bit (bits ~width:1 U16be)) $ fun t -> t.rst);
+        (Field.make "PSH" (bit (bits ~width:1 U16be)) $ fun t -> t.psh);
+        (Field.make "RST" (bit (bits ~width:1 U16be)) $ fun t -> t.rst);
         bf_tcp_syn;
-        (Field.v "FIN" (bit (bits ~width:1 U16be)) $ fun t -> t.fin);
-        (Field.v "Window" uint16be $ fun t -> t.window);
-        (Field.v "Checksum" uint16be $ fun t -> t.checksum);
-        (Field.v "UrgentPtr" uint16be $ fun t -> t.urgent_ptr);
+        (Field.make "FIN" (bit (bits ~width:1 U16be)) $ fun t -> t.fin);
+        (Field.make "Window" uint16be $ fun t -> t.window);
+        (Field.make "Checksum" uint16be $ fun t -> t.checksum);
+        (Field.make "UrgentPtr" uint16be $ fun t -> t.urgent_ptr);
       ]
 
 let tcp_struct = Private.Everparse.Raw.struct_of_codec tcp_codec
@@ -257,18 +261,20 @@ type udp = {
   checksum : UInt16.t;
 }
 
-let f_udp_src_port = Field.v "SrcPort" ~doc:"RFC 768: source port" uint16be
-let f_udp_dst_port = Field.v "DstPort" ~doc:"RFC 768: destination port" uint16be
+let f_udp_src_port = Field.make "SrcPort" ~doc:"RFC 768: source port" uint16be
+
+let f_udp_dst_port =
+  Field.make "DstPort" ~doc:"RFC 768: destination port" uint16be
 
 let f_udp_length =
-  Field.v "Length" ~doc:"RFC 768: octet length of header and data" uint16be
+  Field.make "Length" ~doc:"RFC 768: octet length of header and data" uint16be
 
 let f_udp_checksum =
-  Field.v "Checksum"
+  Field.make "Checksum"
     ~doc:"RFC 768: checksum over pseudo-header, header, and data" uint16be
 
 let udp_codec =
-  Codec.v "UDP" ~doc:"UDP header, RFC 768"
+  Codec.make "UDP" ~doc:"UDP header, RFC 768"
     (fun src_port dst_port length checksum ->
       { src_port; dst_port; length; checksum })
     Codec.

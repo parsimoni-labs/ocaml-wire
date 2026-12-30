@@ -12,7 +12,7 @@ let test_ident () =
   List.iter
     (fun (label, ident) ->
       let src =
-        rs (Codec.v "C" Fun.id Codec.[ Field.v label uint8 $ Fun.id ])
+        rs (Codec.make "C" Fun.id Codec.[ Field.make label uint8 $ Fun.id ])
       in
       has label src (Fmt.str "    pub %s: u8," ident);
       has label src (Fmt.str "pub fn %s(&self) -> u8 {" ident))
@@ -30,7 +30,7 @@ let test_ident () =
     ]
 
 let refused what ?fold ?maps c names =
-  match Wire_rust.v ?folds:(Rust_src.folds fold) ?maps c with
+  match Wire_rust.make ?folds:(Rust_src.folds fold) ?maps c with
   | _ -> Alcotest.failf "%s: generated" what
   | exception Invalid_argument m ->
       List.iter
@@ -48,14 +48,14 @@ let test_refused () =
   refused "a field holding a record" ~fold:[ "ipv4" ] Packet_stack.codec
     [ "ipv4" ];
   refused "a name that is not UTF-8"
-    (Codec.v "C" Fun.id Codec.[ Field.v "\xff" uint8 $ Fun.id ])
+    (Codec.make "C" Fun.id Codec.[ Field.make "\xff" uint8 $ Fun.id ])
     [ "UTF-8" ];
   refused "a fold of a codec with inputs" ~fold:[ "kind" ] Schemas.params
     [ "a fold of a record with input parameters" ];
   (* A map's functions are OCaml code, which Rust cannot call: a map is
      refused even where no field of the codec goes through it. *)
-  let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
-  let mapped = Codec.v "Mapped" Fun.id Codec.[ Field.v "m" m $ Fun.id ] in
+  let m = map ~decode:UInt8.to_int ~encode:UInt8.of_int uint8 in
+  let mapped = Codec.make "Mapped" Fun.id Codec.[ Field.make "m" m $ Fun.id ] in
   refused "a map"
     ~maps:[ Wire_gen.map "M.m" ~typ:"int" m ]
     mapped
@@ -64,7 +64,7 @@ let test_refused () =
     ~maps:[ Wire_gen.map "M.m" ~typ:"int" m ]
     Packet_stack.codec [ "the map M.m" ];
   refused "a repeat of strings that end at a zero byte"
-    (Codec.v "Strings" Fun.id
+    (Codec.make "Strings" Fun.id
        Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])
     [ "Wire_rust: cannot specialise"; "field w"; "an element of variable size" ]
 
@@ -72,9 +72,9 @@ let test_refused () =
    taking [_2]: two functions of one name do not compile. *)
 let test_clash () =
   let pair n1 t1 n2 t2 =
-    Codec.v "C"
+    Codec.make "C"
       (fun a b -> (a, b))
-      Codec.[ Field.v n1 t1 $ fst; Field.v n2 t2 $ snd ]
+      Codec.[ Field.make n1 t1 $ fst; Field.make n2 t2 $ snd ]
   in
   let src = rs (pair "X" uint8 "x" uint8) in
   has "X and x" src "pub x: u8,\n    pub x_2: u8,";
@@ -87,13 +87,13 @@ let test_clash () =
   (* A field may be called [buf], [off] or [b], the parameters of the
      module's functions. *)
   let c =
-    Codec.v "C"
+    Codec.make "C"
       (fun a b c -> (a, b, c))
       Codec.
         [
-          (Field.v "buf" uint8 $ fun (x, _, _) -> x);
-          (Field.v "off" uint8 $ fun (_, x, _) -> x);
-          (Field.v "b" uint8 $ fun (_, _, x) -> x);
+          (Field.make "buf" uint8 $ fun (x, _, _) -> x);
+          (Field.make "off" uint8 $ fun (_, x, _) -> x);
+          (Field.make "b" uint8 $ fun (_, _, x) -> x);
         ]
   in
   has "buf, off, b" (rs c) "pub buf: u8,\n    pub off: u8,\n    pub b: u8,"

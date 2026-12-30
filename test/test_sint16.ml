@@ -5,7 +5,7 @@ open Wire
 let test_v_refuses_out_of_range () =
   List.iter
     (fun n ->
-      match SInt16.v n with
+      match SInt16.of_int n with
       | x -> Alcotest.failf "v %d built %a" n SInt16.pp x
       | exception Invalid_argument _ -> ())
     [ 0x8000; 40000; 0xFFFF; 0x1_0000; -0x8001; -40000; max_int; min_int ]
@@ -15,14 +15,14 @@ let test_v_accepts_the_whole_range () =
     Fmt.kstr
       (fun msg -> Alcotest.(check int) msg n)
       "v %d round-trips" n
-      (SInt16.to_int (SInt16.v n))
+      (SInt16.to_int (SInt16.of_int n))
   done
 
 let test_v_opt () =
   Alcotest.(check (option int))
     "in range" (Some 0x7FFF)
-    (Option.map SInt16.to_int (SInt16.v_opt 0x7FFF));
-  Alcotest.(check bool) "out of range" true (SInt16.v_opt 0x8000 = None)
+    (Option.map SInt16.to_int (SInt16.of_int_opt 0x7FFF));
+  Alcotest.(check bool) "out of range" true (SInt16.of_int_opt 0x8000 = None)
 
 (* [min_int] and [max_int] are the field's ends, not the carrier's. *)
 let test_bounds () =
@@ -33,12 +33,12 @@ let test_bounds () =
 let test_roundtrip () =
   let buf = Bytes.create 2 in
   for n = -0x8000 to 0x7FFF do
-    SInt16.set_le buf 0 (SInt16.v n);
+    SInt16.set_le buf 0 (SInt16.of_int n);
     Fmt.kstr
       (fun msg -> Alcotest.(check int) msg n)
       "%d survives two little-endian bytes" n
       (SInt16.to_int (SInt16.le buf 0));
-    SInt16.set_be buf 0 (SInt16.v n);
+    SInt16.set_be buf 0 (SInt16.of_int n);
     Fmt.kstr
       (fun msg -> Alcotest.(check int) msg n)
       "%d survives two big-endian bytes" n
@@ -71,7 +71,7 @@ let test_byte_layout () =
 let test_equal () =
   Alcotest.(check bool)
     "reflexive" true
-    (SInt16.equal (SInt16.v 4242) (SInt16.v 4242));
+    (SInt16.equal (SInt16.of_int 4242) (SInt16.of_int 4242));
   Alcotest.(check bool)
     "min_int <> max_int" false
     (SInt16.equal SInt16.min_int SInt16.max_int)

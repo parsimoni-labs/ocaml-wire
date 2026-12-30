@@ -303,7 +303,7 @@ let test_tag_negative () =
       Cbor.tag (-1) Cbor.uint)
 
 let test_tuple_foreign_field () =
-  let f = Field.v "x" uint8 in
+  let f = Field.make "x" uint8 in
   rejects ~msg:"Wire.Cbor.tuple \"T\": field \"x\" is not made by Cbor.elem"
     (fun () -> Cbor.tuple "T" Fun.id Codec.[ f $ Fun.id ]);
   let m = Cbor.mem "m" (`Int 1) Cbor.uint in
@@ -347,9 +347,9 @@ type inner = { x : UInt8.t }
 type outer = { l : inner }
 
 let test_tuple_path () =
-  let fx = Field.v "x" uint8 in
-  let ic = Codec.v "I" (fun x -> { x }) Codec.[ (fx $ fun i -> i.x) ] in
-  let fl = Field.v "l" (codec ic) in
+  let fx = Field.make "x" uint8 in
+  let ic = Codec.make "I" (fun x -> { x }) Codec.[ (fx $ fun i -> i.x) ] in
+  let fl = Field.make "l" (codec ic) in
   let l = Codec.layer Codec.(fl $ fun o -> o.l) in
   let path = Codec.(l / (fx $ fun i -> i.x)) in
   rejects ~msg:"Wire.Cbor.tuple \"T\": a path names a field of a layer"
@@ -474,16 +474,18 @@ let test_nullable_meets_nil () =
 let test_member_in_binary_record () =
   let a = Cbor.elem "a" Cbor.uint in
   rejects ~msg:"field a holds a CBOR member" (fun () ->
-      Codec.v "Bin" Fun.id Codec.[ a $ Fun.id ]);
+      Codec.make "Bin" Fun.id Codec.[ a $ Fun.id ]);
   let m = Cbor.mem "m" (`Int 1) Cbor.uint in
-  let mapped = Field.v "m" (map ~decode:Fun.id ~encode:Fun.id (Field.typ m)) in
+  let mapped =
+    Field.make "m" (map ~decode:Fun.id ~encode:Fun.id (Field.typ m))
+  in
   rejects ~msg:"field m holds a CBOR member" (fun () ->
-      Codec.v "Bin" Fun.id Codec.[ mapped $ Fun.id ])
+      Codec.make "Bin" Fun.id Codec.[ mapped $ Fun.id ])
 
 let test_member_refined () =
   let a = Cbor.elem "a" Cbor.uint in
   rejects ~msg:"is a CBOR member, which takes no constraint" (fun () ->
-      Field.v "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
+      Field.make "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
 
 (* The codec *)
 
@@ -812,13 +814,13 @@ let test_codec_views () =
 (* Nesting *)
 
 let test_cbor_in_binary () =
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let body =
-    Field.v "body"
+    Field.make "body"
       (nested ~size:(Field.ref len) (codec (Cbor.codec (Cbor.array Cbor.uint))))
   in
   let c =
-    Codec.v "Framed" (fun l b -> (l, b)) Codec.[ len $ fst; body $ snd ]
+    Codec.make "Framed" (fun l b -> (l, b)) Codec.[ len $ fst; body $ snd ]
   in
   let frame hex = Bytes.of_string (of_hex hex) in
   (match Codec.decode c (frame "03820102") ~off:0 with
@@ -848,10 +850,10 @@ typedef struct WireFramed
 |}
 
 let framed_3d_of body =
-  let len = Field.v "len" uint8 in
-  let body = Field.v "body" (nested ~size:(Field.ref len) body) in
+  let len = Field.make "len" uint8 in
+  let body = Field.make "body" (nested ~size:(Field.ref len) body) in
   let c =
-    Codec.v "Framed" (fun l b -> (l, b)) Codec.[ len $ fst; body $ snd ]
+    Codec.make "Framed" (fun l b -> (l, b)) Codec.[ len $ fst; body $ snd ]
   in
   Private.Everparse.Raw.to_3d
     (Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
@@ -863,16 +865,16 @@ let test_cbor_in_binary_3d () =
 let test_cbor_outside_nested () =
   let cbor = codec (Cbor.codec Cbor.bool) in
   rejects ~msg:"holds a CBOR codec outside nested ~size" (fun () ->
-      Codec.v "Bare" Fun.id Codec.[ Field.v "b" cbor $ Fun.id ]);
+      Codec.make "Bare" Fun.id Codec.[ Field.make "b" cbor $ Fun.id ]);
   rejects ~msg:"holds a CBOR codec outside nested ~size" (fun () ->
-      Codec.v "AtMost" Fun.id
-        Codec.[ Field.v "b" (nested_at_most ~size:(int 1) cbor) $ Fun.id ]);
+      Codec.make "AtMost" Fun.id
+        Codec.[ Field.make "b" (nested_at_most ~size:(int 1) cbor) $ Fun.id ]);
   rejects ~msg:"holds a CBOR codec outside nested ~size" (fun () ->
-      Codec.v "Opt" Fun.id
+      Codec.make "Opt" Fun.id
         Codec.[ Field.optional "b" ~present:(Expr.bool true) cbor $ Fun.id ]);
   builds (fun () ->
-      Codec.v "Nested" Fun.id
-        Codec.[ Field.v "b" (nested ~size:(int 1) cbor) $ Fun.id ])
+      Codec.make "Nested" Fun.id
+        Codec.[ Field.make "b" (nested ~size:(int 1) cbor) $ Fun.id ])
 
 (* A DER or CBOR codec in a byte string: no backend would check it there. *)
 let test_containing_der () =
@@ -890,19 +892,20 @@ let test_containing_cbor () =
    full. *)
 let test_binary_in_cbor () =
   let version =
-    Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
+    Field.make "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
   in
-  let length = Field.v "length" uint16be in
+  let length = Field.make "length" uint16be in
   let hdr =
-    Codec.v "Hdr" (fun v l -> (v, l)) Codec.[ version $ fst; length $ snd ]
+    Codec.make "Hdr" (fun v l -> (v, l)) Codec.[ version $ fst; length $ snd ]
   in
   let c = Cbor.codec (Cbor.containing (codec hdr)) in
   accepts c "43010007";
-  writes c (UInt8.v 1, UInt16.v 7) "43010007";
+  writes c (UInt8.of_int 1, UInt16.of_int 7) "43010007";
   refuses c "43020007";
   refuses c "4401000700";
   refuses c "420100";
-  rejects_write ~msg:"rejected by its own constraints" c (UInt8.v 2, UInt16.v 7)
+  rejects_write ~msg:"rejected by its own constraints" c
+    (UInt8.of_int 2, UInt16.of_int 7)
 
 (* CBOR in DER: an OCTET STRING whose content the CBOR codec checks, in
    full. *)

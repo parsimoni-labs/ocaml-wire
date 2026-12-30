@@ -378,7 +378,7 @@ let tag n inner =
 (* Arrays. *)
 
 let array ?(non_empty = false) elem = Array { non_empty; elem }
-let member_field name kind = Field.v name (Types.Cbor (Member_of kind))
+let member_field name kind = Field.make name (Types.Cbor (Member_of kind))
 let elem name t = member_field name (Elem t)
 let optional_elem name t = member_field name (Optional_elem t)
 

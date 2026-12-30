@@ -28,10 +28,11 @@ let to_int_opt = Int64.unsigned_to_int
 
 (* Refuses a negative [int] rather than read it as a value above 2^63:
    [of_int64] reinterprets a bit pattern. *)
-let v n =
+let of_int n =
   if n < 0 then
     invalid_arg
-      ("Wire.UInt64.v: " ^ string_of_int n ^ " is not an unsigned 64-bit value");
+      ("Wire.UInt64.of_int: " ^ string_of_int n
+     ^ " is not an unsigned 64-bit value");
   Int64.of_int n
 
-let v_opt n = if n < 0 then None else Some (Int64.of_int n)
+let of_int_opt n = if n < 0 then None else Some (Int64.of_int n)

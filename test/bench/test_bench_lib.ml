@@ -65,18 +65,20 @@ let noop () = ()
 
 let test_v_ocaml_only () =
   let called = ref false in
-  let t = v "test" ~size:4 (fun () -> called := true) in
+  let t = make "test" ~size:4 (fun () -> called := true) in
   ignore (Sys.opaque_identity t);
   Alcotest.(check bool) "not called yet" false !called
 
 let test_check_ocaml_only () =
   let called = ref false in
-  let t = v "test" ~size:4 (fun () -> called := true) in
+  let t = make "test" ~size:4 (fun () -> called := true) in
   check t;
   Alcotest.(check bool) "called by check" true !called
 
 let test_check_with_ffi () =
-  let t = v "test" ~size:4 noop |> with_ffi (fun _buf -> ()) (Bytes.create 4) in
+  let t =
+    make "test" ~size:4 noop |> with_ffi (fun _buf -> ()) (Bytes.create 4)
+  in
   check t
 
 let test_check_with_expect () =
@@ -101,7 +103,7 @@ let test_check_with_expect () =
     42
   in
   let t =
-    v "test" ~size:4 ~reset ocaml
+    make "test" ~size:4 ~reset ocaml
     |> with_ffi ffi Bytes.empty |> with_c c_loop Bytes.empty
     |> with_expect ~equal:Int.equal ~pp:Fmt.int ~ffi:ffi_result ~c:c_result
          ocaml_result
@@ -128,7 +130,7 @@ let test_ffi_buf_correct () =
   let expected = Bytes.of_string "DEADBEEF" in
   let received = ref Bytes.empty in
   let t =
-    v "test" ~size:8 noop |> with_ffi (fun buf -> received := buf) expected
+    make "test" ~size:8 noop |> with_ffi (fun buf -> received := buf) expected
   in
   check t;
   Alcotest.(check string) "ffi buf" "DEADBEEF" (Bytes.to_string !received)
@@ -142,13 +144,17 @@ let test_c_ffi_order () =
   in
   let ffi_check _buf = ffi_called := true in
   let buf = Bytes.create 4 in
-  let t1 = v "t1" ~size:4 noop |> with_c c_loop buf |> with_ffi ffi_check buf in
+  let t1 =
+    make "t1" ~size:4 noop |> with_c c_loop buf |> with_ffi ffi_check buf
+  in
   check t1;
   Alcotest.(check bool) "c called (c then ffi)" true !c_called;
   Alcotest.(check bool) "ffi called (c then ffi)" true !ffi_called;
   c_called := false;
   ffi_called := false;
-  let t2 = v "t2" ~size:4 noop |> with_ffi ffi_check buf |> with_c c_loop buf in
+  let t2 =
+    make "t2" ~size:4 noop |> with_ffi ffi_check buf |> with_c c_loop buf
+  in
   check t2;
   Alcotest.(check bool) "c called (ffi then c)" true !c_called;
   Alcotest.(check bool) "ffi called (ffi then c)" true !ffi_called
@@ -159,7 +165,7 @@ let test_reset_called_before_check () =
   let trace = ref [] in
   let reset () = trace := "reset" :: !trace in
   let ocaml () = trace := "ocaml" :: !trace in
-  let t = v "test" ~size:4 ~reset ocaml in
+  let t = make "test" ~size:4 ~reset ocaml in
   check t;
   let rev = List.rev !trace in
   Alcotest.(check (list string)) "order" [ "reset"; "ocaml" ] rev
@@ -169,7 +175,7 @@ let test_reset_before_ffi () =
   let reset () = trace := "reset" :: !trace in
   let ocaml () = trace := "ocaml" :: !trace in
   let ffi _buf = trace := "ffi" :: !trace in
-  let t = v "test" ~size:4 ~reset ocaml |> with_ffi ffi Bytes.empty in
+  let t = make "test" ~size:4 ~reset ocaml |> with_ffi ffi Bytes.empty in
   check t;
   let rev = List.rev !trace in
   Alcotest.(check (list string))
@@ -181,7 +187,7 @@ let test_run_one_reset () =
   (* One reset in the check, one before timing, one before the allocation. *)
   let reset_count = ref 0 in
   let reset () = incr reset_count in
-  let t = v "test" ~size:4 ~reset noop in
+  let t = make "test" ~size:4 ~reset noop in
   let _r =
     run_table ~title:"count" ~n:10 [ t ];
     ()
@@ -201,7 +207,7 @@ let test_reset_reinitializes_cycling () =
     cycling_reset ();
     call_in_phase := 0
   in
-  let t = v "test" ~size:2 ~reset fn in
+  let t = make "test" ~size:2 ~reset fn in
   run_table ~title:"cycling reset" ~n:10 [ t ];
   List.iter
     (fun off -> Alcotest.(check int) "phase starts at 0" 0 off)
@@ -210,7 +216,7 @@ let test_reset_reinitializes_cycling () =
 let test_reset_with_mutable_counter () =
   let counter = ref 0 in
   let reset () = counter := 0 in
-  let t = v "counter" ~size:4 ~reset (fun () -> incr counter) in
+  let t = make "counter" ~size:4 ~reset (fun () -> incr counter) in
   run_table ~title:"counter" ~n:10 [ t ];
   (* The allocation phase runs last, so the counter holds its count. *)
   Alcotest.(check int) "counter = n" 10 !counter
@@ -300,10 +306,10 @@ let test_run_table_smoke () =
   let fn, reset =
     cycling ~data:(Bytes.create 8) ~n_items:2 ~size:4 (fun _buf _off -> ())
   in
-  run_table ~title:"smoke" ~n:100 [ v "noop" ~size:4 ~reset fn ]
+  run_table ~title:"smoke" ~n:100 [ make "noop" ~size:4 ~reset fn ]
 
 let test_run_table_with_unit () =
-  run_table ~title:"pkt test" ~n:100 ~unit:"pkt" [ v "noop" ~size:4 noop ]
+  run_table ~title:"pkt test" ~n:100 ~unit:"pkt" [ make "noop" ~size:4 noop ]
 
 let test_run_table_multiple_specs () =
   let fn1, r1 =
@@ -313,15 +319,15 @@ let test_run_table_multiple_specs () =
     cycling ~data:(Bytes.create 8) ~n_items:2 ~size:4 (fun _buf _off -> ())
   in
   run_table ~title:"multi" ~n:100
-    [ v "first" ~size:4 ~reset:r1 fn1; v "second" ~size:8 ~reset:r2 fn2 ]
+    [ make "first" ~size:4 ~reset:r1 fn1; make "second" ~size:8 ~reset:r2 fn2 ]
 
 let test_run_table_size_zero () =
-  run_table ~title:"writes" ~n:100 [ v "write" ~size:0 noop ]
+  run_table ~title:"writes" ~n:100 [ make "write" ~size:0 noop ]
 
 let test_run_table_prechecked () =
   let verifications = ref 0 in
   let t =
-    v "prechecked" ~size:4 noop |> with_verify (fun () -> incr verifications)
+    make "prechecked" ~size:4 noop |> with_verify (fun () -> incr verifications)
   in
   check t;
   run_table ~prechecked:true ~title:"prechecked" ~n:2 [ t ];
@@ -335,7 +341,7 @@ let test_run_table_ffi_reset () =
     seen := string_of_int !idx :: !seen;
     incr idx
   in
-  let t = v "ffi" ~size:4 ~reset noop |> with_ffi ffi Bytes.empty in
+  let t = make "ffi" ~size:4 ~reset noop |> with_ffi ffi Bytes.empty in
   run_table ~title:"ffi reset" ~n:2 [ t ];
   Alcotest.(check (list string))
     "ffi sequence" [ "0"; "0"; "1" ] (List.rev !seen)
@@ -358,7 +364,7 @@ let test_cycling_through_run_table () =
     Hashtbl.clear phase_seen;
     total_calls := 0
   in
-  let t = v "test" ~size:4 ~reset fn in
+  let t = make "test" ~size:4 ~reset fn in
   run_table ~title:"e2e" ~n:9 [ t ];
   (* The allocation phase runs last; each phase visits every item equally. *)
   Alcotest.(check int) "total calls" 9 !total_calls;

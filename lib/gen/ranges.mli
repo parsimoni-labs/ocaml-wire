@@ -7,8 +7,8 @@ module Sset : Set.S with type elt = string
 
 exception Unsupported of string
 (** Raised with the reason by a function of a plan on a shape no backend covers.
-    The functions that plan a codec, [Plan.v], [Plan.apart], [Plan.select] and
-    [Records.v], raise [Invalid_argument] instead. *)
+    The functions that plan a codec, [Plan.make], [Plan.apart], [Plan.select]
+    and [Records.make], raise [Invalid_argument] instead. *)
 
 val fail_unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [fail_unsupported fmt] raises {!Unsupported} with the formatted reason. *)

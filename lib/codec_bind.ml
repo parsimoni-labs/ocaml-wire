@@ -19,7 +19,7 @@ let literal_of ?(most = max_int) compile (e : int expr) =
         let n = f runtime input_end buf base in
         if n < 0 || n > most then unholdable_size input_end ~at n else Int n
 
-let rec v : type a. (int expr -> eval) -> a typ -> a t option =
+let rec make : type a. (int expr -> eval) -> a typ -> a t option =
  fun compile t ->
   let sized (e : int expr) (k : int expr -> a typ) : a t option =
     match e with
@@ -45,7 +45,7 @@ let rec v : type a. (int expr -> eval) -> a typ -> a t option =
       (int expr -> w typ -> a typ) ->
       a t option =
    fun ?most e elem k ->
-    match (e, v compile elem) with
+    match (e, make compile elem) with
     | Int _, None -> None
     | _, b ->
         let e = literal_of ?most compile e in
@@ -78,12 +78,12 @@ let rec v : type a. (int expr -> eval) -> a typ -> a t option =
       in
       region ~most len elem (fun len elem -> Array { len; elem; seq })
   | Map { inner = i; decode; encode; kind; index_bound; map_id } ->
-      inner (v compile i) (fun inner ->
+      inner (make compile i) (fun inner ->
           Map { inner; decode; encode; kind; index_bound; map_id })
   | Where { cond; inner = i } ->
-      inner (v compile i) (fun inner -> Where { cond; inner })
+      inner (make compile i) (fun inner -> Where { cond; inner })
   | Enum { name; cases; base; closed } ->
-      inner (v compile base) (fun base -> Enum { name; cases; base; closed })
+      inner (make compile base) (fun base -> Enum { name; cases; base; closed })
   | _ -> None
 
 type ('a, 'k) case =
@@ -104,13 +104,13 @@ let case compile
       tag = cb_tag;
       label = cb_label;
       body = cb_inner;
-      bind = v compile cb_inner;
+      bind = make compile cb_inner;
       inject = cb_inject;
       project = cb_project;
     }
 
 let unread : int expr -> eval = fun _ _ _ _ _ -> 0
-let sized_by_record t = Option.is_some (v unread t)
+let sized_by_record t = Option.is_some (make unread t)
 
 let binds cases =
   List.exists

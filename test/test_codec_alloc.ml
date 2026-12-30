@@ -56,48 +56,48 @@ type alloc_r17 = {
 }
 
 let alloc_codec8 =
-  Codec.v "Alloc8"
+  Codec.make "Alloc8"
     (fun a1 a2 a3 a4 a5 a6 a7 a8 ->
       ({ a1; a2; a3; a4; a5; a6; a7; a8 } : alloc_r8))
     Codec.
       [
-        (Field.v "a1" uint8 $ fun (r : alloc_r8) -> r.a1);
-        (Field.v "a2" uint8 $ fun (r : alloc_r8) -> r.a2);
-        (Field.v "a3" uint8 $ fun (r : alloc_r8) -> r.a3);
-        (Field.v "a4" uint8 $ fun (r : alloc_r8) -> r.a4);
-        (Field.v "a5" uint8 $ fun (r : alloc_r8) -> r.a5);
-        (Field.v "a6" uint8 $ fun (r : alloc_r8) -> r.a6);
-        (Field.v "a7" uint8 $ fun (r : alloc_r8) -> r.a7);
-        (Field.v "a8" uint8 $ fun (r : alloc_r8) -> r.a8);
+        (Field.make "a1" uint8 $ fun (r : alloc_r8) -> r.a1);
+        (Field.make "a2" uint8 $ fun (r : alloc_r8) -> r.a2);
+        (Field.make "a3" uint8 $ fun (r : alloc_r8) -> r.a3);
+        (Field.make "a4" uint8 $ fun (r : alloc_r8) -> r.a4);
+        (Field.make "a5" uint8 $ fun (r : alloc_r8) -> r.a5);
+        (Field.make "a6" uint8 $ fun (r : alloc_r8) -> r.a6);
+        (Field.make "a7" uint8 $ fun (r : alloc_r8) -> r.a7);
+        (Field.make "a8" uint8 $ fun (r : alloc_r8) -> r.a8);
       ]
 
 let alloc_codec16 =
-  Codec.v "Alloc16"
+  Codec.make "Alloc16"
     (fun b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 ->
       ({ b1; b2; b3; b4; b5; b6; b7; b8; b9; b10; b11; b12; b13; b14; b15; b16 }
         : alloc_r16))
     Codec.
       [
-        (Field.v "b1" uint8 $ fun (r : alloc_r16) -> r.b1);
-        (Field.v "b2" uint8 $ fun (r : alloc_r16) -> r.b2);
-        (Field.v "b3" uint8 $ fun (r : alloc_r16) -> r.b3);
-        (Field.v "b4" uint8 $ fun (r : alloc_r16) -> r.b4);
-        (Field.v "b5" uint8 $ fun (r : alloc_r16) -> r.b5);
-        (Field.v "b6" uint8 $ fun (r : alloc_r16) -> r.b6);
-        (Field.v "b7" uint8 $ fun (r : alloc_r16) -> r.b7);
-        (Field.v "b8" uint8 $ fun (r : alloc_r16) -> r.b8);
-        (Field.v "b9" uint8 $ fun (r : alloc_r16) -> r.b9);
-        (Field.v "b10" uint8 $ fun (r : alloc_r16) -> r.b10);
-        (Field.v "b11" uint8 $ fun (r : alloc_r16) -> r.b11);
-        (Field.v "b12" uint8 $ fun (r : alloc_r16) -> r.b12);
-        (Field.v "b13" uint8 $ fun (r : alloc_r16) -> r.b13);
-        (Field.v "b14" uint8 $ fun (r : alloc_r16) -> r.b14);
-        (Field.v "b15" uint8 $ fun (r : alloc_r16) -> r.b15);
-        (Field.v "b16" uint8 $ fun (r : alloc_r16) -> r.b16);
+        (Field.make "b1" uint8 $ fun (r : alloc_r16) -> r.b1);
+        (Field.make "b2" uint8 $ fun (r : alloc_r16) -> r.b2);
+        (Field.make "b3" uint8 $ fun (r : alloc_r16) -> r.b3);
+        (Field.make "b4" uint8 $ fun (r : alloc_r16) -> r.b4);
+        (Field.make "b5" uint8 $ fun (r : alloc_r16) -> r.b5);
+        (Field.make "b6" uint8 $ fun (r : alloc_r16) -> r.b6);
+        (Field.make "b7" uint8 $ fun (r : alloc_r16) -> r.b7);
+        (Field.make "b8" uint8 $ fun (r : alloc_r16) -> r.b8);
+        (Field.make "b9" uint8 $ fun (r : alloc_r16) -> r.b9);
+        (Field.make "b10" uint8 $ fun (r : alloc_r16) -> r.b10);
+        (Field.make "b11" uint8 $ fun (r : alloc_r16) -> r.b11);
+        (Field.make "b12" uint8 $ fun (r : alloc_r16) -> r.b12);
+        (Field.make "b13" uint8 $ fun (r : alloc_r16) -> r.b13);
+        (Field.make "b14" uint8 $ fun (r : alloc_r16) -> r.b14);
+        (Field.make "b15" uint8 $ fun (r : alloc_r16) -> r.b15);
+        (Field.make "b16" uint8 $ fun (r : alloc_r16) -> r.b16);
       ]
 
 let alloc_codec17 =
-  Codec.v "Alloc17"
+  Codec.make "Alloc17"
     (fun c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 c17 ->
       ({
          c1;
@@ -121,23 +121,23 @@ let alloc_codec17 =
         : alloc_r17))
     Codec.
       [
-        (Field.v "c1" uint8 $ fun (r : alloc_r17) -> r.c1);
-        (Field.v "c2" uint8 $ fun (r : alloc_r17) -> r.c2);
-        (Field.v "c3" uint8 $ fun (r : alloc_r17) -> r.c3);
-        (Field.v "c4" uint8 $ fun (r : alloc_r17) -> r.c4);
-        (Field.v "c5" uint8 $ fun (r : alloc_r17) -> r.c5);
-        (Field.v "c6" uint8 $ fun (r : alloc_r17) -> r.c6);
-        (Field.v "c7" uint8 $ fun (r : alloc_r17) -> r.c7);
-        (Field.v "c8" uint8 $ fun (r : alloc_r17) -> r.c8);
-        (Field.v "c9" uint8 $ fun (r : alloc_r17) -> r.c9);
-        (Field.v "c10" uint8 $ fun (r : alloc_r17) -> r.c10);
-        (Field.v "c11" uint8 $ fun (r : alloc_r17) -> r.c11);
-        (Field.v "c12" uint8 $ fun (r : alloc_r17) -> r.c12);
-        (Field.v "c13" uint8 $ fun (r : alloc_r17) -> r.c13);
-        (Field.v "c14" uint8 $ fun (r : alloc_r17) -> r.c14);
-        (Field.v "c15" uint8 $ fun (r : alloc_r17) -> r.c15);
-        (Field.v "c16" uint8 $ fun (r : alloc_r17) -> r.c16);
-        (Field.v "c17" uint8 $ fun (r : alloc_r17) -> r.c17);
+        (Field.make "c1" uint8 $ fun (r : alloc_r17) -> r.c1);
+        (Field.make "c2" uint8 $ fun (r : alloc_r17) -> r.c2);
+        (Field.make "c3" uint8 $ fun (r : alloc_r17) -> r.c3);
+        (Field.make "c4" uint8 $ fun (r : alloc_r17) -> r.c4);
+        (Field.make "c5" uint8 $ fun (r : alloc_r17) -> r.c5);
+        (Field.make "c6" uint8 $ fun (r : alloc_r17) -> r.c6);
+        (Field.make "c7" uint8 $ fun (r : alloc_r17) -> r.c7);
+        (Field.make "c8" uint8 $ fun (r : alloc_r17) -> r.c8);
+        (Field.make "c9" uint8 $ fun (r : alloc_r17) -> r.c9);
+        (Field.make "c10" uint8 $ fun (r : alloc_r17) -> r.c10);
+        (Field.make "c11" uint8 $ fun (r : alloc_r17) -> r.c11);
+        (Field.make "c12" uint8 $ fun (r : alloc_r17) -> r.c12);
+        (Field.make "c13" uint8 $ fun (r : alloc_r17) -> r.c13);
+        (Field.make "c14" uint8 $ fun (r : alloc_r17) -> r.c14);
+        (Field.make "c15" uint8 $ fun (r : alloc_r17) -> r.c15);
+        (Field.make "c16" uint8 $ fun (r : alloc_r17) -> r.c16);
+        (Field.make "c17" uint8 $ fun (r : alloc_r17) -> r.c17);
       ]
 
 (* 32 fields is the widest saturated call; 33 fields takes the recursive arm
@@ -214,7 +214,7 @@ type alloc_r33 = {
 }
 
 let alloc_codec32 =
-  Codec.v "Alloc32"
+  Codec.make "Alloc32"
     (fun d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 d16 d17 d18 d19 d20
          d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31 d32 ->
       ({
@@ -254,42 +254,42 @@ let alloc_codec32 =
         : alloc_r32))
     Codec.
       [
-        (Field.v "d1" uint8 $ fun (r : alloc_r32) -> r.d1);
-        (Field.v "d2" uint8 $ fun (r : alloc_r32) -> r.d2);
-        (Field.v "d3" uint8 $ fun (r : alloc_r32) -> r.d3);
-        (Field.v "d4" uint8 $ fun (r : alloc_r32) -> r.d4);
-        (Field.v "d5" uint8 $ fun (r : alloc_r32) -> r.d5);
-        (Field.v "d6" uint8 $ fun (r : alloc_r32) -> r.d6);
-        (Field.v "d7" uint8 $ fun (r : alloc_r32) -> r.d7);
-        (Field.v "d8" uint8 $ fun (r : alloc_r32) -> r.d8);
-        (Field.v "d9" uint8 $ fun (r : alloc_r32) -> r.d9);
-        (Field.v "d10" uint8 $ fun (r : alloc_r32) -> r.d10);
-        (Field.v "d11" uint8 $ fun (r : alloc_r32) -> r.d11);
-        (Field.v "d12" uint8 $ fun (r : alloc_r32) -> r.d12);
-        (Field.v "d13" uint8 $ fun (r : alloc_r32) -> r.d13);
-        (Field.v "d14" uint8 $ fun (r : alloc_r32) -> r.d14);
-        (Field.v "d15" uint8 $ fun (r : alloc_r32) -> r.d15);
-        (Field.v "d16" uint8 $ fun (r : alloc_r32) -> r.d16);
-        (Field.v "d17" uint8 $ fun (r : alloc_r32) -> r.d17);
-        (Field.v "d18" uint8 $ fun (r : alloc_r32) -> r.d18);
-        (Field.v "d19" uint8 $ fun (r : alloc_r32) -> r.d19);
-        (Field.v "d20" uint8 $ fun (r : alloc_r32) -> r.d20);
-        (Field.v "d21" uint8 $ fun (r : alloc_r32) -> r.d21);
-        (Field.v "d22" uint8 $ fun (r : alloc_r32) -> r.d22);
-        (Field.v "d23" uint8 $ fun (r : alloc_r32) -> r.d23);
-        (Field.v "d24" uint8 $ fun (r : alloc_r32) -> r.d24);
-        (Field.v "d25" uint8 $ fun (r : alloc_r32) -> r.d25);
-        (Field.v "d26" uint8 $ fun (r : alloc_r32) -> r.d26);
-        (Field.v "d27" uint8 $ fun (r : alloc_r32) -> r.d27);
-        (Field.v "d28" uint8 $ fun (r : alloc_r32) -> r.d28);
-        (Field.v "d29" uint8 $ fun (r : alloc_r32) -> r.d29);
-        (Field.v "d30" uint8 $ fun (r : alloc_r32) -> r.d30);
-        (Field.v "d31" uint8 $ fun (r : alloc_r32) -> r.d31);
-        (Field.v "d32" uint8 $ fun (r : alloc_r32) -> r.d32);
+        (Field.make "d1" uint8 $ fun (r : alloc_r32) -> r.d1);
+        (Field.make "d2" uint8 $ fun (r : alloc_r32) -> r.d2);
+        (Field.make "d3" uint8 $ fun (r : alloc_r32) -> r.d3);
+        (Field.make "d4" uint8 $ fun (r : alloc_r32) -> r.d4);
+        (Field.make "d5" uint8 $ fun (r : alloc_r32) -> r.d5);
+        (Field.make "d6" uint8 $ fun (r : alloc_r32) -> r.d6);
+        (Field.make "d7" uint8 $ fun (r : alloc_r32) -> r.d7);
+        (Field.make "d8" uint8 $ fun (r : alloc_r32) -> r.d8);
+        (Field.make "d9" uint8 $ fun (r : alloc_r32) -> r.d9);
+        (Field.make "d10" uint8 $ fun (r : alloc_r32) -> r.d10);
+        (Field.make "d11" uint8 $ fun (r : alloc_r32) -> r.d11);
+        (Field.make "d12" uint8 $ fun (r : alloc_r32) -> r.d12);
+        (Field.make "d13" uint8 $ fun (r : alloc_r32) -> r.d13);
+        (Field.make "d14" uint8 $ fun (r : alloc_r32) -> r.d14);
+        (Field.make "d15" uint8 $ fun (r : alloc_r32) -> r.d15);
+        (Field.make "d16" uint8 $ fun (r : alloc_r32) -> r.d16);
+        (Field.make "d17" uint8 $ fun (r : alloc_r32) -> r.d17);
+        (Field.make "d18" uint8 $ fun (r : alloc_r32) -> r.d18);
+        (Field.make "d19" uint8 $ fun (r : alloc_r32) -> r.d19);
+        (Field.make "d20" uint8 $ fun (r : alloc_r32) -> r.d20);
+        (Field.make "d21" uint8 $ fun (r : alloc_r32) -> r.d21);
+        (Field.make "d22" uint8 $ fun (r : alloc_r32) -> r.d22);
+        (Field.make "d23" uint8 $ fun (r : alloc_r32) -> r.d23);
+        (Field.make "d24" uint8 $ fun (r : alloc_r32) -> r.d24);
+        (Field.make "d25" uint8 $ fun (r : alloc_r32) -> r.d25);
+        (Field.make "d26" uint8 $ fun (r : alloc_r32) -> r.d26);
+        (Field.make "d27" uint8 $ fun (r : alloc_r32) -> r.d27);
+        (Field.make "d28" uint8 $ fun (r : alloc_r32) -> r.d28);
+        (Field.make "d29" uint8 $ fun (r : alloc_r32) -> r.d29);
+        (Field.make "d30" uint8 $ fun (r : alloc_r32) -> r.d30);
+        (Field.make "d31" uint8 $ fun (r : alloc_r32) -> r.d31);
+        (Field.make "d32" uint8 $ fun (r : alloc_r32) -> r.d32);
       ]
 
 let alloc_codec33 =
-  Codec.v "Alloc33"
+  Codec.make "Alloc33"
     (fun e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 e16 e17 e18 e19 e20
          e21 e22 e23 e24 e25 e26 e27 e28 e29 e30 e31 e32 e33 ->
       ({
@@ -330,39 +330,39 @@ let alloc_codec33 =
         : alloc_r33))
     Codec.
       [
-        (Field.v "e1" uint8 $ fun (r : alloc_r33) -> r.e1);
-        (Field.v "e2" uint8 $ fun (r : alloc_r33) -> r.e2);
-        (Field.v "e3" uint8 $ fun (r : alloc_r33) -> r.e3);
-        (Field.v "e4" uint8 $ fun (r : alloc_r33) -> r.e4);
-        (Field.v "e5" uint8 $ fun (r : alloc_r33) -> r.e5);
-        (Field.v "e6" uint8 $ fun (r : alloc_r33) -> r.e6);
-        (Field.v "e7" uint8 $ fun (r : alloc_r33) -> r.e7);
-        (Field.v "e8" uint8 $ fun (r : alloc_r33) -> r.e8);
-        (Field.v "e9" uint8 $ fun (r : alloc_r33) -> r.e9);
-        (Field.v "e10" uint8 $ fun (r : alloc_r33) -> r.e10);
-        (Field.v "e11" uint8 $ fun (r : alloc_r33) -> r.e11);
-        (Field.v "e12" uint8 $ fun (r : alloc_r33) -> r.e12);
-        (Field.v "e13" uint8 $ fun (r : alloc_r33) -> r.e13);
-        (Field.v "e14" uint8 $ fun (r : alloc_r33) -> r.e14);
-        (Field.v "e15" uint8 $ fun (r : alloc_r33) -> r.e15);
-        (Field.v "e16" uint8 $ fun (r : alloc_r33) -> r.e16);
-        (Field.v "e17" uint8 $ fun (r : alloc_r33) -> r.e17);
-        (Field.v "e18" uint8 $ fun (r : alloc_r33) -> r.e18);
-        (Field.v "e19" uint8 $ fun (r : alloc_r33) -> r.e19);
-        (Field.v "e20" uint8 $ fun (r : alloc_r33) -> r.e20);
-        (Field.v "e21" uint8 $ fun (r : alloc_r33) -> r.e21);
-        (Field.v "e22" uint8 $ fun (r : alloc_r33) -> r.e22);
-        (Field.v "e23" uint8 $ fun (r : alloc_r33) -> r.e23);
-        (Field.v "e24" uint8 $ fun (r : alloc_r33) -> r.e24);
-        (Field.v "e25" uint8 $ fun (r : alloc_r33) -> r.e25);
-        (Field.v "e26" uint8 $ fun (r : alloc_r33) -> r.e26);
-        (Field.v "e27" uint8 $ fun (r : alloc_r33) -> r.e27);
-        (Field.v "e28" uint8 $ fun (r : alloc_r33) -> r.e28);
-        (Field.v "e29" uint8 $ fun (r : alloc_r33) -> r.e29);
-        (Field.v "e30" uint8 $ fun (r : alloc_r33) -> r.e30);
-        (Field.v "e31" uint8 $ fun (r : alloc_r33) -> r.e31);
-        (Field.v "e32" uint8 $ fun (r : alloc_r33) -> r.e32);
-        (Field.v "e33" uint8 $ fun (r : alloc_r33) -> r.e33);
+        (Field.make "e1" uint8 $ fun (r : alloc_r33) -> r.e1);
+        (Field.make "e2" uint8 $ fun (r : alloc_r33) -> r.e2);
+        (Field.make "e3" uint8 $ fun (r : alloc_r33) -> r.e3);
+        (Field.make "e4" uint8 $ fun (r : alloc_r33) -> r.e4);
+        (Field.make "e5" uint8 $ fun (r : alloc_r33) -> r.e5);
+        (Field.make "e6" uint8 $ fun (r : alloc_r33) -> r.e6);
+        (Field.make "e7" uint8 $ fun (r : alloc_r33) -> r.e7);
+        (Field.make "e8" uint8 $ fun (r : alloc_r33) -> r.e8);
+        (Field.make "e9" uint8 $ fun (r : alloc_r33) -> r.e9);
+        (Field.make "e10" uint8 $ fun (r : alloc_r33) -> r.e10);
+        (Field.make "e11" uint8 $ fun (r : alloc_r33) -> r.e11);
+        (Field.make "e12" uint8 $ fun (r : alloc_r33) -> r.e12);
+        (Field.make "e13" uint8 $ fun (r : alloc_r33) -> r.e13);
+        (Field.make "e14" uint8 $ fun (r : alloc_r33) -> r.e14);
+        (Field.make "e15" uint8 $ fun (r : alloc_r33) -> r.e15);
+        (Field.make "e16" uint8 $ fun (r : alloc_r33) -> r.e16);
+        (Field.make "e17" uint8 $ fun (r : alloc_r33) -> r.e17);
+        (Field.make "e18" uint8 $ fun (r : alloc_r33) -> r.e18);
+        (Field.make "e19" uint8 $ fun (r : alloc_r33) -> r.e19);
+        (Field.make "e20" uint8 $ fun (r : alloc_r33) -> r.e20);
+        (Field.make "e21" uint8 $ fun (r : alloc_r33) -> r.e21);
+        (Field.make "e22" uint8 $ fun (r : alloc_r33) -> r.e22);
+        (Field.make "e23" uint8 $ fun (r : alloc_r33) -> r.e23);
+        (Field.make "e24" uint8 $ fun (r : alloc_r33) -> r.e24);
+        (Field.make "e25" uint8 $ fun (r : alloc_r33) -> r.e25);
+        (Field.make "e26" uint8 $ fun (r : alloc_r33) -> r.e26);
+        (Field.make "e27" uint8 $ fun (r : alloc_r33) -> r.e27);
+        (Field.make "e28" uint8 $ fun (r : alloc_r33) -> r.e28);
+        (Field.make "e29" uint8 $ fun (r : alloc_r33) -> r.e29);
+        (Field.make "e30" uint8 $ fun (r : alloc_r33) -> r.e30);
+        (Field.make "e31" uint8 $ fun (r : alloc_r33) -> r.e31);
+        (Field.make "e32" uint8 $ fun (r : alloc_r33) -> r.e32);
+        (Field.make "e33" uint8 $ fun (r : alloc_r33) -> r.e33);
       ]
 
 let per_decode_words codec nfields =
@@ -425,22 +425,24 @@ let test_decode_high_arity_roundtrip () =
 (* Encoding a var-bytes field allocates nothing. *)
 type alloc_vb = { a : string; b : string }
 
-let alloc_vb_alen = Field.v "ALen" uint16be
-let alloc_vb_blen = Field.v "BLen" uint16be
+let alloc_vb_alen = Field.make "ALen" uint16be
+let alloc_vb_blen = Field.make "BLen" uint16be
 
 let alloc_vb_codec =
-  Codec.v "AllocVb"
+  Codec.make "AllocVb"
     (fun _alen a _blen b -> { a; b })
     Codec.
       [
-        (alloc_vb_alen $ fun r -> UInt16.v (String.length r.a));
-        (Field.v "A" (byte_array ~size:(Field.ref alloc_vb_alen)) $ fun r -> r.a);
-        (alloc_vb_blen $ fun r -> UInt16.v (String.length r.b));
-        (Field.v "B" (byte_array ~size:(Field.ref alloc_vb_blen)) $ fun r -> r.b);
+        (alloc_vb_alen $ fun r -> UInt16.of_int (String.length r.a));
+        ( Field.make "A" (byte_array ~size:(Field.ref alloc_vb_alen)) $ fun r ->
+          r.a );
+        (alloc_vb_blen $ fun r -> UInt16.of_int (String.length r.b));
+        ( Field.make "B" (byte_array ~size:(Field.ref alloc_vb_blen)) $ fun r ->
+          r.b );
       ]
 
 let alloc_zt_codec =
-  Codec.v "AllocZt" Fun.id Codec.[ Field.v "Z" zeroterm $ Fun.id ]
+  Codec.make "AllocZt" Fun.id Codec.[ Field.make "Z" zeroterm $ Fun.id ]
 
 let test_encode_var_bytes_no_closure () =
   skip_unless_gc_counters ();
@@ -475,17 +477,17 @@ type alloc_accessor = {
   priority : alloc_priority;
 }
 
-let alloc_hi = Field.v "Hi" (bits ~width:4 U8)
-let alloc_lo = Field.v "Lo" (bits ~width:4 U8)
-let alloc_u8 = Field.v "U8" uint8
-let alloc_u16 = Field.v "U16" uint16be
-let alloc_i32 = Field.v "I32" int32be
+let alloc_hi = Field.make "Hi" (bits ~width:4 U8)
+let alloc_lo = Field.make "Lo" (bits ~width:4 U8)
+let alloc_u8 = Field.make "U8" uint8
+let alloc_u16 = Field.make "U16" uint16be
+let alloc_i32 = Field.make "I32" int32be
 
 let alloc_priority =
-  Field.v "Priority"
+  Field.make "Priority"
     (map
        ~decode:(fun v -> if UInt8.equal v UInt8.zero then Low else High)
-       ~encode:(function Low -> UInt8.zero | High -> UInt8.v 1)
+       ~encode:(function Low -> UInt8.zero | High -> UInt8.of_int 1)
        uint8)
 
 let alloc_bf_hi = Codec.(alloc_hi $ fun r -> r.hi)
@@ -496,7 +498,7 @@ let alloc_bf_i32 = Codec.(alloc_i32 $ fun r -> r.i32)
 let alloc_bf_priority = Codec.(alloc_priority $ fun r -> r.priority)
 
 let alloc_accessor_codec =
-  Codec.v "AllocAccessor"
+  Codec.make "AllocAccessor"
     (fun hi lo u8 u16 i32 priority -> { hi; lo; u8; u16; i32; priority })
     Codec.
       [
@@ -526,7 +528,9 @@ let check_no_per_call_allocation name f =
 
 (* [View.check] answers a view, a value of the same size for every codec: the
    words of the check of a one-byte record. *)
-let view_codec = Codec.v "ViewOnly" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ]
+let view_codec =
+  Codec.make "ViewOnly" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ]
+
 let view_buf = Bytes.make 1 '\001'
 
 let check_view_allocation_only name f =
@@ -543,7 +547,7 @@ let short_u8 = Codec.(alloc_u8 $ fun (_, _, u8, _) -> u8)
 let short_priority = Codec.(alloc_priority $ fun (_, _, _, p) -> p)
 
 let alloc_short_codec =
-  Codec.v "AllocShort"
+  Codec.make "AllocShort"
     (fun hi lo u8 priority -> (hi, lo, u8, priority))
     Codec.[ short_hi; short_lo; short_u8; short_priority ]
 
@@ -580,10 +584,10 @@ let test_set_no_allocation () =
     check_no_per_call_allocation ("set " ^ name) (fun () -> View.set v f x)
   in
   (* Built once, so the count is the setter's alone. *)
-  let i32_v = SInt32.v 70_000 in
-  let u16_v = UInt16.v 513 in
+  let i32_v = SInt32.of_int 70_000 in
+  let u16_v = UInt16.of_int 513 in
   set "bits" alloc_bf_hi 3;
-  set "uint8" alloc_bf_u8 (UInt8.v 7);
+  set "uint8" alloc_bf_u8 (UInt8.of_int 7);
   set "uint16be" alloc_bf_u16 u16_v;
   set "int32be" alloc_bf_i32 i32_v;
   set "map" alloc_bf_priority High
@@ -630,7 +634,7 @@ let span_typs =
     ]
 
 let span_family name typ =
-  Codec.v name Fun.id Codec.[ Field.v "d" typ $ Fun.id ]
+  Codec.make name Fun.id Codec.[ Field.make "d" typ $ Fun.id ]
 
 let span_families =
   List.map
@@ -641,7 +645,7 @@ let span_families =
 (* The same spans behind a presence gate, for [optional] and [optional_or]
    with a constant gate and with a gate the frame carries. A leading gate byte
    puts the span at offset 1. *)
-let f_span_gate = Field.v "gate" uint8
+let f_span_gate = Field.make "gate" uint8
 let gate_is_set = Expr.(Field.ref f_span_gate = int 1)
 
 let gated_payload payload n =
@@ -651,20 +655,20 @@ let gated_payload payload n =
   b
 
 let optional_family name ~present typ =
-  Codec.v name
+  Codec.make name
     (fun _ d -> d)
     Codec.
       [
-        (f_span_gate $ fun _ -> UInt8.v 1);
+        (f_span_gate $ fun _ -> UInt8.of_int 1);
         Field.optional "d" ~present typ $ Fun.id;
       ]
 
 let optional_or_family name ~present typ =
-  Codec.v name
+  Codec.make name
     (fun _ d -> d)
     Codec.
       [
-        (f_span_gate $ fun _ -> UInt8.v 1);
+        (f_span_gate $ fun _ -> UInt8.of_int 1);
         Field.optional_or "d" ~present ~default:"" typ $ Fun.id;
       ]
 
@@ -734,14 +738,14 @@ let test_validate_allocation_is_bounded () =
    [View.check] checks the elements without building the list, a boxed wide
    scalar, a copied span or a sub-codec record, so what it allocates does not
    grow with the budget. *)
-let f_repeat_len = Field.v "len" uint16be
+let f_repeat_len = Field.make "len" uint16be
 
 let repeat_budget_codec elem =
-  Codec.v "RepeatBudget"
+  Codec.make "RepeatBudget"
     (fun _ xs -> xs)
     Codec.
       [
-        (f_repeat_len $ fun xs -> UInt16.v (List.length xs));
+        (f_repeat_len $ fun xs -> UInt16.of_int (List.length xs));
         Field.repeat "xs" ~size:(Field.ref f_repeat_len) elem $ Fun.id;
       ]
 
@@ -772,15 +776,15 @@ let repeat_budget_case ?(buf = repeat_budget_buf) name elem =
 (* Four bytes wide, so a 512- and a 4096-byte budget both divide into whole
    elements, and constrained, so the element has something to check. *)
 let repeat_elem_codec =
-  Codec.v "RepeatElem"
+  Codec.make "RepeatElem"
     (fun a b c d -> (a, b, c, d))
     Codec.
       [
-        ( Field.v "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
+        ( Field.make "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
         $ fun (a, _, _, _) -> a );
-        (Field.v "b" uint8 $ fun (_, b, _, _) -> b);
-        (Field.v "c" uint8 $ fun (_, _, c, _) -> c);
-        (Field.v "d" uint8 $ fun (_, _, _, d) -> d);
+        (Field.make "b" uint8 $ fun (_, b, _, _) -> b);
+        (Field.make "c" uint8 $ fun (_, _, c, _) -> c);
+        (Field.make "d" uint8 $ fun (_, _, _, d) -> d);
       ]
 
 let test_repeat_validate_allocation_is_bounded () =
@@ -822,13 +826,13 @@ let test_repeat_validate_allocation_is_bounded () =
    or a casetype case body allocates what it allocates for the same sub-codec
    as a plain field: the container builds nothing. *)
 let container_elem_codec =
-  Codec.v "ContainerElem"
+  Codec.make "ContainerElem"
     (fun a b -> (a, b))
     Codec.
       [
-        ( Field.v "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
+        ( Field.make "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
         $ fun (a, _) -> a );
-        (Field.v "b" uint8 $ fun (_, b) -> b);
+        (Field.make "b" uint8 $ fun (_, b) -> b);
       ]
 
 (* Tag 1 selects the sub-codec body; the second case makes the tag a real
@@ -836,18 +840,18 @@ let container_elem_codec =
 let container_case_typ =
   casetype "ContainerCase" uint8
     [
-      case ~index:(UInt8.v 1) (codec container_elem_codec) ~inject:Fun.id
+      case ~index:(UInt8.of_int 1) (codec container_elem_codec) ~inject:Fun.id
         ~project:(fun v -> Some v);
-      case ~index:(UInt8.v 2) uint16be
+      case ~index:(UInt8.of_int 2) uint16be
         ~inject:(fun v ->
           let v = UInt16.to_int v in
-          (UInt8.v (v lsr 8), UInt8.v (v land 0xff)))
+          (UInt8.of_int (v lsr 8), UInt8.of_int (v land 0xff)))
         ~project:(fun (a, b) ->
-          Some (UInt16.v ((UInt8.to_int a lsl 8) lor UInt8.to_int b)));
+          Some (UInt16.of_int ((UInt8.to_int a lsl 8) lor UInt8.to_int b)));
     ]
 
 let container_words name typ buf =
-  let c = Codec.v name Fun.id Codec.[ Field.v "x" typ $ Fun.id ] in
+  let c = Codec.make name Fun.id Codec.[ Field.make "x" typ $ Fun.id ] in
   words_per_call ~iters:5000 (fun () ->
       ignore (decode_ok (View.check c buf ~off:0)))
 
@@ -929,23 +933,23 @@ let test_enum_element_validate_allocation_is_bounded () =
    evaluation context to build, so its [View.check] allocates what a
    check-free codec's does. *)
 let checked_no_param_codecs =
-  let f_a = Field.v "a" uint8 in
+  let f_a = Field.make "a" uint8 in
   let f_bounded =
-    Field.v "b" ~where:(fun self -> Expr.(Field.ref self < int 200)) uint8
+    Field.make "b" ~where:(fun self -> Expr.(Field.ref self < int 200)) uint8
   in
   [
     ( "field constraint",
-      Codec.v "Constrained"
+      Codec.make "Constrained"
         (fun a b -> (a, b))
         Codec.[ (f_a $ fun (a, _) -> a); (f_bounded $ fun (_, b) -> b) ] );
     ( "constraint on the first field",
-      Codec.v "Whered"
+      Codec.make "Whered"
         (fun a b -> (a, b))
         Codec.
           [
-            ( Field.v "a" ~where:(fun a -> Expr.(Field.ref a < int 200)) uint8
+            ( Field.make "a" ~where:(fun a -> Expr.(Field.ref a < int 200)) uint8
             $ fun (a, _) -> a );
-            (Field.v "b" uint8 $ fun (_, b) -> b);
+            (Field.make "b" uint8 $ fun (_, b) -> b);
           ] );
   ]
 
@@ -1006,18 +1010,18 @@ type chain = {
 }
 
 let chain_tag =
-  Codec.v "ChainTag"
+  Codec.make "ChainTag"
     (fun a b -> (a, b))
     Codec.
       [
-        Field.v "a" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 9)) $ fst;
-        Field.v "b" uint8 $ snd;
+        Field.make "a" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 9)) $ fst;
+        Field.make "b" uint8 $ snd;
       ]
 
 (* Each level is a 4-byte header, then a region of [room] bytes holding the
    next level, present while [more] is 1. *)
 let rec chain_codec depth =
-  let more = Field.v "more" uint8 and room = Field.v "room" uint8 in
+  let more = Field.make "more" uint8 and room = Field.make "room" uint8 in
   let tag =
     Field.optional "tag"
       ~present:Expr.(Field.ref more <= int 1)
@@ -1025,7 +1029,7 @@ let rec chain_codec depth =
   in
   let name = Fmt.str "Chain%d" depth in
   if depth = 0 then
-    Codec.v name
+    Codec.make name
       (fun more room tag -> { more; room; tag; child = None })
       Codec.
         [
@@ -1034,7 +1038,7 @@ let rec chain_codec depth =
           (tag $ fun r -> r.tag);
         ]
   else
-    Codec.v name
+    Codec.make name
       (fun more room tag child -> { more; room; tag; child })
       Codec.
         [

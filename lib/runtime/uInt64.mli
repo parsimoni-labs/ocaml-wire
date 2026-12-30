@@ -49,13 +49,13 @@ val to_int_opt : t -> int option
 (** [to_int_opt t] is the value as a native [int], or [None] where that [int] is
     too narrow to hold it. *)
 
-val v : int -> t
-(** [v n] is [n] as an unsigned 64-bit value. Raises [Invalid_argument] on a
-    negative [n]. {!v_opt} is its total counterpart. Use {!of_int64} to
+val of_int : int -> t
+(** [of_int n] is [n] as an unsigned 64-bit value. Raises [Invalid_argument] on
+    a negative [n]. {!of_int_opt} is its total counterpart. Use {!of_int64} to
     reinterpret a bit pattern. *)
 
-val v_opt : int -> t option
-(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
+val of_int_opt : int -> t option
+(** [of_int_opt n] is [Some (of_int n)], or [None] where {!of_int} raises. *)
 
 (**/**)
 

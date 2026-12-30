@@ -7,27 +7,27 @@ type bf32_record = { a : int; b : int; c : int; d : int }
 
 let bf32_codec =
   let open Codec in
-  v "Bf32Test"
+  make "Bf32Test"
     (fun a b c d -> { a; b; c; d })
     [
-      (Field.v "a" (bits ~width:3 U32be) $ fun t -> t.a);
-      (Field.v "b" (bits ~width:5 U32be) $ fun t -> t.b);
-      (Field.v "c" (bits ~width:16 U32be) $ fun t -> t.c);
-      (Field.v "d" (bits ~width:8 U32be) $ fun t -> t.d);
+      (Field.make "a" (bits ~width:3 U32be) $ fun t -> t.a);
+      (Field.make "b" (bits ~width:5 U32be) $ fun t -> t.b);
+      (Field.make "c" (bits ~width:16 U32be) $ fun t -> t.c);
+      (Field.make "d" (bits ~width:8 U32be) $ fun t -> t.d);
     ]
 
 type bf16_record = { ver : int; flags : int; id : int; count : int; len : int }
 
 let bf16_codec =
   let open Codec in
-  v "Bf16Test"
+  make "Bf16Test"
     (fun ver flags id count len -> { ver; flags; id; count; len })
     [
-      (Field.v "ver" (bits ~width:3 U16be) $ fun t -> t.ver);
-      (Field.v "flags" (bits ~width:2 U16be) $ fun t -> t.flags);
-      (Field.v "id" (bits ~width:11 U16be) $ fun t -> t.id);
-      (Field.v "count" (bits ~width:14 U16be) $ fun t -> t.count);
-      (Field.v "len" (bits ~width:2 U16be) $ fun t -> t.len);
+      (Field.make "ver" (bits ~width:3 U16be) $ fun t -> t.ver);
+      (Field.make "flags" (bits ~width:2 U16be) $ fun t -> t.flags);
+      (Field.make "id" (bits ~width:11 U16be) $ fun t -> t.id);
+      (Field.make "count" (bits ~width:14 U16be) $ fun t -> t.count);
+      (Field.make "len" (bits ~width:2 U16be) $ fun t -> t.len);
     ]
 
 let test_codec_bitfield_size () =
@@ -129,8 +129,8 @@ let test_codec_bitfield_max_valid () =
       | Error e -> Alcotest.failf "%a" Error.pp e)
 
 let test_codec_bitfield_overflow_1bit () =
-  let f = Field.v "flag" (bits ~width:1 U8) in
-  let codec = Codec.v "OneBit" Fun.id Codec.[ f $ Fun.id ] in
+  let f = Field.make "flag" (bits ~width:1 U8) in
+  let codec = Codec.make "OneBit" Fun.id Codec.[ f $ Fun.id ] in
   let ws = Codec.min_size codec in
   let buf = Bytes.create ws in
   (try
@@ -142,7 +142,9 @@ let test_codec_bitfield_overflow_1bit () =
 
 let test_fixed_byte_region_size_of_value () =
   let check_string label typ cases =
-    let codec = Codec.v label Fun.id Codec.[ Field.v "data" typ $ Fun.id ] in
+    let codec =
+      Codec.make label Fun.id Codec.[ Field.make "data" typ $ Fun.id ]
+    in
     List.iter
       (fun (case, value, expected) ->
         Alcotest.(check int) (case ^ " size") 3 (Codec.size codec value);
@@ -165,8 +167,8 @@ let test_fixed_byte_region_size_of_value () =
     (byte_array_where ~size:(int 3) ~per_byte:(fun _ -> Expr.bool true))
     cases;
   let codec =
-    Codec.v "FixedSlice" Fun.id
-      Codec.[ Field.v "data" (byte_slice ~size:(int 3)) $ Fun.id ]
+    Codec.make "FixedSlice" Fun.id
+      Codec.[ Field.make "data" (byte_slice ~size:(int 3)) $ Fun.id ]
   in
   List.iter
     (fun (case, value, expected) ->
@@ -181,10 +183,10 @@ let test_fixed_byte_region_size_of_value () =
     cases
 
 let test_packed_bf_size () =
-  let f_a = Field.v "a" (bits ~width:1 U8) in
-  let f_b = Field.v "b" (bits ~width:7 U8) in
+  let f_a = Field.make "a" (bits ~width:1 U8) in
+  let f_b = Field.make "b" (bits ~width:7 U8) in
   let codec =
-    Codec.v "Packed" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.make "Packed" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
   in
   Alcotest.(check int)
     "Codec.size matches min_size" (Codec.min_size codec)
@@ -198,19 +200,19 @@ type packed_bool_header = {
 }
 
 let packed_bool_header_codec =
-  Codec.v "PackedBoolHeader"
+  Codec.make "PackedBoolHeader"
     (fun magic version reserved flag -> { magic; version; reserved; flag })
     Codec.
       [
-        (Field.v "Magic" (byte_array ~size:(int 4)) $ fun r -> r.magic);
-        (Field.v "Version" uint8 $ fun r -> r.version);
-        (Field.v "Reserved" (bits ~width:7 U8) $ fun r -> r.reserved);
-        (Field.v "Flag" (bit (bits ~width:1 U8)) $ fun r -> r.flag);
+        (Field.make "Magic" (byte_array ~size:(int 4)) $ fun r -> r.magic);
+        (Field.make "Version" uint8 $ fun r -> r.version);
+        (Field.make "Reserved" (bits ~width:7 U8) $ fun r -> r.reserved);
+        (Field.make "Flag" (bit (bits ~width:1 U8)) $ fun r -> r.flag);
       ]
 
 let test_packed_mapped_bf_size () =
   let value =
-    { magic = "dtn!"; version = UInt8.v 4; reserved = 0; flag = true }
+    { magic = "dtn!"; version = UInt8.of_int 4; reserved = 0; flag = true }
   in
   Alcotest.(check int)
     "min_size counts packed bool bitfield once" 6
@@ -234,18 +236,18 @@ let test_struct_of_codec_bitfield () =
 
 let test_view_get_bitfield () =
   let codec, cf_a, cf_d =
-    let f_a = Field.v "a" (bits ~width:3 U32be) in
-    let f_d = Field.v "d" (bits ~width:8 U32be) in
+    let f_a = Field.make "a" (bits ~width:3 U32be) in
+    let f_d = Field.make "d" (bits ~width:8 U32be) in
     let cf_a = Codec.(f_a $ fun t -> t.a) in
     let cf_d = Codec.(f_d $ fun t -> t.d) in
     let codec =
       let open Codec in
-      v "ViewBf"
+      make "ViewBf"
         (fun a b c d -> { a; b; c; d })
         [
           cf_a;
-          (Field.v "b" (bits ~width:5 U32be) $ fun t -> t.b);
-          (Field.v "c" (bits ~width:16 U32be) $ fun t -> t.c);
+          (Field.make "b" (bits ~width:5 U32be) $ fun t -> t.b);
+          (Field.make "c" (bits ~width:16 U32be) $ fun t -> t.c);
           cf_d;
         ]
     in
@@ -257,18 +259,18 @@ let test_view_get_bitfield () =
 
 let test_view_set_bitfield () =
   let codec, cf_a, cf_d =
-    let f_a = Field.v "a" (bits ~width:3 U32be) in
-    let f_d = Field.v "d" (bits ~width:8 U32be) in
+    let f_a = Field.make "a" (bits ~width:3 U32be) in
+    let f_d = Field.make "d" (bits ~width:8 U32be) in
     let cf_a = Codec.(f_a $ fun t -> t.a) in
     let cf_d = Codec.(f_d $ fun t -> t.d) in
     let codec =
       let open Codec in
-      v "ViewSetBf"
+      make "ViewSetBf"
         (fun a b c d -> { a; b; c; d })
         [
           cf_a;
-          (Field.v "b" (bits ~width:5 U32be) $ fun t -> t.b);
-          (Field.v "c" (bits ~width:16 U32be) $ fun t -> t.c);
+          (Field.make "b" (bits ~width:5 U32be) $ fun t -> t.b);
+          (Field.make "c" (bits ~width:16 U32be) $ fun t -> t.c);
           cf_d;
         ]
     in
@@ -294,11 +296,11 @@ type ipv4_vihl = { v : int; ihl : int }
 
 let ipv4_vihl_codec =
   let open Codec in
-  v "IPv4VIHL"
+  make "IPv4VIHL"
     (fun v ihl -> { v; ihl })
     [
-      (Field.v "Version" (bits ~width:4 U8) $ fun p -> p.v);
-      (Field.v "IHL" (bits ~width:4 U8) $ fun p -> p.ihl);
+      (Field.make "Version" (bits ~width:4 U8) $ fun p -> p.v);
+      (Field.make "IHL" (bits ~width:4 U8) $ fun p -> p.ihl);
     ]
 
 let test_bitorder_ipv4_vihl_decode () =
@@ -322,11 +324,11 @@ type ipv4_flags_frag = { flags : int; frag : int }
 
 let ipv4_flags_frag_codec =
   let open Codec in
-  v "IPv4FF"
+  make "IPv4FF"
     (fun flags frag -> { flags; frag })
     [
-      (Field.v "Flags" (bits ~width:3 U16be) $ fun p -> p.flags);
-      (Field.v "FragmentOffset" (bits ~width:13 U16be) $ fun p -> p.frag);
+      (Field.make "Flags" (bits ~width:3 U16be) $ fun p -> p.flags);
+      (Field.make "FragmentOffset" (bits ~width:13 U16be) $ fun p -> p.frag);
     ]
 
 let test_bitorder_ipv4_flags_frag () =
@@ -341,11 +343,11 @@ type mcu_reg = { lo : int; hi : int }
 
 let mcu_reg_codec =
   let open Codec in
-  v "McuReg"
+  make "McuReg"
     (fun lo hi -> { lo; hi })
     [
-      (Field.v "lo" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.lo);
-      (Field.v "hi" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.hi);
+      (Field.make "lo" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.lo);
+      (Field.make "hi" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.hi);
     ]
 
 let test_bitorder_lsbfirst_opt_in () =
@@ -359,11 +361,11 @@ type bit_order_split = { x : int; y : int }
 
 let bit_order_split_codec =
   let open Codec in
-  v "BitOrderSplit"
+  make "BitOrderSplit"
     (fun x y -> { x; y })
     [
-      (Field.v "x" (bits ~bit_order:Msb_first ~width:4 U8) $ fun r -> r.x);
-      (Field.v "y" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.y);
+      (Field.make "x" (bits ~bit_order:Msb_first ~width:4 U8) $ fun r -> r.x);
+      (Field.make "y" (bits ~bit_order:Lsb_first ~width:4 U8) $ fun r -> r.y);
     ]
 
 let test_bitorder_diff_start_newword () =

@@ -15,7 +15,7 @@ let constant present =
   let open Wire in
   let rec under n =
     if n = 0 then
-      Codec.v "Constant"
+      Codec.make "Constant"
         (fun _ -> ())
         Codec.
           [
@@ -23,13 +23,13 @@ let constant present =
               None );
           ]
     else
-      let tag = Field.v "tag" uint8 in
-      Codec.v
+      let tag = Field.make "tag" uint8 in
+      Codec.make
         ("Under" ^ string_of_int n)
         (fun _ _ -> ())
         Codec.
           [
-            (tag $ fun () -> UInt8.v 0);
+            (tag $ fun () -> UInt8.of_int 0);
             ( Field.optional "inner"
                 ~present:Expr.(Field.ref tag = int 1)
                 (codec (under (n - 1)))
@@ -42,14 +42,14 @@ let constant present =
    and an OCaml keyword beside its escape, [done] and [done_] in Rust. *)
 let folded =
   let open Wire in
-  Codec.v "Folded"
+  Codec.make "Folded"
     (fun a b c d -> (a, b, c, d))
     Codec.
       [
-        (Field.v "X" uint8 $ fun (a, _, _, _) -> a);
-        (Field.v "x" uint8 $ fun (_, b, _, _) -> b);
-        (Field.v "done" uint8 $ fun (_, _, c, _) -> c);
-        (Field.v "done_" uint8 $ fun (_, _, _, d) -> d);
+        (Field.make "X" uint8 $ fun (a, _, _, _) -> a);
+        (Field.make "x" uint8 $ fun (_, b, _, _) -> b);
+        (Field.make "done" uint8 $ fun (_, _, c, _) -> c);
+        (Field.make "done_" uint8 $ fun (_, _, _, d) -> d);
       ]
 
 (* The path of every integer field of [c], as a fold names it. *)
@@ -63,70 +63,72 @@ let paths c =
         | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
-  go "" (Wire_ocaml.Views.v c)
+  go "" (Wire_ocaml.Views.make c)
 
 (* Each module, with a fold of every integer field, and the packet stack's
    with a fold of none too; the module of a codec with parameters with
    none. *)
 let modules =
-  let v n c = Wire_rust.v ~name:n ~folds:[ Wire_gen.fold_paths (paths c) ] c in
+  let make n c =
+    Wire_rust.make ~name:n ~folds:[ Wire_gen.fold_paths (paths c) ] c
+  in
   [
-    v "ipv4" Schemas.ipv4;
-    Wire_rust.v ~name:"checked"
+    make "ipv4" Schemas.ipv4;
+    Wire_rust.make ~name:"checked"
       ~folds:[ Wire_gen.fold_paths (paths Schemas.checked) ]
       ~reduces:[ Wire_gen.reduce ~name:"stats" Schemas.checked_stats ]
       Schemas.checked;
-    v "mixed" Schemas.mixed;
-    v "small" Schemas.small;
-    v "eth" Schemas.eth;
-    v "wide" Schemas.wide;
-    v "signed" Schemas.signed;
-    v "flags" Schemas.flags;
-    v "unmapped" Schemas.mapped;
-    v "defaults" Schemas.defaults;
-    v "sized" Schemas.sized;
-    v "overflow" Schemas.overflow;
-    v "remainder" Schemas.remainder;
-    v "gated" (Schemas.gated 8);
-    v "nested" (Schemas.nested 8);
-    v "shared" Schemas.shared;
-    v "elems_where" Schemas.elems_where;
-    v "elems_nested" Schemas.elems_nested;
-    v "cases" Schemas.cases;
-    v "wide_tags" Schemas.wide_tags;
-    Wire_rust.v ~name:"framed"
+    make "mixed" Schemas.mixed;
+    make "small" Schemas.small;
+    make "eth" Schemas.eth;
+    make "wide" Schemas.wide;
+    make "signed" Schemas.signed;
+    make "flags" Schemas.flags;
+    make "unmapped" Schemas.mapped;
+    make "defaults" Schemas.defaults;
+    make "sized" Schemas.sized;
+    make "overflow" Schemas.overflow;
+    make "remainder" Schemas.remainder;
+    make "gated" (Schemas.gated 8);
+    make "nested" (Schemas.nested 8);
+    make "shared" Schemas.shared;
+    make "elems_where" Schemas.elems_where;
+    make "elems_nested" Schemas.elems_nested;
+    make "cases" Schemas.cases;
+    make "wide_tags" Schemas.wide_tags;
+    Wire_rust.make ~name:"framed"
       ~folds:[ Wire_gen.fold_paths [ "kind"; "body" ] ]
       Schemas.framed;
-    Wire_rust.v ~name:"texts"
+    Wire_rust.make ~name:"texts"
       ~folds:[ Wire_gen.fold_paths [ "body"; "last" ] ]
       Schemas.texts;
-    Wire_rust.v ~name:"slices"
+    Wire_rust.make ~name:"slices"
       ~folds:[ Wire_gen.fold_paths [ "body"; "last" ] ]
       Schemas.slices;
-    v "stack" Packet_stack.codec;
-    Wire_rust.v ~name:"stack_checks"
+    make "stack" Packet_stack.codec;
+    Wire_rust.make ~name:"stack_checks"
       ~folds:[ Wire_gen.fold_paths [] ]
       Packet_stack.codec;
-    Wire_rust.v ~name:"literals"
+    Wire_rust.make ~name:"literals"
       ~folds:[ Wire_gen.fold_paths [ "body" ] ]
       Schemas.literals;
-    Wire_rust.v ~name:"cases_all"
+    Wire_rust.make ~name:"cases_all"
       ~folds:[ Wire_gen.fold_paths [ "body"; "mode"; "extra" ] ]
       Schemas.cases;
-    Wire_rust.v ~name:"late"
+    Wire_rust.make ~name:"late"
       ~folds:[ Wire_gen.fold_paths [ "body"; "extra"; "last" ] ]
       Schemas.late;
     (* A fold takes no input parameter. *)
-    Wire_rust.v ~name:"sized_by" Schemas.sized_by;
-    Wire_rust.v ~name:"params" Schemas.params;
-    v "capture" Packet_stack.capture;
-    v "always" (constant true);
-    v "never" (constant false);
-    v "folded" folded;
+    Wire_rust.make ~name:"sized_by" Schemas.sized_by;
+    Wire_rust.make ~name:"params" Schemas.params;
+    make "capture" Packet_stack.capture;
+    make "always" (constant true);
+    make "never" (constant false);
+    make "folded" folded;
   ]
   @ List.map
       (fun (Diff_codecs.Scan c) ->
-        v ("s_" ^ String.lowercase_ascii c.label) c.codec)
+        make ("s_" ^ String.lowercase_ascii c.label) c.codec)
       Diff_codecs.scan_cases
 
 let () =

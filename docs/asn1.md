@@ -14,7 +14,7 @@ ocaml-x509 are named from their project's root, as
 ## Concepts
 
 - An ASN.1 type `'a Asn1.t` describes the DER bytes of OCaml values `'a`, once.
-- A SEQUENCE or SET is a record. Its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Asn1.codec` gives its `Codec.t`.
+- A SEQUENCE or SET is a record. Its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.make`, and `Asn1.codec` gives its `Codec.t`.
 - `Codec.decode` and `Codec.encode` copy the whole value, and bad bytes are an `Error`. Bytes that break a DER rule ([DER rules](#der-rules-and-who-enforces-them)) are `Wire.Error.Encoding_rule`, naming the rule, as `"length not minimal"`.
 - `View.check` runs the DER validator once, never raises, and answers the view. The everparse-asn1 C allocates nothing, and the interpreted check allocates. A component is read in place with `View.get`, and a SEQUENCE OF is folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
 - A DER part nests in a binary codec, and a binary part in DER, as a byte region that the other backend validates.
@@ -97,7 +97,7 @@ by the OID, as RFC 5280 does.
 ## `Wire.Asn1` in the core library
 
 The ASN.1 DSL is `Wire.Asn1`, in `wire` itself. A DER value is a field
-of a binary record (`Field.v "cert" (nested ~size (codec (Asn1.codec cert)))`)
+of a binary record (`Field.make "cert" (nested ~size (codec (Asn1.codec cert)))`)
 and a binary record is the content of a DER OCTET STRING
 (`Asn1.containing`), so the combinators must produce the `typ`, `Field.t` and
 `Codec.t` that `Codec.decode`, `View` and `Everparse.project` consume.
@@ -112,7 +112,7 @@ needs `unix`, which `wire` does not link.
 Names are asn1-combinators' (`asn1-combinators/src/asn.mli:80-342`: `required`, `optional`,
 `sequence`, `set`, `sequence_of`, `set_of`, `choice`, `implicit`, `explicit`,
 the primitives, `cls`, `Oid.base`, `<|`, `<||`), but a record binds fields as
-`Codec.v` does rather than as `sequence2..6` tuples, so a view addresses each
+`Codec.make` does rather than as `sequence2..6` tuples, so a view addresses each
 component by its field, and `map` is `Wire.map`'s `~decode ~encode`. The
 rest are X.680's or EverParse's: `default`, `size`, `alternative` (X.680),
 `bounded_integer` ([`ASN1.Syntax.fst:224`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Syntax.fst#L224)), `defined_by`, `fallback`
@@ -159,8 +159,8 @@ A codec built by `Asn1` is a DER codec; any other is a binary codec. Each
 projects to its own backend, and a codec of one kind nested in the other is
 handed over as a byte region, which each backend checks for its part:
 
-- **DER in binary.** A field `codec (Asn1.codec t)` of a `Codec.v` record
-  must sit under `nested ~size:e` (else `Codec.v` raises). `Everparse.project`
+- **DER in binary.** A field `codec (Asn1.codec t)` of a `Codec.make` record
+  must sit under `nested ~size:e` (else `Codec.make` raises). `Everparse.project`
   emits it as `UINT8 f[:byte-size e]`, so 3D checks the framing: the `e`
   bytes are there and the record's other fields hold around them.
   `Asn1.project m c` is the module of `t`, so everparse-asn1 checks that the

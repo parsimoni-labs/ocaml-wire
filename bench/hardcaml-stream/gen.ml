@@ -33,9 +33,9 @@ let ports plan direction xs =
     xs
 
 let stack_circuit packing =
-  let plan = Wire_ocaml.Plan.v Packet_stack.codec in
+  let plan = Wire_ocaml.Plan.make Packet_stack.codec in
   let stream =
-    H.Stream.v ~packing ~capacity:128 ~max_length:65549
+    H.Stream.make ~packing ~capacity:128 ~max_length:65549
       ~clock:(S.input "clock" 1) ~reset:(S.input "reset" 1)
       ~valid:(S.input "input_valid" 1) ~data:(S.input "input_data" 512)
       ~keep:(S.input "input_keep" 64) ~last:(S.input "input_last" 1)

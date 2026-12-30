@@ -36,10 +36,10 @@ let applies_f t m =
    record, so a reduction's walks run its step in place there; flambda2
    inlines the closure. *)
 let test_reduce_in_place () =
-  let a = Wire.Field.v "a" Wire.uint8 in
-  let c = Wire.Codec.v "Byte" Fun.id Wire.Codec.[ a $ Fun.id ] in
+  let a = Wire.Field.make "a" Wire.uint8 in
+  let c = Wire.Codec.make "Byte" Fun.id Wire.Codec.[ a $ Fun.id ] in
   let total = Wire.Reduce.sum (Wire.Field.ref a) in
-  let m = Wire_gen.v ~reduces:[ Wire_gen.reduce ~name:"total" total ] c in
+  let m = Wire_gen.make ~reduces:[ Wire_gen.reduce ~name:"total" total ] c in
   Alcotest.(check bool) "OCaml applies no f" false (applies_f Target.ocaml m);
   Alcotest.(check bool) "OxCaml applies f" true (applies_f Target.oxcaml m)
 

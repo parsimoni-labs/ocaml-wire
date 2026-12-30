@@ -52,7 +52,7 @@ At the field level they take a fixed-size scalar or a sized payload:
 
   $ cat > probe.ml << 'EOF'
   > open Wire
-  > let f_present = Field.v "present" uint8
+  > let f_present = Field.make "present" uint8
   > let _ =
   >   Field.optional "Body"
   >     ~present:Expr.(Field.ref f_present <> int 0)

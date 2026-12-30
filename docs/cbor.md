@@ -20,7 +20,7 @@ as `ocaml-cbor/lib/codec.mli`.
 ## Concepts
 
 - A CBOR type `'a Cbor.t` describes the deterministic CBOR bytes of OCaml values `'a`, once, as a CDDL rule does.
-- A map record or an array record is a record. Its members are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Cbor.codec` gives its `Codec.t`.
+- A map record or an array record is a record. Its members are `Field.t` values bound with `Codec.( $ )`, as in `Codec.make`, and `Cbor.codec` gives its `Codec.t`.
 - `Codec.decode` and `Codec.encode` copy the whole value, and bad bytes are an `Error`. A well-formed but non-deterministic encoding is bad bytes. Its error is `Wire.Error.Encoding_rule`, naming the rule the bytes break ([Deterministic encoding](#deterministic-encoding-and-who-enforces-it)), as `"map keys out of order"`.
 - `View.check` runs the CBOR validator once, never raises, and answers the view. A member is read in place with `View.get`. Heads move every offset, so nothing is set in place.
 - A CBOR part nests in a binary or DER codec, and a binary part in CBOR, as a byte region that the other backend validates. A DER part in CBOR is refused ([Backend selection](#backend-selection)).
@@ -129,7 +129,7 @@ bytes it signs over are what `keep_bytes` keeps.
 The CBOR DSL is `Wire.Cbor`, in `wire` itself, for the reason `Wire.Asn1`
 is there ([docs/asn1.md](asn1.md#wireasn1-in-the-core-library)). A CBOR
 value is a field of a binary or DER record
-(`Field.v "msg" (nested ~size (codec (Cbor.codec t)))`), and a binary record
+(`Field.make "msg" (nested ~size (codec (Cbor.codec t)))`), and a binary record
 is the content of a CBOR byte string (`Cbor.containing`). The combinators
 must therefore produce the `typ`, `Field.t` and `Codec.t` that
 `Codec.decode`, `View` and the projections consume, and `typ` is abstract.
@@ -149,7 +149,7 @@ is `optional_elem` or `optional_mem`, after `Field.optional` and
 `Asn1.optional`, where ocaml-cbor writes `mem_opt`. `record` and `tuple` are
 the two record shapes ocaml-cbor names ("Records as text-keyed maps",
 `ocaml-cbor/lib/codec.mli:124`; `tuple2` to `tuple5`, `ocaml-cbor/lib/codec.mli:95-105`), taking fields as
-`Codec.v` does rather than a curried pipeline, so a view addresses each member
+`Codec.make` does rather than a curried pipeline, so a view addresses each member
 by its field. A CDDL map refuses a key no member matches, where ocaml-cbor
 skips it by default (`ocaml-cbor/lib/codec.mli:158`). The open case is
 therefore the member that keeps those entries, jsont's `keep_unknown`
@@ -218,8 +218,8 @@ A codec built by `Cbor` is a CBOR codec. Each codec projects to its own
 backend, and one of one kind nested in another is handed over as a byte
 region, as DER is ([docs/asn1.md](asn1.md#backend-selection)):
 
-- **CBOR in binary.** A field `codec (Cbor.codec t)` of a `Codec.v` record
-  sits under `nested ~size:e` (else `Codec.v` raises). `Everparse.project`
+- **CBOR in binary.** A field `codec (Cbor.codec t)` of a `Codec.make` record
+  sits under `nested ~size:e` (else `Codec.make` raises). `Everparse.project`
   emits it as `UINT8 f[:byte-size e]`, as it does DER, so 3D checks the
   framing. `Cbor.project` of the binary codec is the module of `t`, so
   evercddl checks the region. A `where true` between `nested` and the CBOR
@@ -416,8 +416,8 @@ The combinators raise `Invalid_argument`, each refusal unit-tested, on:
 - an `exclusive` with fewer than two members, or with a repeated key;
 - a `choice` with no case or a repeated case name, a `tuple` or `record` with
   a repeated member name or a field another combinator made;
-- a member of a `tuple` or `record` in a binary record (`Codec.v`), or given a
-  constraint or an action (`Field.v`), as for an ASN.1 component;
+- a member of a `tuple` or `record` in a binary record (`Codec.make`), or given a
+  constraint or an action (`Field.make`), as for an ASN.1 component;
 - a CBOR codec in a binary record outside `nested ~size` (with
   `Cbor.codec`);
 - a DER or a CBOR codec under `containing`, through `map` too (Backend

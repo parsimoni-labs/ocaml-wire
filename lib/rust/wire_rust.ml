@@ -15,10 +15,10 @@ let refuse_maps c = function
          cannot call"
         (Wire_gen.map_path m)
 
-(* What [Wire_gen.v] refuses, refused with the message of [Wire_ocaml.v],
+(* What [Wire_gen.make] refuses, refused with the message of [Wire_ocaml.make],
    named after this generator. *)
 let declare ?name ~folds ~reduces c =
-  match Wire_gen.v ?name ~folds ~reduces c with
+  match Wire_gen.make ?name ~folds ~reduces c with
   | m -> m
   | exception Invalid_argument msg ->
       let prefix = "Wire_gen:" in
@@ -29,7 +29,7 @@ let declare ?name ~folds ~reduces c =
               (String.length msg - String.length prefix))
       else invalid_arg msg
 
-let v ?name ?(folds = []) ?(reduces = []) ?(maps = []) codec =
+let make ?name ?(folds = []) ?(reduces = []) ?(maps = []) codec =
   refuse_maps codec maps;
   let gen = declare ?name ~folds ~reduces codec in
   (* Refused when declared, not when printed. *)

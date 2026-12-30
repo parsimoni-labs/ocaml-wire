@@ -7,12 +7,12 @@ let set = setter
 
 let test_view_get_uint () =
   let codec, cf_x, cf_y =
-    let f_x = Field.v "x" uint16be in
-    let f_y = Field.v "y" uint16be in
+    let f_x = Field.make "x" uint16be in
+    let f_y = Field.make "y" uint16be in
     let cf_x = Codec.(f_x $ fun (r : multi_record) -> r.x) in
     let cf_y = Codec.(f_y $ fun (r : multi_record) -> r.y) in
     let codec =
-      Codec.v "ViewUint" (fun a b -> { x = a; y = b }) [ cf_x; cf_y ]
+      Codec.make "ViewUint" (fun a b -> { x = a; y = b }) [ cf_x; cf_y ]
     in
     (codec, cf_x, cf_y)
   in
@@ -29,13 +29,13 @@ let test_view_get_uint () =
 let test_view_get_bool () =
   (* With the default [Msb_first], the flag declared first is bit 7. *)
   let codec, cf_flag =
-    let f_flag = Field.v "flag" (bit (bits ~width:1 U8)) in
+    let f_flag = Field.make "flag" (bit (bits ~width:1 U8)) in
     let cf_flag = Codec.(f_flag $ fst) in
     let codec =
       let open Codec in
-      v "ViewBool"
+      make "ViewBool"
         (fun flag code -> (flag, code))
-        [ cf_flag; Field.v "code" (bits ~width:7 U8) $ snd ]
+        [ cf_flag; Field.make "code" (bits ~width:7 U8) $ snd ]
     in
     (codec, cf_flag)
   in
@@ -47,17 +47,17 @@ let test_view_get_bool () =
 
 let test_view_set_uint () =
   let codec, cf_x, cf_y =
-    let f_x = Field.v "x" uint16be in
-    let f_y = Field.v "y" uint16be in
+    let f_x = Field.make "x" uint16be in
+    let f_y = Field.make "y" uint16be in
     let cf_x = Codec.(f_x $ fun (r : multi_record) -> r.x) in
     let cf_y = Codec.(f_y $ fun (r : multi_record) -> r.y) in
-    let codec = Codec.v "ViewSetUint" (fun x y -> { x; y }) [ cf_x; cf_y ] in
+    let codec = Codec.make "ViewSetUint" (fun x y -> { x; y }) [ cf_x; cf_y ] in
     (codec, cf_x, cf_y)
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x1234;
   Bytes.set_uint16_be buf 2 0x5678;
-  set codec cf_x buf 0 (UInt16.v 0xAAAA);
+  set codec cf_x buf 0 (UInt16.of_int 0xAAAA);
   Alcotest.(check int)
     "get x after set" 0xAAAA
     (UInt16.to_int ((reader codec cf_x) buf 0));
@@ -68,7 +68,7 @@ let test_view_set_uint () =
 let test_view_bounds_check () =
   let codec =
     let open Codec in
-    v "ViewBounds" (fun a -> a) [ (Field.v "a" uint32be $ fun a -> a) ]
+    make "ViewBounds" (fun a -> a) [ (Field.make "a" uint32be $ fun a -> a) ]
   in
   let buf = Bytes.create 2 in
   match Codec.decode codec buf ~off:0 with
@@ -78,9 +78,9 @@ let test_view_bounds_check () =
 
 let test_view_with_offset () =
   let codec, cf_a =
-    let f_a = Field.v "a" uint16be in
+    let f_a = Field.make "a" uint16be in
     let cf_a = Codec.(f_a $ fun a -> a) in
-    let codec = Codec.v "ViewOff" (fun a -> a) [ cf_a ] in
+    let codec = Codec.make "ViewOff" (fun a -> a) [ cf_a ] in
     (codec, cf_a)
   in
   let buf = Bytes.create 6 in
@@ -94,13 +94,13 @@ let test_view_with_offset () =
 let test_view_set_bool () =
   (* With the default [Msb_first], the flag declared first is bit 7. *)
   let codec, cf_flag =
-    let f_flag = Field.v "flag" (bit (bits ~width:1 U8)) in
+    let f_flag = Field.make "flag" (bit (bits ~width:1 U8)) in
     let cf_flag = Codec.(f_flag $ fst) in
     let codec =
       let open Codec in
-      v "ViewSetBool"
+      make "ViewSetBool"
         (fun flag code -> (flag, code))
-        [ cf_flag; Field.v "code" (bits ~width:7 U8) $ snd ]
+        [ cf_flag; Field.make "code" (bits ~width:7 U8) $ snd ]
     in
     (codec, cf_flag)
   in
@@ -121,21 +121,21 @@ let test_view_set_bool () =
 
 let test_view_shared_field_spec () =
   (* [x] is at offset 0 in [codec1] and at offset 2 in [codec2]. *)
-  let f1_x = Field.v "x" uint16be in
+  let f1_x = Field.make "x" uint16be in
   let cf1_x = Codec.(f1_x $ fun (x, _) -> x) in
   let codec1 =
     let open Codec in
-    v "Share1"
+    make "Share1"
       (fun x y -> (x, y))
-      [ cf1_x; (Field.v "y" uint16be $ fun (_, y) -> y) ]
+      [ cf1_x; (Field.make "y" uint16be $ fun (_, y) -> y) ]
   in
-  let f2_x = Field.v "x" uint16be in
+  let f2_x = Field.make "x" uint16be in
   let cf2_x = Codec.(f2_x $ fun (x, _) -> x) in
   let codec2 =
     let open Codec in
-    v "Share2"
+    make "Share2"
       (fun _pad x -> (x, UInt16.zero))
-      [ (Field.v "pad" uint16be $ fun _ -> UInt16.zero); cf2_x ]
+      [ (Field.make "pad" uint16be $ fun _ -> UInt16.zero); cf2_x ]
   in
   let buf1 = Bytes.create 4 in
   Bytes.set_uint16_be buf1 0 0xAAAA;
@@ -152,21 +152,21 @@ let test_view_shared_field_spec () =
 
 let test_view_shared_bitfield_spec () =
   (* [a] is the top 3 bits of [codec1] and the bottom 3 bits of [codec2]. *)
-  let f1_a = Field.v "a" (bits ~width:3 U8) in
+  let f1_a = Field.make "a" (bits ~width:3 U8) in
   let cf1_a = Codec.(f1_a $ fun (a, _) -> a) in
   let codec1 =
     let open Codec in
-    v "ShareBf1"
+    make "ShareBf1"
       (fun a b -> (a, b))
-      [ cf1_a; (Field.v "b" (bits ~width:5 U8) $ fun (_, b) -> b) ]
+      [ cf1_a; (Field.make "b" (bits ~width:5 U8) $ fun (_, b) -> b) ]
   in
-  let f2_a = Field.v "a" (bits ~width:3 U8) in
+  let f2_a = Field.make "a" (bits ~width:3 U8) in
   let cf2_a = Codec.(f2_a $ fun (a, _) -> a) in
   let codec2 =
     let open Codec in
-    v "ShareBf2"
+    make "ShareBf2"
       (fun _pad a -> (a, 0))
-      [ (Field.v "pad" (bits ~width:5 U8) $ fun _ -> 0); cf2_a ]
+      [ (Field.make "pad" (bits ~width:5 U8) $ fun _ -> 0); cf2_a ]
   in
   (* 0xE3 is 0b1110_0011. *)
   let buf = Bytes.create 1 in
@@ -176,21 +176,21 @@ let test_view_shared_bitfield_spec () =
 
 let test_view_shared_set_independent () =
   (* A set through one codec's field leaves the other codec's field alone. *)
-  let f1 = Field.v "v" (bits ~width:4 U8) in
+  let f1 = Field.make "v" (bits ~width:4 U8) in
   let cf1 = Codec.(f1 $ fun (v, _) -> v) in
   let codec1 =
     let open Codec in
-    v "SetShare1"
+    make "SetShare1"
       (fun v pad -> (v, pad))
-      [ cf1; (Field.v "pad" (bits ~width:4 U8) $ fun (_, p) -> p) ]
+      [ cf1; (Field.make "pad" (bits ~width:4 U8) $ fun (_, p) -> p) ]
   in
-  let f2 = Field.v "v" (bits ~width:4 U8) in
+  let f2 = Field.make "v" (bits ~width:4 U8) in
   let cf2 = Codec.(f2 $ fun (v, _) -> v) in
   let codec2 =
     let open Codec in
-    v "SetShare2"
+    make "SetShare2"
       (fun pad v -> (v, pad))
-      [ (Field.v "pad" (bits ~width:4 U8) $ fun (_, p) -> p); cf2 ]
+      [ (Field.make "pad" (bits ~width:4 U8) $ fun (_, p) -> p); cf2 ]
   in
   let buf = Bytes.create 1 in
   set codec1 cf1 buf 0 0xA;
@@ -203,13 +203,13 @@ let test_view_shared_set_independent () =
 (* byte_slice tests *)
 
 let test_view_byte_slice_get () =
-  let f_payload = Field.v "payload" (byte_slice ~size:(int 4)) in
+  let f_payload = Field.make "payload" (byte_slice ~size:(int 4)) in
   let cf_payload = Codec.(f_payload $ fun (_, p) -> p) in
   let codec =
     let open Codec in
-    v "SliceRec"
+    make "SliceRec"
       (fun hdr payload -> (hdr, payload))
-      [ (Field.v "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
+      [ (Field.make "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
   in
   let buf = Bytes.create 6 in
   Bytes.set_uint16_be buf 0 0xABCD;
@@ -231,11 +231,11 @@ let test_view_byte_slice_get () =
 let test_view_byte_slice_decode () =
   let codec =
     let open Codec in
-    v "SliceDec"
+    make "SliceDec"
       (fun tag payload -> (tag, payload))
       [
-        (Field.v "tag" uint8 $ fun (t, _) -> t);
-        (Field.v "data" (byte_slice ~size:(int 3)) $ fun (_, p) -> p);
+        (Field.make "tag" uint8 $ fun (t, _) -> t);
+        (Field.make "data" (byte_slice ~size:(int 3)) $ fun (_, p) -> p);
       ]
   in
   let buf = Bytes.create 4 in
@@ -252,16 +252,16 @@ let test_view_byte_slice_decode () =
     (Bytes.get_uint8 (Bs.bytes payload) (Bs.first payload))
 
 let test_view_byte_slice_nested () =
-  let f_val = Field.v "val" uint16be in
+  let f_val = Field.make "val" uint16be in
   let cf_val = Codec.(f_val $ fun v -> v) in
-  let inner_codec = Codec.v "Inner" (fun v -> v) [ cf_val ] in
-  let f_payload = Field.v "payload" (byte_slice ~size:(int 2)) in
+  let inner_codec = Codec.make "Inner" (fun v -> v) [ cf_val ] in
+  let f_payload = Field.make "payload" (byte_slice ~size:(int 2)) in
   let cf_payload = Codec.(f_payload $ fun (_, p) -> p) in
   let outer_codec =
     let open Codec in
-    v "Outer"
+    make "Outer"
       (fun hdr payload -> (hdr, payload))
-      [ (Field.v "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
+      [ (Field.make "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x0001;
@@ -274,11 +274,11 @@ let test_view_byte_slice_nested () =
 (* Reads and writes at an offset, through layers of slices *)
 
 let test_raw_get_uint () =
-  let f_a = Field.v "a" uint16be in
-  let f_b = Field.v "b" uint8 in
+  let f_a = Field.make "a" uint16be in
+  let f_b = Field.make "b" uint8 in
   let cf_a = Codec.(f_a $ fun (a, _) -> a) in
   let cf_b = Codec.(f_b $ fun (_, b) -> b) in
-  let codec = Codec.v "RawU" (fun a b -> (a, b)) [ cf_a; cf_b ] in
+  let codec = Codec.make "RawU" (fun a b -> (a, b)) [ cf_a; cf_b ] in
   let buf = Bytes.create 3 in
   Bytes.set_uint16_be buf 0 0x1234;
   Bytes.set_uint8 buf 2 0xFF;
@@ -289,35 +289,35 @@ let test_raw_get_uint () =
 
 let test_raw_get_bitfield () =
   (* With the default [Msb_first], [hi], declared first, is the top nibble. *)
-  let f_hi = Field.v "hi" (bits ~width:4 U8) in
-  let f_lo = Field.v "lo" (bits ~width:4 U8) in
+  let f_hi = Field.make "hi" (bits ~width:4 U8) in
+  let f_lo = Field.make "lo" (bits ~width:4 U8) in
   let cf_hi = Codec.(f_hi $ fun (h, _) -> h) in
   let cf_lo = Codec.(f_lo $ fun (_, l) -> l) in
-  let codec = Codec.v "RawBF" (fun hi lo -> (hi, lo)) [ cf_hi; cf_lo ] in
+  let codec = Codec.make "RawBF" (fun hi lo -> (hi, lo)) [ cf_hi; cf_lo ] in
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0xA7;
   Alcotest.(check int) "get hi" 0xA ((reader codec cf_hi) buf 0);
   Alcotest.(check int) "get lo" 0x7 ((reader codec cf_lo) buf 0)
 
 let test_raw_set_uint () =
-  let f_a = Field.v "a" uint16be in
-  let f_b = Field.v "b" uint8 in
+  let f_a = Field.make "a" uint16be in
+  let f_b = Field.make "b" uint8 in
   let cf_a = Codec.(f_a $ fun (a, _) -> a) in
   let cf_b = Codec.(f_b $ fun (_, b) -> b) in
-  let codec = Codec.v "RawSU" (fun a b -> (a, b)) [ cf_a; cf_b ] in
+  let codec = Codec.make "RawSU" (fun a b -> (a, b)) [ cf_a; cf_b ] in
   let buf = Bytes.create 3 in
   Bytes.fill buf 0 3 '\x00';
-  set codec cf_a buf 0 (UInt16.v 0xABCD);
-  set codec cf_b buf 0 (UInt8.v 0x42);
+  set codec cf_a buf 0 (UInt16.of_int 0xABCD);
+  set codec cf_b buf 0 (UInt8.of_int 0x42);
   Alcotest.(check int) "set a" 0xABCD (Bytes.get_uint16_be buf 0);
   Alcotest.(check int) "set b" 0x42 (Bytes.get_uint8 buf 2)
 
 let test_raw_set_bitfield () =
-  let f_hi = Field.v "hi" (bits ~width:4 U8) in
-  let f_lo = Field.v "lo" (bits ~width:4 U8) in
+  let f_hi = Field.make "hi" (bits ~width:4 U8) in
+  let f_lo = Field.make "lo" (bits ~width:4 U8) in
   let cf_hi = Codec.(f_hi $ fun (h, _) -> h) in
   let cf_lo = Codec.(f_lo $ fun (_, l) -> l) in
-  let codec = Codec.v "RawSBF" (fun hi lo -> (hi, lo)) [ cf_hi; cf_lo ] in
+  let codec = Codec.make "RawSBF" (fun hi lo -> (hi, lo)) [ cf_hi; cf_lo ] in
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0x00;
   set codec cf_hi buf 0 0xC;
@@ -325,16 +325,16 @@ let test_raw_set_bitfield () =
   Alcotest.(check int) "set bf byte" 0xC3 (Bytes.get_uint8 buf 0)
 
 let test_raw_sub_nested () =
-  let f_val = Field.v "val" uint16be in
+  let f_val = Field.make "val" uint16be in
   let cf_val = Codec.(f_val $ fun v -> v) in
-  let inner_codec = Codec.v "Inner" (fun v -> v) [ cf_val ] in
-  let f_payload = Field.v "payload" (byte_slice ~size:(int 2)) in
+  let inner_codec = Codec.make "Inner" (fun v -> v) [ cf_val ] in
+  let f_payload = Field.make "payload" (byte_slice ~size:(int 2)) in
   let cf_payload = Codec.(f_payload $ fun (_, p) -> p) in
   let outer_codec =
     let open Codec in
-    v "Outer"
+    make "Outer"
       (fun hdr payload -> (hdr, payload))
-      [ (Field.v "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
+      [ (Field.make "hdr" uint16be $ fun (h, _) -> h); cf_payload ]
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x0001;
@@ -345,24 +345,24 @@ let test_raw_sub_nested () =
   Alcotest.(check int) "inner val via sub+get" 0x5678 (UInt16.to_int inner_val)
 
 let test_raw_sub_three_layers () =
-  let f_x = Field.v "x" uint8 in
+  let f_x = Field.make "x" uint8 in
   let cf_x = Codec.(f_x $ fun x -> x) in
-  let inner = Codec.v "L3" (fun x -> x) [ cf_x ] in
-  let f_mid_payload = Field.v "data" (byte_slice ~size:(int 1)) in
+  let inner = Codec.make "L3" (fun x -> x) [ cf_x ] in
+  let f_mid_payload = Field.make "data" (byte_slice ~size:(int 1)) in
   let cf_mid_payload = Codec.(f_mid_payload $ fun (_, p) -> p) in
   let mid =
     let open Codec in
-    v "L2"
+    make "L2"
       (fun tag payload -> (tag, payload))
-      [ (Field.v "tag" uint8 $ fun (t, _) -> t); cf_mid_payload ]
+      [ (Field.make "tag" uint8 $ fun (t, _) -> t); cf_mid_payload ]
   in
-  let f_body = Field.v "body" (byte_slice ~size:(int 2)) in
+  let f_body = Field.make "body" (byte_slice ~size:(int 2)) in
   let cf_body = Codec.(f_body $ fun (_, b) -> b) in
   let outer =
     let open Codec in
-    v "L1"
+    make "L1"
       (fun hdr body -> (hdr, body))
-      [ (Field.v "hdr" uint16be $ fun (h, _) -> h); cf_body ]
+      [ (Field.make "hdr" uint16be $ fun (h, _) -> h); cf_body ]
   in
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0xAAAA;
@@ -376,9 +376,9 @@ let test_raw_sub_three_layers () =
   Alcotest.(check int) "3-layer get" 0xCC (UInt8.to_int x)
 
 let test_raw_with_offset () =
-  let f_v = Field.v "v" uint32be in
+  let f_v = Field.make "v" uint32be in
   let cf_v = Codec.(f_v $ fun v -> v) in
-  let codec = Codec.v "RawOff" (fun v -> v) [ cf_v ] in
+  let codec = Codec.make "RawOff" (fun v -> v) [ cf_v ] in
   let buf = Bytes.create 20 in
   Bytes.fill buf 0 20 '\x00';
   set codec cf_v buf 10 (Wire.Private.UInt32.of_int32 0xDEADBEEFl);
@@ -390,17 +390,19 @@ let test_raw_with_offset () =
 
 type hdr = { kind : int; len : UInt16.t }
 
-let f_kind = Field.v "kind" ~where:(fun k -> Expr.(Field.ref k <= int 3)) uint8
-let hdr_kind = Codec.(f_kind $ fun h -> UInt8.v h.kind)
-let f_len = Field.v "len" uint16be
+let f_kind =
+  Field.make "kind" ~where:(fun k -> Expr.(Field.ref k <= int 3)) uint8
+
+let hdr_kind = Codec.(f_kind $ fun h -> UInt8.of_int h.kind)
+let f_len = Field.make "len" uint16be
 let hdr_len = Codec.(f_len $ fun h -> h.len)
 
 let hdr =
-  Codec.v "Hdr"
+  Codec.make "Hdr"
     (fun kind len -> { kind = UInt8.to_int kind; len })
     Codec.[ hdr_kind; hdr_len ]
 
-let lookalike_len = Codec.(Field.v "len" uint16be $ fun h -> h.len)
+let lookalike_len = Codec.(Field.make "len" uint16be $ fun h -> h.len)
 let check_at ?len c buf off = Result.is_ok (View.check ?len c buf ~off)
 let validates c buf off = check_at c buf off
 
@@ -444,16 +446,16 @@ let test_check_window () =
    alone, as [View.check] checks a copy of the window. *)
 type tlv = { tag : UInt8.t; size : UInt8.t; body : string }
 
-let f_tlv_size = Field.v "size" uint8
+let f_tlv_size = Field.make "size" uint8
 
 let tlv =
-  Codec.v "Tlv"
+  Codec.make "Tlv"
     (fun tag size body -> { tag; size; body })
     Codec.
       [
-        (Field.v "tag" uint8 $ fun t -> t.tag);
+        (Field.make "tag" uint8 $ fun t -> t.tag);
         (f_tlv_size $ fun t -> t.size);
-        ( Field.v "body" (byte_array ~size:(Field.ref f_tlv_size)) $ fun t ->
+        ( Field.make "body" (byte_array ~size:(Field.ref f_tlv_size)) $ fun t ->
           t.body );
       ]
 
@@ -510,7 +512,7 @@ let test_field_of_another_codec () =
   (match View.get v lookalike_len with
   | _ -> Alcotest.fail "a read of a field of another codec"
   | exception Invalid_argument _ -> ());
-  match View.set v lookalike_len (UInt16.v 1) with
+  match View.set v lookalike_len (UInt16.of_int 1) with
   | _ -> Alcotest.fail "a write of a field of another codec"
   | exception Invalid_argument _ -> ()
 
@@ -519,11 +521,11 @@ let test_field_of_another_codec () =
 let test_field_same_record_type () =
   let far_len = Codec.(f_len $ fun h -> h.len) in
   let far =
-    Codec.v "Far"
+    Codec.make "Far"
       (fun _ len -> { kind = 0; len })
       Codec.
         [
-          ( Field.v "pad" (byte_array ~size:(int 8)) $ fun _ ->
+          ( Field.make "pad" (byte_array ~size:(int 8)) $ fun _ ->
             String.make 8 '\000' );
           far_len;
         ]
@@ -532,16 +534,16 @@ let test_field_same_record_type () =
   let buf = Bytes.of_string "\x01\x00\x0c" in
   let v = decode_ok (View.check hdr buf ~off:0) in
   Alcotest.(check int) "read" 0x0c (UInt16.to_int (View.get v far_len));
-  decode_ok (View.set v far_len (UInt16.v 0x1234));
+  decode_ok (View.set v far_len (UInt16.of_int 0x1234));
   Alcotest.(check string) "written" "\x01\x12\x34" (Bytes.to_string buf)
 
 let test_set_refuses () =
   let buf = Bytes.of_string "\x12" in
-  let nibble = Codec.(Field.v "n" (bits ~width:4 U8) $ fst) in
+  let nibble = Codec.(Field.make "n" (bits ~width:4 U8) $ fst) in
   let c =
-    Codec.v "Nibbles"
+    Codec.make "Nibbles"
       (fun n m -> (n, m))
-      Codec.[ nibble; Field.v "m" (bits ~width:4 U8) $ snd ]
+      Codec.[ nibble; Field.make "m" (bits ~width:4 U8) $ snd ]
   in
   let v = decode_ok (View.check c buf ~off:0) in
   (match View.set v nibble 0x1F with
@@ -552,29 +554,29 @@ let test_set_refuses () =
 (* A field after one of variable size reads and writes where the record
    places it. *)
 let test_read_after_variable () =
-  let trailer = Codec.(Field.v "trailer" uint8 $ snd) in
+  let trailer = Codec.(Field.make "trailer" uint8 $ snd) in
   let c =
-    Codec.v "AfterVar"
+    Codec.make "AfterVar"
       (fun t trailer -> (t, trailer))
-      Codec.[ Field.v "tlv" (codec tlv) $ fst; trailer ]
+      Codec.[ Field.make "tlv" (codec tlv) $ fst; trailer ]
   in
   let buf = Bytes.of_string "\x07\x03abc\x2a" in
   let v = decode_ok (View.check c buf ~off:0) in
   Alcotest.(check int) "trailer" 0x2a (UInt8.to_int (View.get v trailer));
-  decode_ok (View.set v trailer (UInt8.v 1));
+  decode_ok (View.set v trailer (UInt8.of_int 1));
   Alcotest.(check string) "written" "\x07\x03abc\x01" (Bytes.to_string buf)
 
 let test_read_map () =
   let colour =
     Codec.(
-      Field.v "colour"
+      Field.make "colour"
         (variants "Colour" [ ("red", `Red); ("blue", `Blue) ] uint8)
       $ fst)
   in
   let c =
-    Codec.v "Colours"
+    Codec.make "Colours"
       (fun c n -> (c, n))
-      Codec.[ colour; Field.v "n" uint8 $ snd ]
+      Codec.[ colour; Field.make "n" uint8 $ snd ]
   in
   let v = decode_ok (View.check c (Bytes.of_string "\x01\x05") ~off:0) in
   Alcotest.(check bool) "blue" true (View.get v colour = `Blue)
@@ -583,7 +585,7 @@ let test_read_map () =
 
 type gated = { gate : UInt8.t; inner : inner option; after : UInt8.t }
 
-let f_gate = Field.v "gate" uint8
+let f_gate = Field.make "gate" uint8
 
 let gated_inner =
   Codec.(
@@ -593,13 +595,13 @@ let gated_inner =
     $ fun g -> g.inner)
 
 let gated =
-  Codec.v "Gated"
+  Codec.make "Gated"
     (fun gate inner after -> { gate; inner; after })
     Codec.
       [
         (f_gate $ fun g -> g.gate);
         gated_inner;
-        (Field.v "after" uint8 $ fun g -> g.after);
+        (Field.make "after" uint8 $ fun g -> g.after);
       ]
 
 let inner_value = Codec.(f_inner_value $ fun (i : inner) -> i.value)
@@ -620,7 +622,7 @@ let test_layer_sub () =
   Alcotest.(check bool) "absent" true (Option.is_none (sub absent))
 
 let test_layer_refused () =
-  match Codec.layer Codec.(Field.v "n" uint8 $ Fun.id) with
+  match Codec.layer Codec.(Field.make "n" uint8 $ Fun.id) with
   | _ -> Alcotest.fail "a layer of a byte"
   | exception Invalid_argument _ -> ()
 
@@ -658,11 +660,11 @@ let test_fold_back_to_back () =
    back to back, read as [decode] decodes them, the last record's too, whose
    8-byte word runs past the buffer. *)
 let flags_b =
-  Codec.(Field.v "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _) -> b)
+  Codec.(Field.make "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _) -> b)
 
 let flags_c =
   Codec.(
-    Field.v "c"
+    Field.make "c"
       (map
          ~decode:(fun x -> x * 2)
          ~encode:(fun x -> x lsr 1)
@@ -670,11 +672,11 @@ let flags_c =
     $ fun (_, _, c) -> c)
 
 let flags =
-  Codec.v "Flags"
+  Codec.make "Flags"
     (fun a b c -> (a, b, c))
     Codec.
       [
-        (Field.v "a" (bits ~width:4 U32be) $ fun (a, _, _) -> a);
+        (Field.make "a" (bits ~width:4 U32be) $ fun (a, _, _) -> a);
         flags_b;
         flags_c;
       ]
@@ -902,13 +904,13 @@ let test_read_32 () =
   let fields =
     Codec.
       [
-        (Field.v "a" uint32be $ fun (a, _, _, _) -> a);
-        (Field.v "b" uint32 $ fun (_, b, _, _) -> b);
-        (Field.v "c" int32be $ fun (_, _, c, _) -> c);
-        (Field.v "d" int32 $ fun (_, _, _, d) -> d);
+        (Field.make "a" uint32be $ fun (a, _, _, _) -> a);
+        (Field.make "b" uint32 $ fun (_, b, _, _) -> b);
+        (Field.make "c" int32be $ fun (_, _, c, _) -> c);
+        (Field.make "d" int32 $ fun (_, _, _, d) -> d);
       ]
   in
-  let c = Codec.v "Thirty2" (fun a b c d -> (a, b, c, d)) fields in
+  let c = Codec.make "Thirty2" (fun a b c d -> (a, b, c, d)) fields in
   let a, b, cc, d = match fields with [ a; b; c; d ] -> (a, b, c, d) in
   let buf =
     Bytes.of_string
@@ -926,13 +928,13 @@ let test_read_32 () =
    what decode answers, the record at the end of the buffer included. *)
 let test_read_small_frame () =
   let open Codec in
-  let a = Field.v "a" (bits ~width:3 U32be) $ fun (a, _, _) -> a in
-  let b = Field.v "b" (bits ~width:29 U32be) $ fun (_, b, _) -> b in
-  let c = Field.v "c" uint16be $ fun (_, _, c) -> c in
-  let codec = v "Small" (fun a b c -> (a, b, c)) [ a; b; c ] in
+  let a = Field.make "a" (bits ~width:3 U32be) $ fun (a, _, _) -> a in
+  let b = Field.make "b" (bits ~width:29 U32be) $ fun (_, b, _) -> b in
+  let c = Field.make "c" uint16be $ fun (_, _, c) -> c in
+  let codec = make "Small" (fun a b c -> (a, b, c)) [ a; b; c ] in
   let n = 3 in
   let buf = Bytes.make (6 * n) '\x00' in
-  let value i = (i + 5, 0x1234567 + i, UInt16.v (0xFEDC - i)) in
+  let value i = (i + 5, 0x1234567 + i, UInt16.of_int (0xFEDC - i)) in
   for i = 0 to n - 1 do
     Codec.encode codec (value i) buf ~off:(6 * i)
   done;

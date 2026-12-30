@@ -60,11 +60,11 @@ let bit_value width =
   Alcobar.map Alcobar.[ Alcobar.int ] (fun n -> n land bit_mask width)
 
 let bitpack3 name ~base ~bit_order (w_a, w_b, w_c) =
-  let f_a = Wire.Field.v "a" (Wire.bits ~bit_order ~width:w_a base) in
-  let f_b = Wire.Field.v "b" (Wire.bits ~bit_order ~width:w_b base) in
-  let f_c = Wire.Field.v "c" (Wire.bits ~bit_order ~width:w_c base) in
+  let f_a = Wire.Field.make "a" (Wire.bits ~bit_order ~width:w_a base) in
+  let f_b = Wire.Field.make "b" (Wire.bits ~bit_order ~width:w_b base) in
+  let f_c = Wire.Field.make "c" (Wire.bits ~bit_order ~width:w_c base) in
   let codec =
-    Wire.Codec.v name
+    Wire.Codec.make name
       (fun a b c -> (a, b, c))
       Wire.Codec.
         [
@@ -96,10 +96,10 @@ let bitpack3 name ~base ~bit_order (w_a, w_b, w_c) =
   }
 
 let bitpack2_spill name ~base ~bit_order (w_a, w_b) =
-  let f_a = Wire.Field.v "a" (Wire.bits ~bit_order ~width:w_a base) in
-  let f_b = Wire.Field.v "b" (Wire.bits ~bit_order ~width:w_b base) in
+  let f_a = Wire.Field.make "a" (Wire.bits ~bit_order ~width:w_a base) in
+  let f_b = Wire.Field.make "b" (Wire.bits ~bit_order ~width:w_b base) in
   let codec =
-    Wire.Codec.v name (fun a b -> (a, b)) Wire.Codec.[ f_a $ fst; f_b $ snd ]
+    Wire.Codec.make name (fun a b -> (a, b)) Wire.Codec.[ f_a $ fst; f_b $ snd ]
   in
   let total = bitfield_total base in
   let one width value =
@@ -124,13 +124,13 @@ let bitpack2_spill name ~base ~bit_order (w_a, w_b) =
 
 let bitpack_split_orders =
   let f_x =
-    Wire.Field.v "x" (Wire.bits ~bit_order:Wire.Msb_first ~width:4 Wire.U8)
+    Wire.Field.make "x" (Wire.bits ~bit_order:Wire.Msb_first ~width:4 Wire.U8)
   in
   let f_y =
-    Wire.Field.v "y" (Wire.bits ~bit_order:Wire.Lsb_first ~width:4 Wire.U8)
+    Wire.Field.make "y" (Wire.bits ~bit_order:Wire.Lsb_first ~width:4 Wire.U8)
   in
   let codec =
-    Wire.Codec.v "_bitpack_split_orders"
+    Wire.Codec.make "_bitpack_split_orders"
       (fun x y -> (x, y))
       Wire.Codec.[ f_x $ fst; f_y $ snd ]
   in
@@ -233,16 +233,16 @@ let repeat_seq ?(name = "_rep_seq") ~bytes inner =
 let param_input =
   let limit = Wire.Param.input "limit" Wire.uint8 in
   let f_v =
-    Wire.Field.v "v" Wire.uint8 ~where:(fun v ->
+    Wire.Field.make "v" Wire.uint8 ~where:(fun v ->
         Wire.Expr.(Wire.Field.ref v <= Wire.Param.expr limit))
   in
   let codec =
-    Wire.Codec.v "_param_in" (fun v -> v) Wire.Codec.[ (f_v $ fun v -> v) ]
+    Wire.Codec.make "_param_in" (fun v -> v) Wire.Codec.[ (f_v $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let strategy =
     {
-      positive = (fun env -> Wire.Param.bind limit (Wire.UInt8.v 100) env);
+      positive = (fun env -> Wire.Param.bind limit (Wire.UInt8.of_int 100) env);
       fuzz =
         Alcobar.map
           Alcobar.[ u8_value_gen ]
@@ -255,7 +255,7 @@ let param_input =
       (fun v ->
         let buf = Bytes.create 1 in
         Bytes.set_uint8 buf 0 v;
-        (Wire.UInt8.v v, buf))
+        (Wire.UInt8.of_int v, buf))
   in
   {
     codec;
@@ -275,13 +275,15 @@ let u8_positive =
     (fun v ->
       let buf = Bytes.create 1 in
       Bytes.set_uint8 buf 0 v;
-      (Wire.UInt8.v v, buf))
+      (Wire.UInt8.of_int v, buf))
 
 (* A single-uint8 codec whose field carries [action], with an env strategy
    that rebuilds the (param-free) env on demand. *)
 let action_codec name action =
-  let f = Wire.Field.v "v" ~action Wire.uint8 in
-  let codec = Wire.Codec.v name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ] in
+  let f = Wire.Field.make "v" ~action Wire.uint8 in
+  let codec =
+    Wire.Codec.make name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+  in
   (* Output params only: nothing to bind, so the binder is the identity. *)
   {
     codec;
@@ -299,7 +301,7 @@ let action_codec name action =
    exercising Action.assign, return_bool, abort, if_, var, on_act. *)
 let action =
   let out = Wire.Param.output "out" Wire.uint8 in
-  let f_v = Wire.Field.v "v" Wire.uint8 in
+  let f_v = Wire.Field.make "v" Wire.uint8 in
   action_codec "_action"
     (Wire.Action.on_success
        [
@@ -313,12 +315,12 @@ let action =
    {!reject_cases}. *)
 let action_abort =
   let f =
-    Wire.Field.v "v"
+    Wire.Field.make "v"
       ~action:(Wire.Action.on_success [ Wire.Action.abort ])
       Wire.uint8
   in
   let codec =
-    Wire.Codec.v "_abort" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.make "_abort" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   {
@@ -338,7 +340,7 @@ let action_abort =
    [on_success]. *)
 let action_on_act =
   let out = Wire.Param.output "out" Wire.uint8 in
-  let f_v = Wire.Field.v "v" Wire.uint8 in
+  let f_v = Wire.Field.make "v" Wire.uint8 in
   action_codec "_action_on_act"
     (Wire.Action.on_act
        [
@@ -349,9 +351,9 @@ let action_on_act =
 (* Single-float codec whose field carries [~where:is_nan]. Positives are
    NaN bit patterns; non-NaN bytes are rejected. *)
 let nan_float64 =
-  let f = Wire.Field.v "v" ~where:Wire.is_nan Wire.float64 in
+  let f = Wire.Field.make "v" ~where:Wire.is_nan Wire.float64 in
   let codec =
-    Wire.Codec.v "_nan" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.make "_nan" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let nan_bit_patterns =
@@ -394,9 +396,9 @@ let nan_float64 =
 (* Single-field float codec whose field carries [~where:is_finite]. Adversarial
    bytes include NaN and infinity bit patterns. *)
 let finite_float64 =
-  let f = Wire.Field.v "v" ~where:Wire.is_finite Wire.float64 in
+  let f = Wire.Field.make "v" ~where:Wire.is_finite Wire.float64 in
   let codec =
-    Wire.Codec.v "_finite" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.make "_finite" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let positive =
@@ -470,13 +472,13 @@ let build_expr_ops_pred a b =
     || bool true)
 
 let expr_ops =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
+  let f_a = Wire.Field.make "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+    Wire.Field.make "b" Wire.uint8 ~where:(fun b ->
         build_expr_ops_pred (Wire.Field.ref f_a) (Wire.Field.ref b))
   in
   let codec =
-    Wire.Codec.v "_expr_ops"
+    Wire.Codec.make "_expr_ops"
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -490,7 +492,7 @@ let expr_ops =
         let buf = Bytes.create 2 in
         Bytes.set_uint8 buf 0 a;
         Bytes.set_uint8 buf 1 b;
-        ((Wire.UInt8.v a, Wire.UInt8.v b), buf))
+        ((Wire.UInt8.of_int a, Wire.UInt8.of_int b), buf))
   in
   let adversarial =
     Alcobar.choose
@@ -523,10 +525,10 @@ let expr_ops =
    bound [Param.input "total"]. *)
 let rest_bytes =
   let total = Wire.Param.input "total" Wire.uint16be in
-  let f_hdr = Wire.Field.v "hdr" Wire.uint8 in
-  let f_tail = Wire.Field.v "tail" (Wire.rest_bytes total) in
+  let f_hdr = Wire.Field.make "hdr" Wire.uint8 in
+  let f_tail = Wire.Field.make "tail" (Wire.rest_bytes total) in
   let codec =
-    Wire.Codec.v "_rest"
+    Wire.Codec.make "_rest"
       (fun h t -> (h, t))
       Wire.Codec.[ (f_hdr $ fun (h, _) -> h); (f_tail $ fun (_, t) -> t) ]
   in
@@ -535,11 +537,12 @@ let rest_bytes =
   let strategy =
     {
       positive =
-        (fun env -> Wire.Param.bind total (Wire.UInt16.v (1 + tail_len)) env);
+        (fun env ->
+          Wire.Param.bind total (Wire.UInt16.of_int (1 + tail_len)) env);
       fuzz =
         Alcobar.map
           Alcobar.[ Alcobar.uint16 ]
-          (fun n env -> Wire.Param.bind total (Wire.UInt16.v n) env);
+          (fun n env -> Wire.Param.bind total (Wire.UInt16.of_int n) env);
     }
   in
   let positive =
@@ -549,7 +552,7 @@ let rest_bytes =
         let buf = Bytes.create (1 + tail_len) in
         Bytes.set_uint8 buf 0 h;
         Bytes.blit_string tail 0 buf 1 tail_len;
-        ((Wire.UInt8.v h, tail), buf))
+        ((Wire.UInt8.of_int h, tail), buf))
   in
   {
     codec;
@@ -569,9 +572,9 @@ let rest_bytes =
    decode. *)
 let param_size =
   let n = Wire.Param.input "n" Wire.uint8 in
-  let f = Wire.Field.v "data" (Wire.byte_array ~size:(Wire.Param.expr n)) in
+  let f = Wire.Field.make "data" (Wire.byte_array ~size:(Wire.Param.expr n)) in
   let codec =
-    Wire.Codec.v "_param_size" (fun d -> d) Wire.Codec.[ (f $ fun d -> d) ]
+    Wire.Codec.make "_param_size" (fun d -> d) Wire.Codec.[ (f $ fun d -> d) ]
   in
   let typ = Wire.codec codec in
   let data_len = 4 in
@@ -605,9 +608,9 @@ let param_size =
    payload width, with 0 meaning a fixed fallback (the documented "0 means N"
    shape). Exercises the ternary on the decode size path. *)
 let if_then_else =
-  let f_len = Wire.Field.v "len" Wire.uint8 in
+  let f_len = Wire.Field.make "len" Wire.uint8 in
   let f_data =
-    Wire.Field.v "data"
+    Wire.Field.make "data"
       (Wire.byte_array
          ~size:
            Wire.Expr.(
@@ -616,7 +619,7 @@ let if_then_else =
                (Wire.int 3) (Wire.Field.ref f_len)))
   in
   let codec =
-    Wire.Codec.v "_ite"
+    Wire.Codec.make "_ite"
       (fun len data -> (len, data))
       Wire.Codec.[ f_len $ fst; f_data $ snd ]
   in
@@ -630,7 +633,7 @@ let if_then_else =
             let buf = Bytes.create (1 + sz) in
             Bytes.set_uint8 buf 0 len;
             Bytes.blit_string b 0 buf 1 sz;
-            ((Wire.UInt8.v len, b), buf)))
+            ((Wire.UInt8.of_int len, b), buf)))
   in
   {
     codec;
@@ -649,14 +652,14 @@ let if_then_else =
    fixed prefix, so it is 2 here (both fields) wherever it is read, not the
    offset of the field reading it. *)
 let sizeof =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
+  let f_a = Wire.Field.make "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~where:(fun _ ->
+    Wire.Field.make "b" Wire.uint8 ~where:(fun _ ->
         Wire.Expr.(
           Wire.sizeof_this = Wire.int 2 && Wire.sizeof Wire.uint8 = Wire.int 1))
   in
   let codec =
-    Wire.Codec.v "_sizeof"
+    Wire.Codec.make "_sizeof"
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -668,7 +671,7 @@ let sizeof =
         let buf = Bytes.create 2 in
         Bytes.set_uint8 buf 0 a;
         Bytes.set_uint8 buf 1 b;
-        ((Wire.UInt8.v a, Wire.UInt8.v b), buf))
+        ((Wire.UInt8.of_int a, Wire.UInt8.of_int b), buf))
   in
   {
     codec;
@@ -685,10 +688,10 @@ let sizeof =
 (* A uint8 [gate] field followed by a [mk_payload]-built payload field that
    reads the gate (the shared shape behind the dynamic optional leaves). *)
 let gate_codec name mk_payload positive =
-  let f_gate = Wire.Field.v "gate" Wire.uint8 in
+  let f_gate = Wire.Field.make "gate" Wire.uint8 in
   let f_payload = mk_payload f_gate in
   let codec =
-    Wire.Codec.v name
+    Wire.Codec.make name
       (fun gate payload -> (gate, payload))
       Wire.Codec.[ (f_gate $ fun (g, _) -> g); (f_payload $ fun (_, p) -> p) ]
   in
@@ -718,7 +721,7 @@ let gate_positive ~present_value ~absent =
   Alcobar.map
     Alcobar.[ Alcobar.bool; Alcobar.uint16 ]
     (fun present v ->
-      if present then (present_value (Wire.UInt16.v v), gate_on_bytes v)
+      if present then (present_value (Wire.UInt16.of_int v), gate_on_bytes v)
       else absent ())
 
 (* Dynamic-gate optional: a uint8 [gate] field controls whether a uint16be
@@ -728,7 +731,7 @@ let optional_dynamic =
     (fun g ->
       Wire.Field.optional "payload" ~present:(gate_present g) Wire.uint16be)
     (gate_positive
-       ~present_value:(fun v -> (Wire.UInt8.v 1, Some v))
+       ~present_value:(fun v -> (Wire.UInt8.of_int 1, Some v))
        ~absent:(fun () -> ((Wire.UInt8.zero, None), bytes_of_octets [ 0 ])))
 
 (* Dynamic-gate optional_or: same shape, with a default value used when
@@ -737,14 +740,15 @@ let optional_or_dynamic =
   gate_codec "_opt_or_dyn"
     (fun g ->
       Wire.Field.optional_or "payload" ~present:(gate_present g)
-        ~default:(Wire.UInt16.v 0xCAFE) Wire.uint16be)
+        ~default:(Wire.UInt16.of_int 0xCAFE)
+        Wire.uint16be)
     (gate_positive
-       ~present_value:(fun v -> (Wire.UInt8.v 1, v))
+       ~present_value:(fun v -> (Wire.UInt8.of_int 1, v))
        ~absent:(fun () ->
          let buf = Bytes.create 3 in
          Bytes.set_uint8 buf 0 0;
          Bytes.set_uint16_be buf 1 0xCAFE;
-         ((Wire.UInt8.zero, Wire.UInt16.v 0xCAFE), buf)))
+         ((Wire.UInt8.zero, Wire.UInt16.of_int 0xCAFE), buf)))
 
 (* Present/absent gate, a span of the drawn length, and a zero tail, encoded
    through the codec so the span's length byte and the payload's offset stay
@@ -760,9 +764,9 @@ let opt_dyn_span_positive codec =
       ]
     (fun present v span_len tail_len ->
       let value =
-        ( Wire.UInt8.v (if present then 1 else 0),
+        ( Wire.UInt8.of_int (if present then 1 else 0),
           String.make span_len 'x',
-          (if present then Some (Wire.UInt16.v v) else None),
+          (if present then Some (Wire.UInt16.of_int v) else None),
           String.make tail_len '\x00' )
       in
       let sz = Wire.Codec.size codec value in
@@ -775,22 +779,22 @@ let opt_dyn_span_positive codec =
    tail makes the record span the whole buffer, so the optional's own read is
    the first that can leave it. *)
 let optional_dyn_after_span =
-  let f_gate = Wire.Field.v "gate" Wire.uint8 in
-  let f_len = Wire.Field.v "len" Wire.uint8 in
+  let f_gate = Wire.Field.make "gate" Wire.uint8 in
+  let f_len = Wire.Field.make "len" Wire.uint8 in
   let f_span =
-    Wire.Field.v "span" (Wire.byte_array ~size:(Wire.Field.ref f_len))
+    Wire.Field.make "span" (Wire.byte_array ~size:(Wire.Field.ref f_len))
   in
   let f_payload =
     Wire.Field.optional "payload" ~present:(gate_present f_gate) Wire.uint16be
   in
-  let f_tail = Wire.Field.v "tail" Wire.all_zeros in
+  let f_tail = Wire.Field.make "tail" Wire.all_zeros in
   let gate_of (g, _, _, _) = g in
-  let len_of (_, span, _, _) = Wire.UInt8.v (String.length span) in
+  let len_of (_, span, _, _) = Wire.UInt8.of_int (String.length span) in
   let span_of (_, span, _, _) = span in
   let payload_of (_, _, payload, _) = payload in
   let tail_of (_, _, _, tail) = tail in
   let codec =
-    Wire.Codec.v "_opt_dyn_span"
+    Wire.Codec.make "_opt_dyn_span"
       (fun gate _len span payload tail -> (gate, span, payload, tail))
       Wire.Codec.
         [
@@ -834,10 +838,10 @@ type union_body =
 let union_body_field f_kind =
   Wire.Field.union "body" ~on:f_kind ~casetype:"_union_body"
     [
-      Wire.case ~index:(Wire.UInt8.v 1) Wire.uint16be
+      Wire.case ~index:(Wire.UInt8.of_int 1) Wire.uint16be
         ~inject:(fun v -> Short v)
         ~project:(function Short v -> Some v | _ -> None);
-      Wire.case ~index:(Wire.UInt8.v 2) Wire.uint32be
+      Wire.case ~index:(Wire.UInt8.of_int 2) Wire.uint32be
         ~inject:(fun v -> Long v)
         ~project:(function Long v -> Some v | _ -> None);
       Wire.default Wire.uint8
@@ -861,11 +865,11 @@ let union_span_positive codec =
     (fun case v tag span_len tail ->
       let body =
         match case with
-        | 0 -> Short (Wire.UInt16.v v)
-        | 1 -> Long (Wire.UInt32.v (v * 0x10001))
-        | _ -> Unknown (Wire.UInt8.v tag, Wire.UInt8.v (v land 0xff))
+        | 0 -> Short (Wire.UInt16.of_int v)
+        | 1 -> Long (Wire.UInt32.of_int (v * 0x10001))
+        | _ -> Unknown (Wire.UInt8.of_int tag, Wire.UInt8.of_int (v land 0xff))
       in
-      let value = (String.make span_len 'x', body, Wire.UInt8.v tail) in
+      let value = (String.make span_len 'x', body, Wire.UInt8.of_int tail) in
       let buf = Bytes.create (Wire.Codec.size codec value) in
       Wire.Codec.encode codec value buf ~off:0;
       (value, buf))
@@ -875,25 +879,25 @@ let union_span_positive codec =
    field follows, which the union's size places. The default takes every tag
    the two cases leave. *)
 let union_after_span =
-  let f_kind = Wire.Field.v "kind" Wire.uint8 in
-  let f_len = Wire.Field.v "len" Wire.uint8 in
+  let f_kind = Wire.Field.make "kind" Wire.uint8 in
+  let f_len = Wire.Field.make "len" Wire.uint8 in
   let f_span =
-    Wire.Field.v "span" (Wire.byte_array ~size:(Wire.Field.ref f_len))
+    Wire.Field.make "span" (Wire.byte_array ~size:(Wire.Field.ref f_len))
   in
   let f_body = union_body_field f_kind in
-  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let f_tail = Wire.Field.make "tail" Wire.uint8 in
   let kind_of (_, body, _) =
     match body with
-    | Short _ -> Wire.UInt8.v 1
-    | Long _ -> Wire.UInt8.v 2
+    | Short _ -> Wire.UInt8.of_int 1
+    | Long _ -> Wire.UInt8.of_int 2
     | Unknown (tag, _) -> tag
   in
-  let len_of (span, _, _) = Wire.UInt8.v (String.length span) in
+  let len_of (span, _, _) = Wire.UInt8.of_int (String.length span) in
   let span_of (span, _, _) = span in
   let body_of (_, body, _) = body in
   let tail_of (_, _, tail) = tail in
   let codec =
-    Wire.Codec.v "_union_span"
+    Wire.Codec.make "_union_span"
       (fun _kind _len span body tail -> (span, body, tail))
       Wire.Codec.
         [
@@ -932,7 +936,7 @@ type sized_body = Known of string | Unclaimed of Wire.UInt8.t * string
 let union_sized_body f_len f_kind =
   Wire.Field.union "body" ~on:f_kind ~casetype:"_union_sized_body"
     [
-      Wire.case ~index:(Wire.UInt8.v 1)
+      Wire.case ~index:(Wire.UInt8.of_int 1)
         (Wire.byte_array ~size:(Wire.Field.ref f_len))
         ~inject:(fun v -> Known v)
         ~project:(function Known v -> Some v | _ -> None);
@@ -950,29 +954,31 @@ let union_sized_positive codec =
       [ Alcobar.bool; Alcobar.range ~min:2 254; Alcobar.range ~min:0 8; uint8 ]
     (fun known tag n tail ->
       let s = String.make n 'x' in
-      let body = if known then Known s else Unclaimed (Wire.UInt8.v tag, s) in
-      let value = (body, Wire.UInt8.v tail) in
+      let body =
+        if known then Known s else Unclaimed (Wire.UInt8.of_int tag, s)
+      in
+      let value = (body, Wire.UInt8.of_int tail) in
       let buf = Bytes.create (Wire.Codec.size codec value) in
       Wire.Codec.encode codec value buf ~off:0;
       (value, buf))
 
 let union_sized =
-  let f_len = Wire.Field.v "len" Wire.uint8 in
-  let f_kind = Wire.Field.v "kind" Wire.uint8 in
+  let f_len = Wire.Field.make "len" Wire.uint8 in
+  let f_kind = Wire.Field.make "kind" Wire.uint8 in
   let f_body = union_sized_body f_len f_kind in
-  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let f_tail = Wire.Field.make "tail" Wire.uint8 in
   let len_of (body, _) =
     match body with
-    | Known s -> Wire.UInt8.v (String.length s)
-    | Unclaimed (_, s) -> Wire.UInt8.v (String.length s + 1)
+    | Known s -> Wire.UInt8.of_int (String.length s)
+    | Unclaimed (_, s) -> Wire.UInt8.of_int (String.length s + 1)
   in
   let kind_of (body, _) =
-    match body with Known _ -> Wire.UInt8.v 1 | Unclaimed (tag, _) -> tag
+    match body with Known _ -> Wire.UInt8.of_int 1 | Unclaimed (tag, _) -> tag
   in
   let body_of (body, _) = body in
   let tail_of (_, tail) = tail in
   let codec =
-    Wire.Codec.v "_union_sized"
+    Wire.Codec.make "_union_sized"
       (fun _len _kind body tail -> (body, tail))
       Wire.Codec.
         [ f_len $ len_of; f_kind $ kind_of; f_body $ body_of; f_tail $ tail_of ]
@@ -1003,11 +1009,11 @@ type inline_body = Span of string | Word of Wire.UInt16.t
 let casetype_sized_body f_n =
   Wire.casetype "_casetype_sized_body" Wire.uint8
     [
-      Wire.case ~index:(Wire.UInt8.v 1)
+      Wire.case ~index:(Wire.UInt8.of_int 1)
         (Wire.byte_array ~size:Wire.Expr.(Wire.Field.ref f_n - Wire.int 2))
         ~inject:(fun v -> Span v)
         ~project:(function Span v -> Some v | _ -> None);
-      Wire.case ~index:(Wire.UInt8.v 2) Wire.uint16be
+      Wire.case ~index:(Wire.UInt8.of_int 2) Wire.uint16be
         ~inject:(fun v -> Word v)
         ~project:(function Word v -> Some v | _ -> None);
     ]
@@ -1019,22 +1025,22 @@ let casetype_sized_positive codec =
       (* A word's length byte is free; a span's is its size and 2. *)
       let n, body =
         if span then (k + 2, Span (String.make k 'x'))
-        else (w land 0xff, Word (Wire.UInt16.v w))
+        else (w land 0xff, Word (Wire.UInt16.of_int w))
       in
-      let value = (Wire.UInt8.v n, body, Wire.UInt8.v tail) in
+      let value = (Wire.UInt8.of_int n, body, Wire.UInt8.of_int tail) in
       let buf = Bytes.create (Wire.Codec.size codec value) in
       Wire.Codec.encode codec value buf ~off:0;
       (value, buf))
 
 let casetype_sized =
-  let f_n = Wire.Field.v "n" Wire.uint8 in
-  let f_body = Wire.Field.v "body" (casetype_sized_body f_n) in
-  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let f_n = Wire.Field.make "n" Wire.uint8 in
+  let f_body = Wire.Field.make "body" (casetype_sized_body f_n) in
+  let f_tail = Wire.Field.make "tail" Wire.uint8 in
   let n_of (n, _, _) = n in
   let body_of (_, body, _) = body in
   let tail_of (_, _, tail) = tail in
   let codec =
-    Wire.Codec.v "_casetype_sized"
+    Wire.Codec.make "_casetype_sized"
       (fun n body tail -> (n, body, tail))
       Wire.Codec.[ f_n $ n_of; f_body $ body_of; f_tail $ tail_of ]
   in
@@ -1065,11 +1071,11 @@ type literal_body =
 let union_literal_body f_kind =
   Wire.Field.union "body" ~on:f_kind ~casetype:"_union_literal_body"
     [
-      Wire.case ~index:(Wire.UInt8.v 1)
+      Wire.case ~index:(Wire.UInt8.of_int 1)
         (Wire.byte_array ~size:(Wire.int 3))
         ~inject:(fun v -> Copy v)
         ~project:(function Copy v -> Some v | _ -> None);
-      Wire.case ~index:(Wire.UInt8.v 2)
+      Wire.case ~index:(Wire.UInt8.of_int 2)
         (Wire.byte_slice ~size:(Wire.int 2))
         ~inject:(fun v -> Slice v)
         ~project:(function Slice v -> Some v | _ -> None);
@@ -1089,24 +1095,24 @@ let union_literal_value span =
         match case with
         | 0 -> Copy copy
         | 1 -> Slice (slice_of_string slice)
-        | _ -> Filler (Wire.UInt8.v tag, filler)
+        | _ -> Filler (Wire.UInt8.of_int tag, filler)
       in
-      (body, Wire.UInt8.v tail))
+      (body, Wire.UInt8.of_int tail))
 
 let union_literal =
-  let f_kind = Wire.Field.v "kind" Wire.uint8 in
+  let f_kind = Wire.Field.make "kind" Wire.uint8 in
   let f_body = union_literal_body f_kind in
-  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let f_tail = Wire.Field.make "tail" Wire.uint8 in
   let kind_of (body, _) =
     match body with
-    | Copy _ -> Wire.UInt8.v 1
-    | Slice _ -> Wire.UInt8.v 2
+    | Copy _ -> Wire.UInt8.of_int 1
+    | Slice _ -> Wire.UInt8.of_int 2
     | Filler (tag, _) -> tag
   in
   let body_of (body, _) = body in
   let tail_of (_, tail) = tail in
   let codec =
-    Wire.Codec.v "_union_literal"
+    Wire.Codec.make "_union_literal"
       (fun _kind body tail -> (body, tail))
       Wire.Codec.[ f_kind $ kind_of; f_body $ body_of; f_tail $ tail_of ]
   in
@@ -1251,7 +1257,7 @@ let casetype_tagged name tag lift unlift cases =
   }
 
 let casetype_u8 name cases =
-  casetype_tagged name Wire.uint8 Wire.UInt8.v Wire.UInt8.to_int cases
+  casetype_tagged name Wire.uint8 Wire.UInt8.of_int Wire.UInt8.to_int cases
 
 (* A [Wire.casetype] over a wider discriminator, with a default branch that
    keeps the unclaimed tag, as [Wire.default] does. *)
@@ -1259,7 +1265,9 @@ let casetype_u16be_default =
   let typ =
     Wire.casetype "WideTagged" Wire.uint16be
       [
-        Wire.case ~index:(Wire.UInt16.v 0x0102) Wire.uint8
+        Wire.case
+          ~index:(Wire.UInt16.of_int 0x0102)
+          Wire.uint8
           ~inject:(fun v -> `A v)
           ~project:(function `A v -> Some v | _ -> None);
         Wire.default Wire.uint16be
@@ -1277,7 +1285,7 @@ let casetype_u16be_default =
               let buf = Bytes.create 3 in
               Bytes.set_uint16_be buf 0 0x0102;
               Bytes.set_uint8 buf 2 v;
-              (`A (Wire.UInt8.v v), buf))
+              (`A (Wire.UInt8.of_int v), buf))
       | false ->
           Alcobar.map
             Alcobar.[ Alcobar.uint16; Alcobar.uint16 ]
@@ -1286,7 +1294,7 @@ let casetype_u16be_default =
               let buf = Bytes.create 4 in
               Bytes.set_uint16_be buf 0 tag;
               Bytes.set_uint16_be buf 2 v;
-              (`Other (Wire.UInt16.v tag, Wire.UInt16.v v), buf)))
+              (`Other (Wire.UInt16.of_int tag, Wire.UInt16.of_int v), buf)))
   in
   {
     codec;

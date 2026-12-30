@@ -80,7 +80,7 @@ the codec does not hold raises `Invalid_argument`. A type-level brand per
 codec, `('c, 'r) Codec.t`, would refuse the misuse when the program is
 compiled, and makes every codec be named before its views are used. The case
 arises in tests only. In the 279 `.cmt` files of `dune build` at `ed6be0fc`,
-488 of the 821 applications of `Codec.v` fall in 65 groups of two or more
+488 of the 821 applications of `Codec.make` fall in 65 groups of two or more
 codecs of one record type. All of them are in test/ and fuzz/ or share a
 tuple type with a test (scripts/fstar-gen/proved.ml, bench/rust/headers.ml).
 No file of examples/, bench/, lib/ or scripts/ holds two codecs of one record
@@ -241,7 +241,7 @@ a `lookup` and the cases of `variants` on the wire value, as it checks an
 enum. One under `bit` is the `bool` the codec decodes, its value
 tested against zero where it is returned, and is written as 1 for `true`, as
 the codec writes it.
-`Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
+`Wire_ocaml.make` declares the module, `Wire_ocaml.main` writes it, one dune
 rule per module.
 
 Every failure of `check` answers `-1`, so the order of its tests is not
@@ -338,7 +338,7 @@ and the fold takes about twice the instructions. A visitor given a view loses
 fusion on both compilers, so `f` gets the fields.
 
 `f` takes them labelled by their paths, the accessor names joined with `_`
-(`~ipv4_protocol`, `~ipv4_tcp_dst_port`), and `Wire_ocaml.v` refuses two
+(`~ipv4_protocol`, `~ipv4_tcp_dst_port`), and `Wire_ocaml.make` refuses two
 fields that give one label. Positional fields of one type swap silently, and
 two of the three folds of examples/ and bench/ hand several fields of one
 type (`g_selected` in bench/rust 16 fields, `g_flow` 22, among them

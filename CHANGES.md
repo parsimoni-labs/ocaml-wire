@@ -14,12 +14,17 @@ removes the other ways of doing the same thing, and the entries under Breaking
 say what to write instead.
 
 On every input, the OCaml code gives the answer of the C that EverParse
-generates, and `Codec.v` refuses a codec whose 3D schema 3d.exe cannot verify.
-Bad input never raises. Decoding a record, checking it and computing its size
-return a `Wire.Error.t` result, in the stubs `Wire_stubs` generates as well.
+generates, and `Codec.make` refuses a codec whose 3D schema 3d.exe cannot
+verify. Bad input never raises. Decoding a record, checking it and computing its
+size return a `Wire.Error.t` result, in the stubs `Wire_stubs` generates as
+well.
 ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Breaking
+
+- `Codec.v` and `Field.v` are `Codec.make` and `Field.make`, as `Array.make`
+  builds an array: write `Codec.make "Header" (fun a b -> ...) [ ... ]`
+  (#710, @samoht)
 
 - `Codec.get`, `set`, `bitfield`, `load_word`, `extract`, `slice_offset`,
   `slice_length`, `field_ref` and `Wire.Staged` are removed: use `View`, and
@@ -44,7 +49,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   Put it on the last field it reads, or the first one (#615, #626, @samoht)
 
 - `Field.constraint_` is `Field.where`, and `Field.optional`, `Field.repeat` and
-  `Field.repeat_seq` take no constraint, which `Codec.v` refused: constrain a
+  `Field.repeat_seq` take no constraint, which `Codec.make` refused: constrain a
   field of the sub-codec the optional holds (#615, #626, @samoht)
 
 - The sizes of `Wire.Codec` are `fixed_size`, `min_size`, `size_at` and `size`
@@ -78,9 +83,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
   reference, and on a negative `int64`, which 3D reads as a `UINT64` no native
   int holds (#668, #672, @samoht)
 
-- `UInt32.v`, `SInt32.v`, `UInt63.v` and `UInt64.v` (were `of_int`) raise
-  `Invalid_argument` out of range and `v_opt` answers an option; `UInt64.le`,
-  `be`, `set_le` and `set_be` are removed (#672, #676, @samoht)
+- `UInt32.of_int`, `SInt32.of_int`, `UInt63.of_int` and `UInt64.of_int` raise
+  `Invalid_argument` out of range and `of_int_opt` answers an option;
+  `UInt64.le`, `be`, `set_le` and `set_be` are removed (#672, #676, @samoht)
 
 - `Wire.Everparse.write` takes ``~mode:(`Standalone name)`` or ``~mode:`Ffi``
   for `?mode` and `?name` (#676, @samoht)
@@ -101,7 +106,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   rejects: build only a value there, and count or log once `decode` answers
   `Ok` (#496, @samoht)
 
-- `Wire.Codec.v` compiles the codec on first use, so some mistakes in a
+- `Wire.Codec.make` compiles the codec on first use, so some mistakes in a
   description raise `Invalid_argument` at the first `decode`, `encode` or
   `View.check` (#435, @samoht)
 
@@ -127,7 +132,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
 - `wire.diff-gen` is removed, as its runner compared nothing: use
   `Wire_diff.harness` (#472, @samoht)
 
-- `Wire.Codec.v` refuses an expression 3d.exe cannot verify or the C computes
+- `Wire.Codec.make` refuses an expression 3d.exe cannot verify or the C computes
   otherwise, such as one naming a sub-codec's field or an unguarded subtraction
   (docs/projection.md lists them) (#526, #527, #529, @samoht)
 
@@ -159,8 +164,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var`; every integer carrier
-  has `zero`, `min_int`, `max_int`, `v`, `v_opt`, `to_int`, `equal`, `compare`
-  and `pp`, and `to_int_opt` where `to_int` can lose bits (#672, #676, @samoht)
+  has `zero`, `min_int`, `max_int`, `of_int`, `of_int_opt`, `to_int`, `equal`,
+  `compare` and `pp`, and `to_int_opt` where `to_int` can lose bits (#672,
+  #676, @samoht)
 
 - `Wire.View`: `check` checks a record once and answers its error or a view,
   `get` reads a field in place, and `set` writes it if the record still passes
@@ -197,7 +203,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   as CDDL rules, verified by evercddl; CBOR bytes that break a rule of the
   encoding fail with `Encoding_rule` (#586, #615, @samoht)
 
-- `wire.ocaml`: `Wire_ocaml.v` and `main` write a codec's OCaml module and
+- `wire.ocaml`: `Wire_ocaml.make` and `main` write a codec's OCaml module and
   interface, on `wire.runtime` alone, for OCaml, js_of_ocaml, wasm_of_ocaml and
   OxCaml (#436, #459, #488, #492, #501, #503, #504, #562, #566, @samoht)
 
@@ -205,7 +211,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   and setters, `decode`, `encode`, `record`, and `fixed_size` or `min_size`
   (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, #676, @samoht)
 
-- `Wire_ocaml.v ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]`
+- `Wire_ocaml.make ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]`
   gives the module a `fold` and an `iter` over those fields, labelled
   (`~ipv4_tcp_dst_port`) (#539, #566, #571, #585, #616, #640, #676, @samoht)
 
@@ -221,9 +227,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   allocates nothing where its check is inlined, keeps integers unboxed and with
   `~simd:true` uses NEON or SSE (#492, #493, #498, #501, #504, #618, @samoht)
 
-- `wire.rust`: `Wire_rust.v` and `main` write safe `no_std` Rust under the
-  OCaml module's names, and take the `~folds` and `~reduces` of `Wire_ocaml.v`;
-  a fold is `fold` or `for_each` (#439, #448, #509, #572, #585, #640, @samoht)
+- `wire.rust`: `Wire_rust.make` and `main` write safe `no_std` Rust under the
+  OCaml module's names, and take the `~folds` and `~reduces` of
+  `Wire_ocaml.make`; a fold is `fold` or `for_each` (#439, #448, #509, #572,
+  #585, #640, @samoht)
 
 - `wire.gen` (`Wire_gen`) declares a generated module and its folds,
   reductions and maps once for every language, and `wire.fstar` prints the same
@@ -264,10 +271,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   the encoder refuses, or for a codec with input parameters (#672, @samoht)
 
 - Arithmetic past OCaml's native int is computed on 64 bits, unsigned, as the C
-  computes it, and `Wire.Codec.v` accepts it (#529, @samoht)
+  computes it, and `Wire.Codec.make` accepts it (#529, @samoht)
 
-- `Wire.Codec.v` accepts a subtraction a guard proves with `>`, `<` or `=`, and
-  `a - a`; arithmetic 3D verifies once widened projects with a cast, as
+- `Wire.Codec.make` accepts a subtraction a guard proves with `>`, `<` or `=`,
+  and `a - a`; arithmetic 3D verifies once widened projects with a cast, as
   `((UINT16) a) << 2` (#527, #529, @samoht)
 
 - `Wire_3d` needs EverParse v2026.10.27 or later, runs only `everparse-3d.exe`,
@@ -317,7 +324,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   64 bits in a case's accessor, where they compared its low 63 (#695, @samoht)
 
 - A `casetype` on a signed tag (`int8` to `int64`) projects to 3D, each case
-  labelled with the bit pattern of its index that 3D reads, where `Codec.v`
+  labelled with the bit pattern of its index that 3D reads, where `Codec.make`
   built one that `Everparse.project` then refused (#695, @samoht)
 
 - A `Field.union` on a 64-bit field selects its default case for a tag the
@@ -361,11 +368,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   that `check` takes, so a record decoded in a region of a larger buffer is
   never read past the region (#683, @samoht)
 
-- `Codec.v`, `Wire_ocaml` and `Wire_rust` accept an `array` counted by a field
-  and a `nested` element sized by one, which 3D verifies, where they raised
-  `Invalid_argument` (#681, @samoht)
+- `Codec.make`, `Wire_ocaml` and `Wire_rust` accept an `array` counted by a
+  field and a `nested` element sized by one, which 3D verifies, where they
+  raised `Invalid_argument` (#681, @samoht)
 
-- `Codec.v` accepts a `zeroterm` field beside other fields, which EverParse
+- `Codec.make` accepts a `zeroterm` field beside other fields, which EverParse
   extracts, where it raised `Invalid_argument` (#681, @samoht)
 
 - `View.sub`, and `View.get` of a path through the layer, find a record that an
@@ -409,7 +416,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   the record `encode` refuses, and names the parameter or field a size it
   cannot resolve reads (#615, @samoht)
 
-- `Codec.v` refuses a `nested` element whose size is not a literal, and names
+- `Codec.make` refuses a `nested` element whose size is not a literal, and names
   the field and the reason when an `array` length is not one, where `decode`
   and `encode` failed (#615, @samoht)
 
@@ -453,10 +460,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 - Action arithmetic and narrowing casts, `sizeof_this` in a narrow output, an
   `if` with no `else` and an optional region sized by a product verify, where
-  3d.exe or `Wire.Codec.v` refused them (#519, #529, @samoht)
+  3d.exe or `Wire.Codec.make` refused them (#519, #529, @samoht)
 
-- `Wire.Codec.v` refuses an action that reads a bitfield declared before it in
-  a word whose bit order 3D reverses, which 3d.exe rejected (#519, @samoht)
+- `Wire.Codec.make` refuses an action that reads a bitfield declared before it
+  in a word whose bit order 3D reverses, which 3d.exe rejected (#519, @samoht)
 
 - `Wire.byte_array_where` refuses, when the type is built, a per-byte condition
   that reads a parameter or another field or that 3d.exe cannot verify, and
@@ -478,7 +485,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
 - `Param.bind` rejects a `uint64`, `int64` or `int32` value that does not fit a
   native integer, where it truncated it (#464, @samoht)
 
-- `SInt32.v` and `SInt32.to_int` keep negative values under js_of_ocaml
+- `SInt32.of_int` and `SInt32.to_int` keep negative values under js_of_ocaml
   (#467, @samoht)
 
 - A negative offset is the end of input to `Codec.decode` and the generated

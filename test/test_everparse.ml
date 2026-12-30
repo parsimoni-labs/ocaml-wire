@@ -212,14 +212,14 @@ let test_3d_signed_float_setters () =
      single value type of SetBytes cannot hold two fields of different
      widths. *)
   let c =
-    Codec.v "Mix"
+    Codec.make "Mix"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
-          (Field.v "a" float32be $ fun (a, _, _, _) -> a);
-          (Field.v "b" float64be $ fun (_, b, _, _) -> b);
-          (Field.v "c" int8 $ fun (_, _, c, _) -> c);
-          (Field.v "d" int32be $ fun (_, _, _, d) -> d);
+          (Field.make "a" float32be $ fun (a, _, _, _) -> a);
+          (Field.make "b" float64be $ fun (_, b, _, _) -> b);
+          (Field.make "c" int8 $ fun (_, _, c, _) -> c);
+          (Field.make "d" int32be $ fun (_, _, _, d) -> d);
         ]
   in
   let output =
@@ -242,12 +242,14 @@ let test_3d_arith_constraint_widens () =
   (* EverParse refuses a sum that can overflow its operands' width, so each
      operand is cast to the narrowest type that holds the sum, which then
      matches the decoder's exact sum. *)
-  let f_a = Field.v "a" uint8 in
+  let f_a = Field.make "a" uint8 in
   let f_b =
-    Field.v "b" uint8 ~where:(fun b ->
+    Field.make "b" uint8 ~where:(fun b ->
         Expr.(Field.ref f_a + Field.ref b <= int 10))
   in
-  let c = Codec.v "Arith" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ] in
+  let c =
+    Codec.make "Arith" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
+  in
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
   in
@@ -262,9 +264,9 @@ let test_3d_array_enum_element_decl () =
   (* An enum used only as an array element has its declaration emitted. *)
   let e = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8 in
   let c =
-    Codec.v "ArrE"
+    Codec.make "ArrE"
       (fun v -> v)
-      Codec.[ (Field.v "v" (array ~len:(int 4) e) $ fun v -> v) ]
+      Codec.[ (Field.make "v" (array ~len:(int 4) e) $ fun v -> v) ]
   in
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
@@ -282,9 +284,9 @@ let test_3d_array_open_enum_element () =
      the OCaml decoder accepts. *)
   let e = enum_open "Code" [ ("A", 1); ("B", 2); ("C", 3) ] uint8 in
   let c =
-    Codec.v "ArrOpenE"
+    Codec.make "ArrOpenE"
       (fun v -> v)
-      Codec.[ (Field.v "v" (array ~len:(int 4) e) $ fun v -> v) ]
+      Codec.[ (Field.make "v" (array ~len:(int 4) e) $ fun v -> v) ]
   in
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
@@ -302,7 +304,7 @@ let test_3d_enum_membership () =
      scalar field and inside a sub-codec. *)
   let e = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8 in
   let scalar =
-    Codec.v "ES" (fun v -> v) Codec.[ (Field.v "v" e $ fun v -> v) ]
+    Codec.make "ES" (fun v -> v) Codec.[ (Field.make "v" e $ fun v -> v) ]
   in
   Alcotest.(check bool)
     "scalar enum bounds its value" true
@@ -310,18 +312,18 @@ let test_3d_enum_membership () =
        (to_3d
           (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi scalar))));
   let rec_ =
-    Codec.v "Rec"
+    Codec.make "Rec"
       (fun a b -> (a, b))
       Codec.
         [
-          (Field.v "e" e $ fun (a, _) -> a);
-          (Field.v "u" uint64be $ fun (_, b) -> b);
+          (Field.make "e" e $ fun (a, _) -> a);
+          (Field.make "u" uint64be $ fun (_, b) -> b);
         ]
   in
   let arr =
-    Codec.v "ArrRec"
+    Codec.make "ArrRec"
       (fun v -> v)
-      Codec.[ (Field.v "v" (array ~len:(int 4) (codec rec_)) $ fun v -> v) ]
+      Codec.[ (Field.make "v" (array ~len:(int 4) (codec rec_)) $ fun v -> v) ]
   in
   Alcotest.(check bool)
     "enum nested in a sub-codec bounds its value" true
@@ -335,9 +337,9 @@ let test_3d_enum_membership () =
 let test_3d_enum_membership_list_elements () =
   let e16 = enum "Wide" [ ("Lo", 1); ("Hi", 0xBEEF) ] uint16 in
   let arr =
-    Codec.v "ArrWideEnum"
+    Codec.make "ArrWideEnum"
       (fun v -> v)
-      Codec.[ (Field.v "v" (array ~len:(int 3) e16) $ fun v -> v) ]
+      Codec.[ (Field.make "v" (array ~len:(int 3) e16) $ fun v -> v) ]
   in
   let out_arr =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi arr))
@@ -352,7 +354,7 @@ let test_3d_enum_membership_list_elements () =
      repeat goes through the refined struct. *)
   let e8 = enum "Small" [ ("A", 1); ("B", 2) ] uint8 in
   let rep =
-    Codec.v "RepEnum"
+    Codec.make "RepEnum"
       (fun v -> v)
       Codec.[ (Field.repeat "v" ~size:(int 3) e8 $ fun v -> v) ]
   in
@@ -365,9 +367,9 @@ let test_3d_enum_membership_list_elements () =
   Alcotest.(check bool)
     "repeat enum membership refinement present" true
     (contains ~sub:"(v == 1)" out_rep);
-  let f_g = Field.v "g" uint8 in
+  let f_g = Field.make "g" uint8 in
   let opt =
-    Codec.v "OptEnum"
+    Codec.make "OptEnum"
       (fun a b -> (a, b))
       Codec.
         [
@@ -387,7 +389,9 @@ let test_enum_open_accepts_and_no_refinement () =
   (* An open enum accepts any value: the projection checks no membership but
      still declares the named codes. *)
   let e = enum_open "Kind" [ ("A", 0); ("B", 2) ] uint8 in
-  let c = Codec.v "OpenK" (fun v -> v) Codec.[ (Field.v "k" e $ fun v -> v) ] in
+  let c =
+    Codec.make "OpenK" (fun v -> v) Codec.[ (Field.make "k" e $ fun v -> v) ]
+  in
   let buf = Bytes.make 1 '\x05' in
   (match Codec.decode c buf ~off:0 with
   | Ok v ->
@@ -412,17 +416,17 @@ let test_enum_open_accepts_and_no_refinement () =
 let test_formal_and_label_positions () =
   let p = Param.input "pn" (enum "PKind" [ ("PA", 1) ] uint8) in
   let param_codec =
-    Codec.v "PEnum"
+    Codec.make "PEnum"
       (fun v -> v)
-      Codec.[ (Field.v "d" (byte_array ~size:(Param.expr p)) $ fun v -> v) ]
+      Codec.[ (Field.make "d" (byte_array ~size:(Param.expr p)) $ fun v -> v) ]
   in
   let bits_tag =
-    Codec.v "BTag"
+    Codec.make "BTag"
       (fun h b -> (h, b))
       Codec.
         [
-          Field.v "hi" (bits ~width:4 U8) $ fst;
-          Field.v "b"
+          Field.make "hi" (bits ~width:4 U8) $ fst;
+          Field.make "b"
             (casetype "QBody"
                (enum "BKind" [ ("BA", 1) ] (bits ~width:4 U8))
                [ case ~index:1 uint8 ~inject:Fun.id ~project:Option.some ])
@@ -443,18 +447,18 @@ let test_formal_and_label_positions () =
 
 let test_casetype_case_bodies_keep_refinements () =
   let c =
-    Codec.v "CaseRef"
+    Codec.make "CaseRef"
       (fun v -> v)
       Codec.
         [
-          ( Field.v "b"
+          ( Field.make "b"
               (casetype "CBody" uint8
                  [
-                   case ~index:(UInt8.v 1)
+                   case ~index:(UInt8.of_int 1)
                      (enum "RCode" [ ("C7", 7); ("C9", 9) ] uint8)
                      ~inject:(fun v -> `E v)
                      ~project:(function `E v -> Some v | _ -> None);
-                   case ~index:(UInt8.v 2)
+                   case ~index:(UInt8.of_int 2)
                      (lookup [ 0; 1; 2 ] uint8)
                      ~inject:(fun v -> `L v)
                      ~project:(function `L v -> Some v | _ -> None);
@@ -481,11 +485,11 @@ let test_casetype_integer_tags_dispatch () =
   let dispatches name tag lift =
     let body = name ^ "Body" in
     let c =
-      Codec.v name
+      Codec.make name
         (fun v -> v)
         Codec.
           [
-            ( Field.v "b"
+            ( Field.make "b"
                 (casetype body tag
                    [
                      case ~index:(lift 0) uint8 ~inject:Fun.id
@@ -508,7 +512,7 @@ let test_casetype_integer_tags_dispatch () =
       (contains ~sub:"all_bytes" out)
   in
   dispatches "Lk" (lookup [ 0; 1 ] uint8) Fun.id;
-  dispatches "U6" uint64 UInt64.v
+  dispatches "U6" uint64 UInt64.of_int
 
 (* 3D has no signed type: a signed tag is read as its unsigned bit pattern,
    so each case is labelled with the bit pattern of its index in the tag's
@@ -516,11 +520,11 @@ let test_casetype_integer_tags_dispatch () =
 let test_casetype_signed_tags () =
   let projected label tag a b =
     let c =
-      Codec.v label
+      Codec.make label
         (fun v -> v)
         Codec.
           [
-            ( Field.v "b"
+            ( Field.make "b"
                 (casetype (label ^ "Body") tag
                    [
                      case ~index:a uint8
@@ -544,9 +548,11 @@ let test_casetype_signed_tags () =
           (contains ~sub:(Fmt.str "case %s:" l) out))
       want
   in
-  labels "int8" (projected "I8" int8 (SInt8.v (-1)) (SInt8.v 7)) [ "255"; "7" ];
+  labels "int8"
+    (projected "I8" int8 (SInt8.of_int (-1)) (SInt8.of_int 7))
+    [ "255"; "7" ];
   labels "int16"
-    (projected "I16" int16be (SInt16.v (-32768)) (SInt16.v 1))
+    (projected "I16" int16be (SInt16.of_int (-32768)) (SInt16.of_int 1))
     [ "32768"; "1" ];
   (* A 32-bit pattern the native int of a narrow target does not hold is
      refused there, as an index of a [uint32] tag is. *)
@@ -567,7 +573,8 @@ let test_signed_enums () =
   in
   let field name base cases =
     let e = enum (name ^ "E") cases base in
-    to_3d (module_of (Codec.v name Fun.id Codec.[ Field.v "e" e $ Fun.id ]))
+    to_3d
+      (module_of (Codec.make name Fun.id Codec.[ Field.make "e" e $ Fun.id ]))
   in
   let tagged ~enum_as_type name base a b =
     let tag = enum (name ^ "E") [ ("A", -1); ("B", 1) ] base in
@@ -583,7 +590,8 @@ let test_signed_enums () =
         ]
     in
     to_3d ~enum_as_type
-      (module_of (Codec.v name Fun.id Codec.[ Field.v "b" body $ Fun.id ]))
+      (module_of
+         (Codec.make name Fun.id Codec.[ Field.make "b" body $ Fun.id ]))
   in
   let has what sub out =
     Alcotest.(check bool) (Fmt.str "%s: %s" what sub) true (contains ~sub out)
@@ -594,23 +602,26 @@ let test_signed_enums () =
   if Sys.int_size > 32 then
     has "int32 field" "S32E_A = 4294967294"
       (field "S32" int32 [ ("A", -2); ("B", 1) ]);
-  let i8 = tagged ~enum_as_type:false "T8" int8 (SInt8.v (-1)) (SInt8.v 1) in
+  let i8 =
+    tagged ~enum_as_type:false "T8" int8 (SInt8.of_int (-1)) (SInt8.of_int 1)
+  in
   has "int8 tag" "case 255:" i8;
   has "int8 tag" "T8E_A = 255" i8;
   has "int8 tag as enum" "case T8E_A:"
-    (tagged ~enum_as_type:true "T8" int8 (SInt8.v (-1)) (SInt8.v 1));
+    (tagged ~enum_as_type:true "T8" int8 (SInt8.of_int (-1)) (SInt8.of_int 1));
   has "int16 tag" "case 65535:"
-    (tagged ~enum_as_type:false "T16" int16 (SInt16.v (-1)) (SInt16.v 1))
+    (tagged ~enum_as_type:false "T16" int16 (SInt16.of_int (-1))
+       (SInt16.of_int 1))
 
 (* An enum tag over a [lookup] or a 64-bit base still names one integer per
    case, so it projects to a switch on the enum constant. *)
 let test_3d_casetype_tag_int_carriers () =
   let dispatch label tag index =
-    Codec.v label
+    Codec.make label
       (fun v -> v)
       Codec.
         [
-          ( Field.v "u"
+          ( Field.make "u"
               (casetype ("Sel" ^ label) tag
                  [ case ~index uint8 ~inject:Fun.id ~project:Option.some ])
           $ fun v -> v );
@@ -638,7 +649,7 @@ let test_3d_casetype_tag_int_carriers () =
   projects "lookup" ~enum:"EMap"
     (dispatch "Map" (enum "EMap" [ ("A", 0) ] (lookup [ 0; 1 ] uint8)) 0);
   projects "uint64" ~enum:"EU64"
-    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.v 0))
+    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.of_int 0))
 
 (* A casetype's tag sits at the start of the field and takes one of the case
    indices, so the field gets a seed even though it is not an integer. *)
@@ -659,7 +670,9 @@ let test_casetype_tag_field_seed () =
       ]
   in
   let c =
-    Codec.v "Page" (fun v -> v) Codec.[ (Field.v "body" body $ fun v -> v) ]
+    Codec.make "Page"
+      (fun v -> v)
+      Codec.[ (Field.make "body" body $ fun v -> v) ]
   in
   match field_seeds (struct_of_codec c) with
   | [ seed ] ->
@@ -676,20 +689,20 @@ let test_casetype_tag_field_seed () =
 (* A refinement carried by one field and comparing another seeds the field it
    compares. *)
 let test_seeds_follow_the_compared_field () =
-  let f_len = Field.v "len" uint8 in
+  let f_len = Field.make "len" uint8 in
   let carried =
-    Codec.v "Carried"
+    Codec.make "Carried"
       (fun l d -> (l, d))
       Codec.
         [
           (f_len $ fun (l, _) -> l);
-          ( Field.v "d" ~where:(fun _ -> Expr.(Field.ref f_len < int 2)) uint8
+          ( Field.make "d" ~where:(fun _ -> Expr.(Field.ref f_len < int 2)) uint8
           $ fun (_, d) -> d );
         ]
   in
-  let f_v = Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v < int 4)) in
+  let f_v = Field.make "v" uint8 ~where:(fun v -> Expr.(Field.ref v < int 4)) in
   let record_where =
-    Codec.v "RecordWhere" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
+    Codec.make "RecordWhere" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
   in
   let named c =
     List.map
@@ -709,9 +722,9 @@ let test_seeds_follow_the_compared_field () =
    with them. *)
 let test_lookup_field_seed () =
   let c =
-    Codec.v "Picked"
+    Codec.make "Picked"
       (fun v -> v)
-      Codec.[ (Field.v "k" (lookup [ `A; `B; `C ] uint8) $ fun v -> v) ]
+      Codec.[ (Field.make "k" (lookup [ `A; `B; `C ] uint8) $ fun v -> v) ]
   in
   match field_seeds (struct_of_codec c) with
   | [ seed ] ->
@@ -729,9 +742,9 @@ let test_3d_nested_byte_array_where () =
     byte_array_where ~size:(int 4) ~per_byte:(fun b -> Expr.(b < int 10))
   in
   let c =
-    Codec.v "NBW"
+    Codec.make "NBW"
       (fun v -> v)
-      Codec.[ (Field.v "n" (nested ~size:(int 4) inner) $ fun v -> v) ]
+      Codec.[ (Field.make "n" (nested ~size:(int 4) inner) $ fun v -> v) ]
   in
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
@@ -745,30 +758,30 @@ let test_3d_sub_codec_declaration_order () =
      typedef follows every typedef its fields name. Two levels would pass in
      either order, so the test nests three. *)
   let leaf =
-    Codec.v "OrdLeaf"
+    Codec.make "OrdLeaf"
       (fun a b -> (a, b))
       Codec.
         [
-          (Field.v "a" uint8 $ fun (a, _) -> a);
-          (Field.v "b" uint16be $ fun (_, b) -> b);
+          (Field.make "a" uint8 $ fun (a, _) -> a);
+          (Field.make "b" uint16be $ fun (_, b) -> b);
         ]
   in
   let middle =
-    Codec.v "OrdMiddle"
+    Codec.make "OrdMiddle"
       (fun a b -> (a, b))
       Codec.
         [
-          (Field.v "l" (codec leaf) $ fun (a, _) -> a);
-          (Field.v "c" uint8 $ fun (_, b) -> b);
+          (Field.make "l" (codec leaf) $ fun (a, _) -> a);
+          (Field.make "c" uint8 $ fun (_, b) -> b);
         ]
   in
   let top =
-    Codec.v "OrdTop"
+    Codec.make "OrdTop"
       (fun a b -> (a, b))
       Codec.
         [
-          (Field.v "m" (codec middle) $ fun (a, _) -> a);
-          (Field.v "z" uint8 $ fun (_, b) -> b);
+          (Field.make "m" (codec middle) $ fun (a, _) -> a);
+          (Field.make "z" uint8 $ fun (_, b) -> b);
         ]
   in
   let output =
@@ -789,18 +802,19 @@ let test_3d_sub_codec_refined_byte_typedef () =
     byte_array_where ~size:(int 3) ~per_byte:(fun b -> Expr.(b < int 128))
   in
   let inner =
-    Codec.v "RefInner"
+    Codec.make "RefInner"
       (fun a b -> (a, b))
       Codec.
         [
-          (Field.v "s" span $ fun (a, _) -> a);
-          (Field.v "n" uint16be $ fun (_, b) -> b);
+          (Field.make "s" span $ fun (a, _) -> a);
+          (Field.make "n" uint16be $ fun (_, b) -> b);
         ]
   in
   let top =
-    Codec.v "RefTop"
+    Codec.make "RefTop"
       (fun v -> v)
-      Codec.[ (Field.v "xs" (array ~len:(int 2) (codec inner)) $ fun v -> v) ]
+      Codec.
+        [ (Field.make "xs" (array ~len:(int 2) (codec inner)) $ fun v -> v) ]
   in
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi top))
@@ -819,7 +833,7 @@ let test_3d_static_optional_transparent () =
      keeps its position setter, and a byte_array_where inner emits its refined
      typedef. *)
   let opt inner =
-    Codec.v "Opt"
+    Codec.make "Opt"
       (fun v -> v)
       Codec.
         [ (Field.optional "o" ~present:(Expr.bool true) inner $ fun v -> v) ]
@@ -847,7 +861,7 @@ let test_3d_absent_optional_projects_to_unit () =
   (* A statically-absent optional projects as a [unit] field, since EverParse
      refuses a zero-length byte-size suffix. *)
   let c inner =
-    Codec.v "AbsentOpt"
+    Codec.make "AbsentOpt"
       (fun v -> v)
       Codec.
         [ (Field.optional "o" ~present:(Expr.bool false) inner $ fun v -> v) ]
@@ -869,17 +883,18 @@ let test_3d_absent_optional_projects_to_unit () =
 let test_3d_optional_over_param_codec () =
   let p_n = Param.input "n" uint8 in
   let sub =
-    Codec.v "OptPSub"
+    Codec.make "OptPSub"
       (fun d -> d)
-      Codec.[ (Field.v "d" (byte_array ~size:(Param.expr p_n)) $ fun v -> v) ]
+      Codec.
+        [ (Field.make "d" (byte_array ~size:(Param.expr p_n)) $ fun v -> v) ]
   in
-  let f_g = Field.v "g" uint8 in
+  let f_g = Field.make "g" uint8 in
   let c =
-    Codec.v "OptParam"
+    Codec.make "OptParam"
       (fun g v -> (g, v))
       Codec.
         [
-          (Field.v "g" uint8 $ fun (g, _) -> g);
+          (Field.make "g" uint8 $ fun (g, _) -> g);
           ( Field.optional "o" ~present:Expr.(Field.ref f_g = int 1) (codec sub)
           $ fun (_, v) -> v );
         ]
@@ -906,28 +921,29 @@ let test_3d_optional_over_param_codec () =
    sub-codec under an optional, the other a sized region under one. *)
 let nested_stack () =
   let t =
-    Codec.v "NestT"
+    Codec.make "NestT"
       (fun port seq off rest -> (port, seq, off, rest))
       Codec.
         [
-          (Field.v "port" uint16be $ fun (p, _, _, _) -> p);
-          (Field.v "seq" uint32be $ fun (_, s, _, _) -> s);
-          (Field.v "off" (bits ~width:4 U8) $ fun (_, _, o, _) -> o);
-          (Field.v "rest" (bits ~width:4 U8) $ fun (_, _, _, r) -> r);
+          (Field.make "port" uint16be $ fun (p, _, _, _) -> p);
+          (Field.make "seq" uint32be $ fun (_, s, _, _) -> s);
+          (Field.make "off" (bits ~width:4 U8) $ fun (_, _, o, _) -> o);
+          (Field.make "rest" (bits ~width:4 U8) $ fun (_, _, _, r) -> r);
         ]
   in
   let u =
-    Codec.v "NestU"
+    Codec.make "NestU"
       (fun port len -> (port, len))
-      Codec.[ Field.v "port" uint16be $ fst; Field.v "len" uint16be $ snd ]
+      Codec.
+        [ Field.make "port" uint16be $ fst; Field.make "len" uint16be $ snd ]
   in
-  let f_proto = Field.v "proto" uint8 in
+  let f_proto = Field.make "proto" uint8 in
   let ip =
-    Codec.v "NestIp"
+    Codec.make "NestIp"
       (fun src proto tcp udp pad -> (src, proto, tcp, udp, pad))
       Codec.
         [
-          (Field.v "src" uint32be $ fun (s, _, _, _, _) -> s);
+          (Field.make "src" uint32be $ fun (s, _, _, _, _) -> s);
           (f_proto $ fun (_, p, _, _, _) -> p);
           ( Field.optional "tcp"
               ~present:Expr.(Field.ref f_proto = int 6)
@@ -943,12 +959,12 @@ let nested_stack () =
           $ fun (_, _, _, _, p) -> p );
         ]
   in
-  let f_kind = Field.v "kind" uint16be in
-  Codec.v "NestTop"
+  let f_kind = Field.make "kind" uint16be in
+  Codec.make "NestTop"
     (fun src kind ip -> (src, kind, ip))
     Codec.
       [
-        (Field.v "src" (byte_array ~size:(int 6)) $ fun (s, _, _) -> s);
+        (Field.make "src" (byte_array ~size:(int 6)) $ fun (s, _, _) -> s);
         (f_kind $ fun (_, k, _) -> k);
         ( Field.optional "ip"
             ~present:Expr.(Field.ref f_kind = int 0x800)
@@ -1024,21 +1040,21 @@ let test_ffi_nested_visitor_paths () =
 let test_ffi_member_widths () =
   let wide = map ~decode:Fun.id ~encode:Fun.id uint64be in
   let inner =
-    Codec.v "WideIn"
+    Codec.make "WideIn"
       (fun w g -> (w, g))
-      Codec.[ Field.v "w" wide $ fst; Field.v "g" uint8 $ snd ]
+      Codec.[ Field.make "w" wide $ fst; Field.make "g" uint8 $ snd ]
   in
-  let f_t = Field.v "t" uint8 in
+  let f_t = Field.make "t" uint8 in
   let c =
-    Codec.v "WideTop"
+    Codec.make "WideTop"
       (fun t w o i -> (t, w, o, i))
       Codec.
         [
           (f_t $ fun (t, _, _, _) -> t);
-          (Field.v "w" wide $ fun (_, w, _, _) -> w);
+          (Field.make "w" wide $ fun (_, w, _, _) -> w);
           ( Field.optional "o" ~present:Expr.(Field.ref f_t = int 1) uint8
           $ fun (_, _, o, _) -> o );
-          (Field.v "i" (codec inner) $ fun (_, _, _, i) -> i);
+          (Field.make "i" (codec inner) $ fun (_, _, _, i) -> i);
         ]
   in
   Alcotest.(check (list (triple string string string)))
@@ -1060,17 +1076,17 @@ let test_ffi_member_widths () =
 (* An optional scalar of an embedded codec has a member after its flag, set
    by a codec of that one field that the optional's region parses. *)
 let test_ffi_nested_optional_scalar () =
-  let f_k = Field.v "k" uint8 in
+  let f_k = Field.make "k" uint8 in
   let present = Expr.(Field.ref f_k = int 1) in
   let inner =
-    Codec.v "OptIn"
+    Codec.make "OptIn"
       (fun k o -> (k, o))
       Codec.[ f_k $ fst; Field.optional "o" ~present uint16be $ snd ]
   in
   let c =
-    Codec.v "OptTop"
+    Codec.make "OptTop"
       (fun t i -> (t, i))
-      Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+      Codec.[ Field.make "t" uint8 $ fst; Field.make "i" (codec inner) $ snd ]
   in
   let s = Everparse.project ~mode:`Ffi c in
   Alcotest.(check (list string))
@@ -1088,23 +1104,23 @@ let test_ffi_nested_optional_scalar () =
 (* A byte span of an embedded codec has a member, as one of the entrypoint has,
    and its setter is passed the span's position. *)
 let test_ffi_nested_byte_span () =
-  let f_len = Field.v "len" uint16be in
+  let f_len = Field.make "len" uint16be in
   let inner =
-    Codec.v "SpanIn"
+    Codec.make "SpanIn"
       (fun hi lo len key -> (hi, lo, len, key))
       Codec.
         [
-          (Field.v "hi" (bits ~width:4 U8) $ fun (h, _, _, _) -> h);
-          (Field.v "lo" (bits ~width:4 U8) $ fun (_, l, _, _) -> l);
+          (Field.make "hi" (bits ~width:4 U8) $ fun (h, _, _, _) -> h);
+          (Field.make "lo" (bits ~width:4 U8) $ fun (_, l, _, _) -> l);
           (f_len $ fun (_, _, l, _) -> l);
-          ( Field.v "key" (byte_array ~size:(Field.ref f_len))
+          ( Field.make "key" (byte_array ~size:(Field.ref f_len))
           $ fun (_, _, _, k) -> k );
         ]
   in
   let c =
-    Codec.v "SpanTop"
+    Codec.make "SpanTop"
       (fun t i -> (t, i))
-      Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+      Codec.[ Field.make "t" uint8 $ fst; Field.make "i" (codec inner) $ snd ]
   in
   let s = Everparse.project ~mode:`Ffi c in
   Alcotest.(check (list string))
@@ -1122,15 +1138,16 @@ let test_ffi_nested_byte_span () =
    is passed the position 3D reads it at, through a variable no field of the
    struct names. *)
 let test_ffi_byte_span_position () =
-  let f_n = Field.v "n" uint8 in
+  let f_n = Field.make "n" uint8 in
   let c =
-    Codec.v "SpanPos"
+    Codec.make "SpanPos"
       (fun n pos d -> (n, pos, d))
       Codec.
         [
           (f_n $ fun (n, _, _) -> n);
-          (Field.v "pos" (byte_array ~size:(Field.ref f_n)) $ fun (_, p, _) -> p);
-          (Field.v "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
+          ( Field.make "pos" (byte_array ~size:(Field.ref f_n))
+          $ fun (_, p, _) -> p );
+          (Field.make "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
         ]
   in
   let out =
@@ -1151,9 +1168,9 @@ let test_ffi_byte_span_position () =
    the two comes first, and each setter call writes its own member. *)
 let test_ffi_nested_name_apart () =
   let inner =
-    Codec.v "ApartIn"
+    Codec.make "ApartIn"
       (fun a b -> (a, b))
-      Codec.[ Field.v "src" uint8 $ fst; Field.v "dst" uint8 $ snd ]
+      Codec.[ Field.make "src" uint8 $ fst; Field.make "dst" uint8 $ snd ]
   in
   let check what c members fields setters =
     let s = Everparse.project ~mode:`Ffi c in
@@ -1170,9 +1187,12 @@ let test_ffi_nested_name_apart () =
       setters
   in
   check "ip_src first"
-    (Codec.v "ApartTop"
+    (Codec.make "ApartTop"
        (fun a b -> (a, b))
-       Codec.[ Field.v "ip_src" uint8 $ fst; Field.v "ip" (codec inner) $ snd ])
+       Codec.
+         [
+           Field.make "ip_src" uint8 $ fst; Field.make "ip" (codec inner) $ snd;
+         ])
     [ "ip_src"; "ip"; "ip_src_2"; "ip_dst" ]
     [ ("ip_src", "ip_src"); ("ip", "ip") ]
     [
@@ -1180,9 +1200,12 @@ let test_ffi_nested_name_apart () =
       "ApartTopSetU8(ctx, (UINT32) 2, src)";
     ];
   check "ip first"
-    (Codec.v "ApartIp"
+    (Codec.make "ApartIp"
        (fun a b -> (a, b))
-       Codec.[ Field.v "ip" (codec inner) $ fst; Field.v "ip_src" uint8 $ snd ])
+       Codec.
+         [
+           Field.make "ip" (codec inner) $ fst; Field.make "ip_src" uint8 $ snd;
+         ])
     [ "ip"; "ip_src"; "ip_dst"; "ip_src_2" ]
     [ ("ip", "ip"); ("ip_src", "ip_src_2") ]
     [
@@ -1194,14 +1217,15 @@ let test_ffi_nested_shared_codec () =
   (* One sub-codec at two paths calls the setters with two sets of indices, so
      each path gets a struct of its own. *)
   let leaf =
-    Codec.v "Leaf2"
+    Codec.make "Leaf2"
       (fun x y -> (x, y))
-      Codec.[ Field.v "x" uint16be $ fst; Field.v "y" uint8 $ snd ]
+      Codec.[ Field.make "x" uint16be $ fst; Field.make "y" uint8 $ snd ]
   in
   let c =
-    Codec.v "Twice"
+    Codec.make "Twice"
       (fun a b -> (a, b))
-      Codec.[ Field.v "a" (codec leaf) $ fst; Field.v "b" (codec leaf) $ snd ]
+      Codec.
+        [ Field.make "a" (codec leaf) $ fst; Field.make "b" (codec leaf) $ snd ]
   in
   let s = Everparse.project ~mode:`Ffi c in
   Alcotest.(check (list string))
@@ -1224,15 +1248,17 @@ let test_ffi_single_field_codec () =
   (* EverParse reads a one-field struct as its field and refuses a setter on
      both, so such a codec directly in an entrypoint field (which has its own
      setter) is not flattened; under an optional it is. *)
-  let one = Codec.v "OneF" Fun.id Codec.[ Field.v "x" uint16be $ Fun.id ] in
-  let f_g = Field.v "g" uint8 in
+  let one =
+    Codec.make "OneF" Fun.id Codec.[ Field.make "x" uint16be $ Fun.id ]
+  in
+  let f_g = Field.make "g" uint8 in
   let c =
-    Codec.v "OneTop"
+    Codec.make "OneTop"
       (fun g a b -> (g, a, b))
       Codec.
         [
           (f_g $ fun (g, _, _) -> g);
-          (Field.v "a" (codec one) $ fun (_, a, _) -> a);
+          (Field.make "a" (codec one) $ fun (_, a, _) -> a);
           ( Field.optional "b" ~present:Expr.(Field.ref f_g = int 1) (codec one)
           $ fun (_, _, b) -> b );
         ]
@@ -1251,9 +1277,9 @@ let test_ffi_unflattened_shapes () =
   (* Without an embedded codec the visitor is the entrypoint's fields, and an
      optional has no flag. A codec inside an array is validated, not flattened:
      it keeps its own scope. *)
-  let f_g = Field.v "g" uint8 in
+  let f_g = Field.make "g" uint8 in
   let flat =
-    Codec.v "FlatOpt"
+    Codec.make "FlatOpt"
       (fun g a -> (g, a))
       Codec.
         [
@@ -1264,10 +1290,12 @@ let test_ffi_unflattened_shapes () =
   Alcotest.(check (list string))
     "no flag without nesting" [ "g"; "a" ]
     (visitor_names (Everparse.project ~mode:`Ffi flat));
-  let inner = Codec.v "ArrIn" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
+  let inner =
+    Codec.make "ArrIn" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ]
+  in
   let arr =
-    Codec.v "ArrTop" Fun.id
-      Codec.[ Field.v "xs" (array ~len:(int 2) (codec inner)) $ Fun.id ]
+    Codec.make "ArrTop" Fun.id
+      Codec.[ Field.make "xs" (array ~len:(int 2) (codec inner)) $ Fun.id ]
   in
   let s = Everparse.project ~mode:`Ffi arr in
   Alcotest.(check (list string)) "array elements" [ "xs" ] (visitor_names s);
@@ -1283,15 +1311,16 @@ let test_3d_span_guard_once () =
     flatten (to_3d (Wire.Private.Everparse.module_ (Everparse.project c)))
   in
   let checked =
-    Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
+    Field.make "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
   in
   let c =
-    Codec.v "GuardOnce"
+    Codec.make "GuardOnce"
       (fun l p -> (l, p))
       Codec.
         [
           checked $ fst;
-          Field.v "p" (byte_slice ~size:Expr.(Field.ref checked - int 8)) $ snd;
+          Field.make "p" (byte_slice ~size:Expr.(Field.ref checked - int 8))
+          $ snd;
         ]
   in
   let out = render c in
@@ -1301,16 +1330,16 @@ let test_3d_span_guard_once () =
   Alcotest.(check bool)
     "and not repeated" false
     (contains ~sub:"&& (length >= 8)" out);
-  let plain = Field.v "n" uint8 in
+  let plain = Field.make "n" uint8 in
   let twice =
-    Codec.v "GuardTwice"
+    Codec.make "GuardTwice"
       (fun n a b -> (n, a, b))
       Codec.
         [
           (plain $ fun (n, _, _) -> n);
-          ( Field.v "a" (byte_slice ~size:Expr.(Field.ref plain - int 2))
+          ( Field.make "a" (byte_slice ~size:Expr.(Field.ref plain - int 2))
           $ fun (_, a, _) -> a );
-          ( Field.v "b" (byte_slice ~size:Expr.(Field.ref plain - int 2))
+          ( Field.make "b" (byte_slice ~size:Expr.(Field.ref plain - int 2))
           $ fun (_, _, b) -> b );
         ]
   in
@@ -1322,9 +1351,9 @@ let test_3d_on_act_drops_bool_return () =
   (* An [:act] block is unit in 3D, so the trailing [return_bool] of an
      [on_act] body, a no-op success in OCaml, is dropped. *)
   let out = Param.output "out" uint8 in
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.make "v" uint8 in
   let f =
-    Field.v "v" uint8
+    Field.make "v" uint8
       ~action:
         (Action.on_act
            [
@@ -1332,7 +1361,7 @@ let test_3d_on_act_drops_bool_return () =
              Action.return_bool (Expr.bool true);
            ])
   in
-  let codec = Codec.v "ActOnAct" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
+  let codec = Codec.make "ActOnAct" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out3d =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi codec))
   in
@@ -1357,9 +1386,9 @@ let test_3d_on_success_conditional_return () =
      the setter moves before the [if] and an [else { return true }] is
      added. *)
   let out = Param.output "out" uint8 in
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.make "v" uint8 in
   let f =
-    Field.v "v" uint8
+    Field.make "v" uint8
       ~action:
         (Action.on_success
            [
@@ -1367,7 +1396,7 @@ let test_3d_on_success_conditional_return () =
              Action.if_ (Expr.bool true) [ Action.return_bool (Expr.bool true) ];
            ])
   in
-  let codec = Codec.v "ActIf" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
+  let codec = Codec.make "ActIf" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out3d =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi codec))
   in
@@ -1393,9 +1422,9 @@ let test_3d_negative_literal_rejected () =
      it is built, not emitted as C EverParse cannot parse. *)
   let codec () =
     let f =
-      Field.v "a" uint8 ~where:(fun f -> Expr.(Field.ref f <> int (-1)))
+      Field.make "a" uint8 ~where:(fun f -> Expr.(Field.ref f <> int (-1)))
     in
-    Codec.v "NegLit" (fun a -> a) Codec.[ (f $ fun a -> a) ]
+    Codec.make "NegLit" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in
   Alcotest.(check bool)
     "negative literal refused" true (projects_or_raises codec)
@@ -1403,11 +1432,11 @@ let test_3d_negative_literal_rejected () =
 let test_3d_constant_arith_projects () =
   (* A [Sub] / [Mul] of constants folds, so the constraint projects. *)
   let constc =
-    Codec.v "ConstC"
+    Codec.make "ConstC"
       (fun a -> a)
       Codec.
         [
-          Field.v "a" uint8 ~where:(fun a ->
+          Field.make "a" uint8 ~where:(fun a ->
               Expr.(Field.ref a < int 10 * int 5))
           $ Fun.id;
         ]
@@ -1419,15 +1448,16 @@ let test_3d_constant_arith_projects () =
 let test_3d_byte_size_mul_bound_rejected () =
   let construct ~bound ~coeff =
     let f_count =
-      Field.v "count" uint32 ~where:(fun count ->
+      Field.make "count" uint32 ~where:(fun count ->
           Expr.(Field.ref count <= int bound))
     in
-    Codec.v "SizedProduct"
+    Codec.make "SizedProduct"
       (fun count data -> (count, data))
       Codec.
         [
           f_count $ fst;
-          Field.v "data" (byte_array ~size:Expr.(Field.ref f_count * int coeff))
+          Field.make "data"
+            (byte_array ~size:Expr.(Field.ref f_count * int coeff))
           $ snd;
         ]
   in
@@ -1441,14 +1471,14 @@ let test_3d_byte_size_mul_bound_rejected () =
   Alcotest.(check bool)
     "maximum below 2^32 remains projectable" false
     (projects_or_raises (fun () -> construct ~bound:536_870_911 ~coeff:8));
-  let f_count = Field.v "count" uint32 in
+  let f_count = Field.make "count" uint32 in
   let unbounded () =
-    Codec.v "UnboundedProduct"
+    Codec.make "UnboundedProduct"
       (fun count data -> (count, data))
       Codec.
         [
           f_count $ fst;
-          Field.v "data"
+          Field.make "data"
             (byte_array ~size:Expr.(int max_int * Field.ref f_count))
           $ snd;
         ]
@@ -1460,14 +1490,14 @@ let test_3d_byte_size_mul_bound_rejected () =
 let test_schema_authoritative () =
   (* A non-projectable constraint is refused when the codec is built, so
      every codec [Everparse.project] receives projects. *)
-  let f = Field.v "a" uint8 in
+  let f = Field.make "a" uint8 in
   let bad () =
-    Codec.v "SchemaNeg"
+    Codec.make "SchemaNeg"
       (fun a b -> (a, b))
       Codec.
         [
           f $ fst;
-          Field.v "b" uint8 ~where:(fun b ->
+          Field.make "b" uint8 ~where:(fun b ->
               Expr.(Field.ref f + Field.ref b <> int (-1)))
           $ snd;
         ]
@@ -1479,7 +1509,9 @@ let test_schema_authoritative () =
        false
      with Invalid_argument _ -> true);
   (* A projectable codec still produces a schema. *)
-  let ok = Codec.v "SchemaOk" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
+  let ok =
+    Codec.make "SchemaOk" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ]
+  in
   Alcotest.(check bool)
     "schema accepts a projectable codec" false
     (try
@@ -1491,9 +1523,9 @@ let test_signed_constraint_twos_complement () =
   (* A signed field projects to an unsigned UINT, so an ordering constraint is
      rewritten to compare the byte with its sign bit flipped. *)
   let f =
-    Field.v "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
+    Field.make "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
-  let codec = Codec.v "Signed" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
+  let codec = Codec.make "Signed" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi codec))
   in
@@ -1512,11 +1544,11 @@ let test_signed_equality_twos_complement () =
     to_3d
       (Wire.Private.Everparse.module_
          (Everparse.project ~mode:`Ffi
-            (Codec.v name
+            (Codec.make name
                (fun v -> v)
                Codec.
                  [
-                   ( Field.v "v" int8 ~where:(fun f -> k (Field.ref f))
+                   ( Field.make "v" int8 ~where:(fun f -> k (Field.ref f))
                    $ fun v -> v );
                  ])))
   in
@@ -1540,26 +1572,26 @@ let test_float_ordering_rejected () =
   (* IEEE bit patterns do not order as unsigned integers, so an ordering
      constraint on a float field is refused when the codec is built. *)
   let f =
-    Field.v "f" float32 ~where:(fun self -> Expr.(Field.ref self < int 100))
+    Field.make "f" float32 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
   Alcotest.(check bool)
     "float ordering rejected at build" true
     (raises_invalid (fun () ->
-         Codec.v "Flt" (fun v -> v) Codec.[ (f $ fun v -> v) ]))
+         Codec.make "Flt" (fun v -> v) Codec.[ (f $ fun v -> v) ]))
 
 let test_if_then_else_projects () =
   (* A size where a 0 field means the maximum. *)
-  let f_n = Field.v "N" uint16be in
+  let f_n = Field.make "N" uint16be in
   let span =
     Expr.if_then_else Expr.(Field.ref f_n = int 0) (int 65536) (Field.ref f_n)
   in
   let c =
-    Codec.v "Pg"
+    Codec.make "Pg"
       (fun n d -> (n, d))
       Codec.
         [
           (f_n $ fun (n, _) -> n);
-          (Field.v "Data" (byte_array ~size:span) $ fun (_, d) -> d);
+          (Field.make "Data" (byte_array ~size:span) $ fun (_, d) -> d);
         ]
   in
   let out =
@@ -1571,10 +1603,10 @@ let test_if_then_else_projects () =
 
 let test_3d_int64_literal_uses_unsigned_decimal () =
   let f =
-    Field.v "a" uint64be ~where:(fun self ->
+    Field.make "a" uint64be ~where:(fun self ->
         Expr.(Field.int64 self > int64 Int64.min_int))
   in
-  let codec = Codec.v "I64Lit" Fun.id Codec.[ f $ Fun.id ] in
+  let codec = Codec.make "I64Lit" Fun.id Codec.[ f $ Fun.id ] in
   let out3d =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi codec))
   in
@@ -1586,13 +1618,13 @@ let test_3d_int64_mask_projects () =
   (* A sign-magnitude bound on a mapped uint64 masks the sign bit with an int64
      AND, which projects as an [&] refinement. *)
   let f =
-    Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
+    Field.make "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
       ~where:(fun self ->
         Expr.(
           land64 (Field.int64 self) (int64 0x7FFF_FFFF_FFFF_FFFFL)
           <= int64 (Int64.of_int max_int)))
   in
-  let codec = Codec.v "MaskSeek" Fun.id Codec.[ f $ Fun.id ] in
+  let codec = Codec.make "MaskSeek" Fun.id Codec.[ f $ Fun.id ] in
   let out =
     to_3d
       (Wire.Private.Everparse.module_
@@ -1607,10 +1639,10 @@ let test_3d_field_pos_rejected () =
      it is built, not emitted as an undefined identifier. *)
   let codec () =
     let f =
-      Field.v "a" uint8 ~where:(fun _ ->
+      Field.make "a" uint8 ~where:(fun _ ->
           Expr.(Wire.Private.(of_expr Types.field_pos) = int 0))
     in
-    Codec.v "FieldPos" (fun a -> a) Codec.[ (f $ fun a -> a) ]
+    Codec.make "FieldPos" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in
   Alcotest.(check bool) "field_pos refused" true (projects_or_raises codec)
 

@@ -9,11 +9,11 @@ let generators c =
     match f () with () -> None | exception Invalid_argument why -> Some why
   in
   [
-    ( "Wire_ocaml.v ~target:`OCaml",
-      refusal (fun () -> ignore (Wire_ocaml.v ~target:`OCaml c)) );
-    ( "Wire_ocaml.v ~target:`OxCaml",
-      refusal (fun () -> ignore (Wire_ocaml.v ~target:`OxCaml c)) );
-    ("Wire_rust.v", refusal (fun () -> ignore (Wire_rust.v c)));
+    ( "Wire_ocaml.make ~target:`OCaml",
+      refusal (fun () -> ignore (Wire_ocaml.make ~target:`OCaml c)) );
+    ( "Wire_ocaml.make ~target:`OxCaml",
+      refusal (fun () -> ignore (Wire_ocaml.make ~target:`OxCaml c)) );
+    ("Wire_rust.make", refusal (fun () -> ignore (Wire_rust.make c)));
   ]
 
 (* A shape outside [refused] has a module from every generator; a shape in it

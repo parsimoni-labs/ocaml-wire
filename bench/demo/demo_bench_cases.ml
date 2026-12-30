@@ -247,10 +247,10 @@ let minimal_case =
       set;
       write_template = Bytes.copy minimal_dataset.packed;
       write_offset = 0;
-      write_value = Wire.UInt8.v 42;
+      write_value = Wire.UInt8.of_int 42;
       equal = Wire.UInt8.equal;
       bench_read = true;
-      of_c_field = of_int Wire.UInt8.v;
+      of_c_field = of_int Wire.UInt8.of_int;
     }
 
 let all_ints_case =
@@ -436,10 +436,10 @@ let ipv4_case =
       set;
       write_template = Bytes.copy ipv4_dataset.items.(0);
       write_offset = 0;
-      write_value = Wire.UInt32.v 0x0A00_0001;
+      write_value = Wire.UInt32.of_int 0x0A00_0001;
       equal = Wire.UInt32.equal;
       bench_read = true;
-      of_c_field = of_int Wire.UInt32.v;
+      of_c_field = of_int Wire.UInt32.of_int;
     }
 
 let tcp_case =
@@ -457,10 +457,10 @@ let tcp_case =
       set;
       write_template = Bytes.copy tcp_dataset.items.(0);
       write_offset = 0;
-      write_value = Wire.UInt16.v 8080;
+      write_value = Wire.UInt16.of_int 8080;
       equal = Wire.UInt16.equal;
       bench_read = true;
-      of_c_field = of_int Wire.UInt16.v;
+      of_c_field = of_int Wire.UInt16.of_int;
     }
 
 let tcp_syn_case =
@@ -562,10 +562,10 @@ let constrained_case =
       set;
       write_template = Bytes.copy constrained_dataset.items.(0);
       write_offset = 0;
-      write_value = Wire.UInt8.v 9;
+      write_value = Wire.UInt8.of_int 9;
       equal = Wire.UInt8.equal;
       bench_read = true;
-      of_c_field = of_int Wire.UInt8.v;
+      of_c_field = of_int Wire.UInt8.of_int;
     }
 
 let all_cases =
@@ -627,7 +627,7 @@ let verify_nested_write ~label ~set ~get ~equal value () =
 let nested_tcp_dst_write_case =
   let set = set Net.tcp_codec Net.bf_tcp_dst_port in
   let get = get Net.tcp_codec Net.bf_tcp_dst_port in
-  let value = Wire.UInt16.v 8080 in
+  let value = Wire.UInt16.of_int 8080 in
   {
     label = "Eth->TCP.dst_port (3 layers)";
     run = (fun () -> set tcp_frame (nested_tcp_off tcp_frame) value);
@@ -639,7 +639,7 @@ let nested_tcp_dst_write_case =
 let tcp_dst_port_write_case =
   let set = set Net.tcp_codec Net.bf_tcp_dst_port in
   let get = get Net.tcp_codec Net.bf_tcp_dst_port in
-  let value = Wire.UInt16.v 8080 in
+  let value = Wire.UInt16.of_int 8080 in
   {
     label = "TCP.dst_port (uint16be)";
     run = (fun () -> set tcp_frame tcp_off value);

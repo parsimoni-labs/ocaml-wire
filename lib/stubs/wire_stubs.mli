@@ -46,12 +46,12 @@
     type header = { version : int; length : UInt16.t }
 
     let codec =
-      Codec.v "Header"
+      Codec.make "Header"
         (fun version length -> { version; length })
         Codec.
           [
-            (Field.v "Version" (bits ~width:4 U8) $ fun h -> h.version);
-            (Field.v "Length" uint16be $ fun h -> h.length);
+            (Field.make "Version" (bits ~width:4 U8) $ fun h -> h.version);
+            (Field.make "Length" uint16be $ fun h -> h.length);
           ]
 
     let run () =

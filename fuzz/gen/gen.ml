@@ -8,7 +8,7 @@ type 'a t = {
   env : env_strategy option;
   adversarial_value : 'a Alcobar.gen option;
   fields : 'a field_check list;
-      (* [Codec.v] keeps each field's Wire field and projection here, which the
+      (* [Codec.make] keeps each field's Wire field and projection here, which the
          sealed codec drops. *)
 }
 
@@ -98,10 +98,12 @@ let bytes_any = Alcobar.map Alcobar.[ Alcobar.bytes ] bytes_of_string
    the same pair to reach the slot through [View.get]. *)
 let leaf_codec_name = "_leaf"
 let leaf_slot_name = "v"
-let leaf_field typ = Wire.Codec.(Wire.Field.v leaf_slot_name typ $ fun v -> v)
+
+let leaf_field typ =
+  Wire.Codec.(Wire.Field.make leaf_slot_name typ $ fun v -> v)
 
 let codec_of_typ typ =
-  Wire.Codec.v leaf_codec_name (fun v -> v) Wire.Codec.[ leaf_field typ ]
+  Wire.Codec.make leaf_codec_name (fun v -> v) Wire.Codec.[ leaf_field typ ]
 
 (* Checkers for a hand-built record, which seals its own codec: without them
    its fields (bitfields sharing a word, a span an earlier field sizes) are not
@@ -150,7 +152,7 @@ let above_byte_width size =
   let max_v = (1 lsl (size * 8)) - 1 in
   Alcobar.map
     Alcobar.[ Alcobar.int ]
-    (fun n -> Wire.UInt63.v (n land max_v lor (max_v + 1)))
+    (fun n -> Wire.UInt63.of_int (n land max_v lor (max_v + 1)))
 
 (* A byte string of one of the lengths around [n], for a byte span whose
    declared size is [n]: only the exact length may encode. *)

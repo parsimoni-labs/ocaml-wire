@@ -14,7 +14,7 @@ let map_path (m : map) = m.path
 
 type t = Decl.t
 
-let v = Decl.v
+let make = Decl.make
 let name = Decl.name
 
 module Plan = Plan

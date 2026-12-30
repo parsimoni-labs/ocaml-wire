@@ -11,7 +11,7 @@ let write file s =
    those of the record it holds under [inner]. *)
 let stacked target =
   let m =
-    Wire_ocaml.v ~target
+    Wire_ocaml.make ~target
       ~folds:
         [
           Wire_gen.fold_paths
@@ -35,7 +35,7 @@ let () =
     if Array.exists (String.equal "--oxcaml") Sys.argv then `OxCaml else `OCaml
   in
   let g name c =
-    let m = Wire_ocaml.v ~target c in
+    let m = Wire_ocaml.make ~target c in
     write name (Wire_ocaml.to_ml m);
     write (name ^ "i") (Wire_ocaml.to_mli m)
   in

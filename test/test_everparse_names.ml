@@ -6,9 +6,9 @@ open Test_helpers
    two different declarations under one name in one schema are refused. *)
 let test_duplicate_declaration_names_rejected () =
   let two name a b =
-    Codec.v name
+    Codec.make name
       (fun x y -> (x, y))
-      Codec.[ Field.v "x" a $ fst; Field.v "y" b $ snd ]
+      Codec.[ Field.make "x" a $ fst; Field.make "y" b $ snd ]
   in
   let refuses what c =
     match
@@ -27,12 +27,12 @@ let test_duplicate_declaration_names_rejected () =
        (codec (two "Dk" uint8 uint8))
        (codec (two "Dk" uint16 uint16)));
   refuses "enums"
-    (Codec.v "EClash"
+    (Codec.make "EClash"
        (fun x y -> (x, y))
        Codec.
          [
-           Field.v "x" (enum "Dup" [ ("A", 1) ] uint8) $ fst;
-           Field.v "y" (enum "Dup" [ ("B", 9) ] uint8) $ snd;
+           Field.make "x" (enum "Dup" [ ("A", 1) ] uint8) $ fst;
+           Field.make "y" (enum "Dup" [ ("B", 9) ] uint8) $ snd;
          ])
 
 (* Two different casetypes under one name are refused as two sub-codecs are.
@@ -40,18 +40,18 @@ let test_duplicate_declaration_names_rejected () =
 let body second =
   casetype "Body" uint8
     [
-      case ~index:(UInt8.v 1) uint8
+      case ~index:(UInt8.of_int 1) uint8
         ~inject:(fun v -> `A v)
         ~project:(function `A v -> Some v | `B _ -> None);
-      case ~index:(UInt8.v 2) second
+      case ~index:(UInt8.of_int 2) second
         ~inject:(fun v -> `B v)
         ~project:(function `B v -> Some v | `A _ -> None);
     ]
 
 let two_bodies name b1 b2 =
-  Codec.v name
+  Codec.make name
     (fun x y -> (x, y))
-    Codec.[ Field.v "x" b1 $ fst; Field.v "y" b2 $ snd ]
+    Codec.[ Field.make "x" b1 $ fst; Field.make "y" b2 $ snd ]
 
 let test_3d_casetype_name_collision () =
   (match
@@ -246,8 +246,8 @@ let codec_3d c =
     (Wire.Private.Everparse.module_ (Everparse.project c))
 
 let one_field_codec name typ =
-  let f = Field.v "k" typ in
-  Codec.v name Fun.id Codec.[ f $ Fun.id ]
+  let f = Field.make "k" typ in
+  Codec.make name Fun.id Codec.[ f $ Fun.id ]
 
 (* An enum's name and constants are escaped as a field's are, and each
    constant is prefixed by its enum's name. *)
@@ -277,10 +277,10 @@ let test_3d_enum_constants () =
   Alcotest.(check bool)
     "end and end_" true
     (contains ~sub:"E_end = 1" out && contains ~sub:"E_end_ = 2" out);
-  let a = Field.v "a" (enum "Color" [ ("Red", 1) ] uint8) in
-  let b = Field.v "b" (enum "Fruit" [ ("Red", 3) ] uint8) in
+  let a = Field.make "a" (enum "Color" [ ("Red", 1) ] uint8) in
+  let b = Field.make "b" (enum "Fruit" [ ("Red", 3) ] uint8) in
   let out =
-    codec_3d (Codec.v "Two" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
+    codec_3d (Codec.make "Two" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
   in
   Alcotest.(check bool)
     "Red in two enums" true
@@ -303,14 +303,14 @@ let test_3d_enum_constants () =
    the module's namespace with the entrypoint's. *)
 let test_3d_nested_enum_declared () =
   let inner = one_field_codec "Inner" (enum "Color" [ ("Red", 1) ] uint8) in
-  let f = Field.v "i" (codec inner) in
-  let out = codec_3d (Codec.v "Outer" Fun.id Codec.[ f $ Fun.id ]) in
+  let f = Field.make "i" (codec inner) in
+  let out = codec_3d (Codec.make "Outer" Fun.id Codec.[ f $ Fun.id ]) in
   Alcotest.(check bool) "enum declared" true (contains ~sub:"enum Color {" out);
-  let a = Field.v "a" (enum "Color" [ ("Red", 1) ] uint8) in
+  let a = Field.make "a" (enum "Color" [ ("Red", 1) ] uint8) in
   let other = one_field_codec "Other" (enum "Fruit" [ ("Red", 3) ] uint8) in
-  let b = Field.v "b" (codec other) in
+  let b = Field.make "b" (codec other) in
   let out =
-    codec_3d (Codec.v "Mix" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
+    codec_3d (Codec.make "Mix" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
   in
   Alcotest.(check bool)
     "Red in an enum and a sub-codec's enum" true
@@ -319,11 +319,12 @@ let test_3d_nested_enum_declared () =
      base and keeps the refinement on the field. *)
   let kind = enum "Kind" [ ("A", 1) ] uint8 in
   let inner =
-    Codec.v "InnerW" Fun.id
-      Codec.[ Field.v "k" ~where:(fun _ -> Expr.(int 0 = int 0)) kind $ Fun.id ]
+    Codec.make "InnerW" Fun.id
+      Codec.
+        [ Field.make "k" ~where:(fun _ -> Expr.(int 0 = int 0)) kind $ Fun.id ]
   in
-  let f = Field.v "i" (codec inner) in
-  let out = codec_3d (Codec.v "OuterW" Fun.id Codec.[ f $ Fun.id ]) in
+  let f = Field.make "i" (codec inner) in
+  let out = codec_3d (Codec.make "OuterW" Fun.id Codec.[ f $ Fun.id ]) in
   Alcotest.(check bool)
     "bare base declared" true
     (contains ~sub:"UINT8 enum Kind {" out);
@@ -332,14 +333,14 @@ let test_3d_nested_enum_declared () =
 (* Two different enums cannot share a name across a record and its sub-codecs.
    The same enum used twice is declared once. *)
 let test_3d_nested_enum_mismatch () =
-  let sub name e = Field.v name (codec (one_field_codec ("In_" ^ name) e)) in
+  let sub name e = Field.make name (codec (one_field_codec ("In_" ^ name) e)) in
   let pair name a b =
-    Codec.v name (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]
+    Codec.make name (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]
   in
   let red = enum "Color" [ ("Red", 1) ] uint8 in
   let refused what other =
     invalid_arg_mentions what [ "two different enums"; "\"Color\"" ] (fun () ->
-        codec_3d (pair "Mix" (Field.v "a" red) (sub "b" other)));
+        codec_3d (pair "Mix" (Field.make "a" red) (sub "b" other)));
     invalid_arg_mentions (what ^ ", both in sub-codecs")
       [ "two different enums"; "\"Color\"" ] (fun () ->
         codec_3d (pair "Subs" (sub "a" red) (sub "b" other)))
@@ -347,17 +348,17 @@ let test_3d_nested_enum_mismatch () =
   refused "other cases" (enum "Color" [ ("Green", 2) ] uint8);
   refused "another value" (enum "Color" [ ("Red", 2) ] uint8);
   refused "another base" (enum "Color" [ ("Red", 1) ] uint16);
-  let out = codec_3d (pair "Same" (Field.v "a" red) (sub "b" red)) in
+  let out = codec_3d (pair "Same" (Field.make "a" red) (sub "b" red)) in
   Alcotest.(check int)
     "declared once" 1
     (List.length (Re.all (Re.compile (Re.str "enum Color {")) out))
 
 (* The anonymous padding of a reversed bit group takes a name no field has. *)
 let test_3d_padding_name_is_fresh () =
-  let a = Field.v "_anon_0" uint8 in
-  let b = Field.v "b" (bits ~width:3 U8) in
+  let a = Field.make "_anon_0" uint8 in
+  let b = Field.make "b" (bits ~width:3 U8) in
   let out =
-    codec_3d (Codec.v "Pad" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
+    codec_3d (Codec.make "Pad" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ])
   in
   Alcotest.(check bool) "field kept" true (contains ~sub:"UINT8 _anon_0;" out);
   Alcotest.(check bool)
