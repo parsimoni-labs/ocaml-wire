@@ -20,7 +20,7 @@
           [
             make ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ]
               Space.packet_codec;
-            v Space.clcw_codec;
+            make Space.clcw_codec;
           ])
     v}
     {v

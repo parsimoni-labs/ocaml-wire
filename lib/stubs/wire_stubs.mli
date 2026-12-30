@@ -39,8 +39,9 @@
     [Make] raises [Invalid_argument] when applied to a codec other than the one
     {!generate} wrote the stubs from (the codec's digest differs).
 
-    {b Typical usage} (in a code-generation executable):
-    {[
+    {b Typical usage} (in a code-generation executable, which writes the stubs
+    when it runs):
+    {@ocaml skip[
     open Wire
 
     type header = { version : int; length : UInt16.t }
@@ -54,10 +55,11 @@
             (Field.make "Length" uint16be $ fun h -> h.length);
           ]
 
-    let run () =
+    let () =
       Wire_stubs.generate ~schema_dir:"schemas" ~outdir:"."
         [ Wire_3d.pack codec ]
     ]}
+    {v   (executable (name gen) (libraries wire wire.3d wire.stubs)) v}
 
     The program that links the stubs applies their functor to the same codec,
     [module H = Stubs.Header.Make (struct type r = header let codec = codec

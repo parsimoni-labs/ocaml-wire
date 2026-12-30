@@ -23,9 +23,6 @@ type clcw = {
 val clcw_codec : clcw Wire.Codec.t
 (** Codec for the 4-byte CLCW bitfield structure. *)
 
-val clcw_struct : Wire.Private.Everparse.Raw.struct_
-(** Wire struct descriptor for EverParse code generation. *)
-
 val clcw_size : int
 (** Wire size of a CLCW frame in bytes. *)
 
@@ -74,9 +71,6 @@ type packet = {
 
 val packet_codec : packet Wire.Codec.t
 (** Codec for the 6-byte CCSDS Space Packet primary header. *)
-
-val packet_struct : Wire.Private.Everparse.Raw.struct_
-(** Wire struct descriptor for EverParse code generation. *)
 
 val packet_size : int
 (** Wire size of a Space Packet header in bytes. *)
@@ -146,9 +140,6 @@ type tm_frame = {
 
 val tm_frame_codec : tm_frame Wire.Codec.t
 (** Codec for the 6-byte TM Transfer Frame primary header. *)
-
-val tm_frame_struct : Wire.Private.Everparse.Raw.struct_
-(** Wire struct descriptor for EverParse code generation. *)
 
 val tm_frame_size : int
 (** Wire size of a TM Frame header in bytes. *)

@@ -288,7 +288,6 @@ let expr_cases =
       Expr.(if_then_else (len_ref = int 0) (int 8) len_ref),
       "if len == 0 then 8 else len" );
     ("sizeof", sizeof uint32be, "data (4 bytes)");
-    ("sizeof of a variable type", sizeof (byte_array ~size:len_ref), "sizeof");
     ("sizeof_this", Expr.(len_ref - sizeof_this), "len - sizeof(this)");
     ( "field_pos",
       Expr.(len_ref + Wire.Private.(of_expr Types.field_pos)),

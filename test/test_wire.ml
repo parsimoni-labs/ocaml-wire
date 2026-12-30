@@ -714,6 +714,14 @@ let test_sizeof () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
+(* 3D reads the size of a variable-size type as its fixed prefix, which the
+   OCaml reading does not compute, so [sizeof] refuses it. *)
+let test_sizeof_variable () =
+  let len = field "len" uint8 in
+  match sizeof (byte_array ~size:(field_ref len)) with
+  | _ -> Alcotest.fail "sizeof of a variable-size type"
+  | exception Invalid_argument _ -> ()
+
 let test_sizeof_this () =
   (* [sizeof_this] is the size of the whole fixed prefix wherever it is read,
      not the offset of the reading field, as 3D's [sizeof(this)]. *)
@@ -1451,6 +1459,7 @@ let suite =
         test_param_encode_unbound;
       (* sizeof / sizeof_this / field_pos *)
       Alcotest.test_case "sizeof" `Quick test_sizeof;
+      Alcotest.test_case "sizeof variable" `Quick test_sizeof_variable;
       Alcotest.test_case "sizeof_this" `Quick test_sizeof_this;
       Alcotest.test_case "sizeof_this fail" `Quick test_sizeof_this_fail;
       Alcotest.test_case "field_pos" `Quick test_field_pos;

@@ -4,7 +4,7 @@
     {!val-fold}, {!val-reduce} and {!val-map}, which [Wire_ocaml.make] and
     [Wire_rust.make] both take:
     {v
-    let folds = [ Wire_gen.fold Codec.[ Space.apid ] ]
+    let folds = [ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ]
     let () = Wire_ocaml.(main [ make ~folds Space.packet_codec ])
     v}
     {!make} declares the module once for every language, as [Wire_ocaml.gen]

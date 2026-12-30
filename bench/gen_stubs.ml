@@ -9,7 +9,11 @@ let schema_dir = if Array.length Sys.argv > 1 then Sys.argv.(1) else "schemas"
 
 let structs =
   Demo_bench_cases.projection_structs
-  @ [ Space.clcw_struct; Space.packet_struct; Space.tm_frame_struct ]
+  @ [
+      Wire.Private.Everparse.Raw.struct_of_codec Space.clcw_codec;
+      Wire.Private.Everparse.Raw.struct_of_codec Space.packet_codec;
+      Wire.Private.Everparse.Raw.struct_of_codec Space.tm_frame_codec;
+    ]
 
 (* Variable-size schemas whose validator and default visitor only C benchmark
    loops use (bench/rust/everparse): archived with the others, no OCaml stub. *)

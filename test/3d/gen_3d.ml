@@ -114,22 +114,29 @@ let generate () =
   to_3d_file "FieldDependence.3d" (field_dependence ());
 
   (* Demo schemas *)
-  gen_struct "Minimal" Demo.minimal_struct;
-  gen_struct "AllInts" Demo.all_ints_struct;
-  gen_struct "Bitfield8" Demo.bf8_struct;
-  gen_struct "Bitfield16" Demo.bf16_struct;
-  gen_struct "Bitfield32" Demo.bf32_struct;
-  gen_struct "BoolFields" Demo.bool_fields_struct;
-  gen_struct "LargeMixed" Demo.large_mixed_struct;
+  gen_struct "Minimal" (struct_of_codec Demo.minimal_codec);
+  gen_struct "AllInts" (struct_of_codec Demo.all_ints_codec);
+  gen_struct "Bitfield8" (struct_of_codec Demo.bf8_codec);
+  gen_struct "Bitfield16" (struct_of_codec Demo.bf16_codec);
+  gen_struct "Bitfield32" (struct_of_codec Demo.bf32_codec);
+  gen_struct "BoolFields" (struct_of_codec Demo.bool_fields_codec);
+  gen_struct "LargeMixed" (struct_of_codec Demo.large_mixed_codec);
 
   (* Space schemas *)
-  gen_struct "CLCW" Space.clcw_struct;
-  gen_struct "SpacePacket" Space.packet_struct;
-  gen_struct "TMFrame" Space.tm_frame_struct;
+  gen_struct "CLCW" (struct_of_codec Space.clcw_codec);
+  gen_struct "SpacePacket" (struct_of_codec Space.packet_codec);
+  gen_struct "TMFrame" (struct_of_codec Space.tm_frame_codec);
 
   (* Net schemas *)
-  List.iter (fun s -> gen_struct (struct_name s) s) Net.all_structs;
-  assert (List.length Net.all_schemas = List.length Net.all_structs);
+  List.iter
+    (fun s -> gen_struct (struct_name s) s)
+    Net.
+      [
+        struct_of_codec ethernet_codec;
+        struct_of_codec ipv4_codec;
+        struct_of_codec tcp_codec;
+        struct_of_codec udp_codec;
+      ];
 
   (* Standalone specs: one FFI-free [.3d] per protocol family, which the [3d]
      alias compiles to C. *)

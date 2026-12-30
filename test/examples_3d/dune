@@ -1,12 +1,20 @@
+; The 3D of the example codecs, written for [make 3d], which checks it with
+; 3d.exe.
+
+(library
+ (name examples_3d)
+ (modules examples_3d)
+ (libraries wire demo space net))
+
 (executable
  (name gen_3d)
  (modules gen_3d)
- (libraries wire demo space net))
+ (libraries wire examples_3d demo space net))
 
 (test
  (name validate_3d)
  (modules validate_3d)
- (libraries wire wire.3d demo space net finance alcotest fmt))
+ (libraries wire wire.3d examples_3d demo space net finance alcotest fmt))
 
 (rule
  (targets

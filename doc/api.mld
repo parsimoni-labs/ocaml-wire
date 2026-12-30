@@ -125,7 +125,7 @@ OCaml module links [wire.runtime] only.
 {v
 (* gen.ml *)
 let () =
-  Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Codec.[ Space.apid ] ] Space.packet_codec ])
+  Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ] Space.packet_codec ])
 
 (* dune *)
 (rule

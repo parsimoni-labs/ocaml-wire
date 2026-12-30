@@ -318,6 +318,13 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `Param.bind` raises `Invalid_argument` on a value outside the range of the
+  parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D
+  would read truncated (#712, @samoht)
+
+- `sizeof` raises `Invalid_argument` on a type of no constant size, whose size
+  the OCaml check read as 0 where 3D reads its fixed prefix (#712, @samoht)
+
 - `Wire_ocaml` and `Wire_rust` write the module of a `casetype` whose case
   tag the native int does not hold, a `uint64` with its top bit set or an
   `int64` below `-2^62`, which they refused, and compare a 64-bit tag on its

@@ -39,7 +39,7 @@
             (Field.make "Length" uint16be $ fun h -> h.length);
           ]
 
-    let main () = Wire_3d.main ~mode:`Ffi ~package:"hdr" [ Wire_3d.pack codec ]
+    let () = Wire_3d.main ~mode:`Ffi ~package:"hdr" [ Wire_3d.pack codec ]
     ]}
 
     [mode] is mandatory: [`Ffi] emits the per-codec FFI artifacts above,
@@ -48,7 +48,7 @@
 
     With a minimal [dune] that includes the generated rules:
     {v
-      (executable (name gen) (libraries clcw wire.3d))
+      (executable (name gen) (libraries wire wire.3d))
       (rule (mode promote) (alias 3d)
        (targets dune.inc) (action (run %{exe:gen.exe} dune)))
       (include dune.inc)

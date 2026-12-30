@@ -153,8 +153,9 @@ module Param : sig
   (** [bind p v env] is [env] with the input [p] bound to [v].
 
       Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
-      [p], or if [v] cannot fit the platform's native integer representation
-      used by parameter environments. *)
+      [p], if [v] cannot fit the platform's native integer representation used
+      by parameter environments, or if [v] is outside the range of [p]'s type,
+      such as [16] for a parameter of [bits ~width:4 U8]. *)
 
   val get : env -> ('a, 'k) t -> 'a
   (** [get env p] is the value of [p] in [env]; for an output, read it after
@@ -214,7 +215,8 @@ val int : int -> int expr
 (** [int n] is the constant [n]. *)
 
 val sizeof : 'a typ -> int expr
-(** [sizeof t] is the size in bytes of the fixed-size description [t]. *)
+(** [sizeof t] is the size in bytes of the fixed-size description [t]. Raises
+    [Invalid_argument] if the size of [t] is not a constant. *)
 
 val sizeof_this : int expr
 (** [sizeof_this] is the size in bytes of the enclosing description's fixed
@@ -577,7 +579,9 @@ module Field : sig
 
   val ref : 'a t -> int expr
   (** [ref f] is the integer value of [f] as an expression. The wire type of [f]
-      is or wraps an integer, a {!bit} included. *)
+      is or wraps an integer, a {!bit} included: {!Codec.make} raises
+      [Invalid_argument] on a codec that reads a field of any other type with
+      [ref]. *)
 
   val int64 : 'a t -> int64 expr
   (** [int64 f] is the value of [f] as a 64-bit expression, with no truncation
@@ -1040,9 +1044,12 @@ module Codec : sig
       verified backend can express; on a repeated field or parameter name; on a
       constraint or action that reads a field after its own, or a constraint on
       a field EverParse does not refine; on a size expression that refers to a
-      field it cannot see, a bitfield after a variable-size field, or fixed
-      fields that add up to more than a buffer can hold; and on a path ([( / )])
-      in [fields]. *)
+      field it cannot see, or a bitfield after a variable-size field; and on a
+      path ([( / )]) in [fields].
+
+      The codec is compiled on its first use, so the first {!decode}, {!encode}
+      or {!View.val-check} of it raises [Invalid_argument] on fixed fields that
+      add up to more than a buffer can hold. *)
 
   (** {2:layers Layers}
 
@@ -1217,7 +1224,9 @@ module View : sig
 
       [check] never raises on [buf], [off] or [len]: a negative [off] or a
       window [buf] does not hold is an {!Error.constructor-Unexpected_eof} at
-      [off]. Raises [Invalid_argument] only on [env], as {!Codec.decode} does.
+      [off]. Raises [Invalid_argument] on [env], as {!Codec.decode} does, and,
+      on the first use of [c], which compiles it, on the mistakes in [c]'s
+      description that {!Codec.make} leaves to the compile.
 
       A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
       read what {!Codec.decode} of the window reads. A caller that writes those
