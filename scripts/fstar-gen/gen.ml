@@ -147,6 +147,20 @@ let swap a b : Ir.t -> Ir.t option = function
                args ))
   | _ -> None
 
+(* The output [name] the visitor is handed, times [2^16]. *)
+let scale name : Ir.t -> Ir.t option = function
+  | Apply (f, args) when List.mem_assoc (Ir.Lab name) args ->
+      Some
+        (Apply
+           ( f,
+             List.map
+               (function
+                 | Ir.Lab l, x when l = name ->
+                     (Ir.Lab l, Ir.Op (Int, Mul, x, Int (Int, 65536L)))
+                 | arg -> arg)
+               args ))
+  | _ -> None
+
 (* Mutants of the step walk. *)
 let step_mutants =
   let walk = [ "fold_step_within" ] in
@@ -183,6 +197,23 @@ let step_mutants =
       calls = true;
       site = load ~from:0 ~into:1;
       refused = "OxStepProof.fst";
+    };
+  ]
+
+(* Mutants of the step walk that an [int] of 63 bits hides. *)
+let narrow_mutants =
+  [
+    (* Tiny's step walk handing the visitor [b], 16 bits, times [2^16]: the
+       product fits an [int] of 63 bits and the step module verifies, but
+       it fits none of 31 or 32, so the narrow module must not. *)
+    {
+      name = "TinyNarrowMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_within" ];
+      calls = true;
+      site = scale "b";
+      refused = "NarrowStep.fst";
     };
   ]
 
@@ -243,4 +274,4 @@ let () =
     (fun (Proved.Codec (name, c)) ->
       emit dir name c (Wire_fstar.files ~codec:name (declared name c)))
     Proved.all;
-  List.iter (emit_mutant dir) (step_mutants @ frame_mutants)
+  List.iter (emit_mutant dir) (step_mutants @ narrow_mutants @ frame_mutants)

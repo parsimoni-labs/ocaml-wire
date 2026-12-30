@@ -71,6 +71,8 @@
    ../fstar/Plan.Values.fst
    lib/WireGen.Lib.fst
    lib/WireGen.OCaml.fst
+   lib/WireGen.Width.fsti
+   lib/WireGen.Narrow.fst
    lib/WireGen.Defs.fst
    lib/WireGen.Tables.fst
    lib/WireGen.Tac.fst
@@ -80,6 +82,7 @@
    lib/WireGen.Ints.fsti
    lib/WireGen.Ints.fst
    lib/WireGen.Runtime.fst
+   lib/WireGen.NarrowRuntime.fst
    lib/WireGen.Pack.fst
    WireGen.Vectors.fst
    WireGen.VectorsOx.fst)))
@@ -374,6 +377,28 @@
   (run sh prove.sh refused gen TinyOxMutant)))
 
 (rule
+ (targets used.TinyNarrowMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh refused gen TinyNarrowMutant)))
+
+(rule
  (targets used.RegionFramesMutant)
  (enabled_if
   (= %{env:BUILD_EVERPARSE=} "1"))
@@ -450,6 +475,7 @@
    %{dep:used.IPv4Mutant}
    %{dep:used.ClcwStepMutant}
    %{dep:used.TinyOxMutant}
+   %{dep:used.TinyNarrowMutant}
    %{dep:used.RegionFramesMutant}
    %{dep:used.RegionSwapMutant})))
 
