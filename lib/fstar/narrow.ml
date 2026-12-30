@@ -28,14 +28,15 @@ let ocaml =
     "offset";
   ]
 
-(* The operators of [WireGen.Runtime] that answer an [int]. Those
-   [WireGen.NarrowRuntime] does not define are named there all the same, so
-   that F* refuses a module that calls one. *)
+(* The operators of [WireGen.Runtime] that answer an [int], or a result that
+   holds one. Those [WireGen.NarrowRuntime] does not define are named there
+   all the same, so that F* refuses a module that calls one. *)
 let runtime =
   [
     "sub";
     "rem";
     "lor";
+    "framed";
     "lxor";
     "div";
     "asr";

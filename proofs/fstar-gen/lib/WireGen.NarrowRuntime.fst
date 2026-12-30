@@ -84,3 +84,13 @@ let land_lor_zero (a b m:N.int)
     FStar.Classical.forall_intro bit;
     U.nth_lemma #W.int_size (U.logand #W.int_size pa pm) (U.zero W.int_size);
     U.nth_lemma #W.int_size (U.logand #W.int_size pb pm) (U.zero W.int_size)
+
+(* WireGen.Runtime's [framed], of positions of this width. *)
+let framed (at expected got:N.int) (r:R.result N.int R.error) : R.result N.int R.error =
+  match r with
+  | R.Error e ->
+      if got < expected && R.is_eof e then
+        R.Error ({ R.at = at; R.field = [];
+                   R.kind = R.Unexpected_eof expected (if got < 0 then 0 else got) })
+      else r
+  | _ -> r
