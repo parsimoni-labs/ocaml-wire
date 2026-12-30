@@ -9,6 +9,7 @@ type kind = Stock | Ox
 
 let step_name = function Stock -> "Step" | Ox -> "OxStep"
 let step_proof_name k = step_name k ^ "Proof"
+let narrow_name = function Stock -> "NarrowStep" | Ox -> "OxNarrowStep"
 let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
 let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
 let header = Flat.header
@@ -1787,6 +1788,23 @@ let fold_outputs ~wide fold =
             "the output %s, a 64-bit field the fold hands out as an int" n)
     (outputs fold)
 
+(* [step], the files of a step module and its proof, with the narrow module
+   after the step module where [m] loads on every width of [int]: one that
+   holds an integer of more than 31 bits refuses to load on an [int] of 32
+   bits or fewer, so its [int] is WireGen.OCaml's. *)
+let narrowed ~codec ~kind (m : Ir.modl) step =
+  match step with
+  | (file, text) :: proof when not m.wide ->
+      let name n = codec ^ "." ^ n in
+      (file, text)
+      :: ( name (narrow_name kind) ^ ".fst",
+           Narrow.of_step
+             ~step:(name (step_name kind))
+             ~m:(name (narrow_name kind))
+             text )
+      :: proof
+  | step -> step
+
 let files ~codec (s : Wire.Private.Types.struct_) modules =
   let modules = List.map (fun (t, m) -> (t, Submodules.flatten m)) modules in
   match
@@ -1813,7 +1831,7 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
       let kind = kind_of t in
       let sc, step = step_files ~codec ~kind ~outs m in
       let fold = Option.get (fold_of m) in
-      step
+      narrowed ~codec ~kind m step
       @ frame_files ~codec ~kind sc m
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
       @ check_files ~codec ~kind ~outs sc m

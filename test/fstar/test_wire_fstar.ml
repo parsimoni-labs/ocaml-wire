@@ -46,9 +46,11 @@ let test_layout () =
            "Flat.fst";
            "Visitor.fsti";
            "Step.fst";
+           "NarrowStep.fst";
            "StepProof.fsti";
            "StepProof.fst";
            "OxStep.fst";
+           "OxNarrowStep.fst";
            "OxStepProof.fsti";
            "OxStepProof.fst";
            "FramesProof.fsti";
@@ -101,6 +103,32 @@ let has ~what text subs =
       if not (contains ~sub text) then
         Alcotest.failf "%s lacks %S:\n%s" what sub text)
     subs
+
+(* A module that loads on every width of [int] has its step module again
+   with the [int] of that width, each operation and bound the width decides
+   named in WireGen.Narrow; one that holds an integer of more than 31 bits
+   has none. *)
+let test_narrow () =
+  let tiny = Trees.tiny ~ox:false in
+  let fs = get (files [ (Target.ocaml, tiny) ]) in
+  let narrow = file "Tiny.NarrowStep.fst" fs in
+  has ~what:"Tiny.NarrowStep.fst" narrow
+    [
+      "module Tiny.NarrowStep\n";
+      "module N = WireGen.Narrow\n";
+      "let base : (base:N.int{0 <= base /\\ base + len <= P.length buf}) = off \
+       in";
+      "(N.int64_of_int (P.u16be buf (N.add w 1)))";
+    ];
+  List.iter
+    (fun sub ->
+      if contains ~sub narrow then
+        Alcotest.failf "Tiny.NarrowStep.fst holds %S:\n%s" sub narrow)
+    [ "P.int{"; "P.buf)"; "P.add "; "(R.sub "; "144115188075855" ];
+  let fs = get (files [ (Target.ocaml, { tiny with wide = true }) ]) in
+  Alcotest.(check bool)
+    "no narrow module" false
+    (List.mem_assoc "Tiny.NarrowStep.fst" fs)
 
 (* A member is printed beside the fold; one with a node F* has no model of
    is left out, named with the node. *)
@@ -1354,6 +1382,7 @@ let suite =
     [
       Alcotest.test_case "layout" `Quick test_layout;
       Alcotest.test_case "guards" `Quick test_guard;
+      Alcotest.test_case "narrow" `Quick test_narrow;
       Alcotest.test_case "facts" `Quick test_facts;
       Alcotest.test_case "members" `Quick test_members;
       Alcotest.test_case "stores" `Quick test_stores;
