@@ -81,11 +81,20 @@ let types : list string = [
   `%EverParse3d.Interpreter.coerce;
 ]
 
-(* The type [t] of the value of a type of [m], written out but for
-   Prelude's types and the types [folded]. *)
-let node_type (m:string) (folded:list string) (t:T.term) : T.Tac unit =
+(* For [postprocess_with] on the written-out type of the value of a type:
+   [names], the definition whose [norm] writes it out, unfolded, and the
+   term that [norm] writes. *)
+let value_nf (names:list string) () : T.Tac unit =
+  T.norm [delta_only names; zeta; iota; primops];
+  T.trefl ()
+
+(* For [postprocess_with] on the type of the value of a type of [m] that
+   holds others: the type written out but for Prelude's types and the
+   types [folded]. *)
+let node_type (m:string) (folded:list string) () : T.Tac unit =
   let own = own m folded in
-  T.exact (T.norm_term [delta_only (types @ own); zeta; iota; primops] t)
+  T.norm [delta_only (types @ own); zeta; iota; primops];
+  T.trefl ()
 
 (* That the type of a value of [m] is the one [node_type] wrote, [names]
    the definitions that name it. *)
@@ -104,3 +113,51 @@ let unfold_node (m:string) (folded:list string) (names:list string) : T.Tac unit
   let own = own m folded in
   T.norm [delta_only (WireGen.Tac.interp @ own @ names); zeta_full; iota; primops];
   T.smt ()
+
+(* The first test of type [bool] a value is decided by: the scrutinee of
+   the match it is, through the matches on values it is under. *)
+let rec first_test (t:T.term) : T.Tac (option T.term) =
+  match T.inspect t with
+  | T.Tv_Match c _ _ -> (
+      match T.inspect c with
+      | T.Tv_Match _ _ _ | T.Tv_AscribedT _ _ _ _ | T.Tv_AscribedC _ _ _ _ ->
+          first_test c
+      | _ -> if T.term_eq (T.tc (T.cur_env ()) c) (`bool) then Some c else None)
+  | T.Tv_AscribedT e _ _ _ | T.Tv_AscribedC e _ _ _ -> first_test e
+  | _ -> None
+
+(* An equation of two readings, a test of either split into its two
+   branches, rewritten to its value in each and [names] unfolded again,
+   down to the answers, which [WireGen.Tac.congruence] compares one
+   argument at a time; a test met again, which its rewriting left, goes to
+   Z3. A reading of a type that holds others decides the
+   value of each before its own tests go on, which a reading field by
+   field interleaves: a match on that value is split at the first test it
+   waits on. *)
+let rec met (c:T.term) (seen:list T.term) : T.Tac bool =
+  match seen with
+  | [] -> false
+  | t :: rest -> if T.term_eq t c then true else met c rest
+
+let rec joins_ (seen:list T.term) (names:list string) : T.Tac unit =
+  T.norm [delta_only names; zeta; iota; primops];
+  match T.cur_formula () with
+  | T.Comp (T.Eq _) l r -> (
+      let c = match first_test l with Some c -> Some c | None -> first_test r in
+      match c with
+      | Some c ->
+          if met c seen then T.smt ()
+          else begin
+            T.cases_bool c;
+            T.iseq [ join (c :: seen) names; join (c :: seen) names ]
+          end
+      | None -> WireGen.Tac.congruence ())
+  | _ -> T.smt ()
+
+and join (seen:list T.term) (names:list string) () : T.Tac unit =
+  T.or_else
+    (fun () -> let h = T.implies_intro () in T.grewrite_eq h)
+    T.idtac;
+  joins_ seen names
+
+let joins (names:list string) : T.Tac unit = joins_ [] names

@@ -6,20 +6,31 @@ module Tiny.Flat
 open WireGen.Lib
 module P = WireGen.OCaml
 
-(* The value 3d.exe's parser builds, its type written out but for Prelude's types. *)
-let value : Type0 =
-  norm [delta_only [`%EverParse3d.Interpreter.as_type;
-         `%EverParse3d.Interpreter.dtyp_as_type;
-         `%EverParse3d.Interpreter.itype_as_type;
-         `%EverParse3d.Interpreter.type_of_binding;
-         `%EverParse3d.Interpreter.mk_dtyp_app;
-         `%EverParse3d.Interpreter.coerce];
-        delta_namespace ["Tiny"]; zeta; iota; primops]
-    (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))
+(* The value 3d.exe's parser builds. *)
+let value : Type0 = EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ())
 
-val spec (s:bytes) : GTot (option value)
+(* The reading of each 3D type: its outputs, and the bytes it reads, where its parser accepts the bytes. *)
 
-val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (o:option value) : r
+type tiny_o = {
+  tiny_a : P.int;
+  tiny_b : P.int;
+}
+
+let read_tiny (s:bytes) : option (tiny_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (tiny_o & nat) = None in
+  if len < 1 then invalid () else
+  let f_a1 = be s 0 1 in
+  if len < 3 then invalid () else
+  let f_b2 = be s 1 2 in
+  if not ((f_b2 >= 4)) then invalid () else
+  Some ({ tiny_a = f_a1; tiny_b = f_b2 }, 3)
+
+(* The outputs of a record of the entry, in the order [valid] takes them. *)
+let visit (#r:Type) (valid:P.int -> P.int -> r) (o:tiny_o) : r =
+  let { tiny_a = y1; tiny_b = y2 } = o in
+  valid y1
+    y2
 
 let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (s:bytes) : r =
   let len = Seq.length s in
@@ -59,6 +70,10 @@ let flat_set_b (#r:Type) (x0:P.int) (invalid:unit -> r) (valid:P.int -> P.int ->
   let f_b2 = be s 1 2 in
   if not ((x0 >= 4)) then invalid () else
   valid f_a1 x0
+
+val spec (s:bytes) : GTot (option value)
+
+val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (o:option value) : r
 
 val flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (s:bytes)
   : Lemma (answer invalid valid (spec s) == flat invalid valid s)
@@ -108,45 +123,83 @@ let unit_eq (s:LP.bytes)
           [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]
   = ()
 
-let spec (s:bytes) : GTot (option value) =
-  match LP.parse (Tiny.parser____WireTiny ()) s with
-  | None -> None
-  | Some (v, _) ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+let value_tiny : Type0 =
+  norm [delta_only [`%EverParse3d.Interpreter.as_type;
          `%EverParse3d.Interpreter.dtyp_as_type;
          `%EverParse3d.Interpreter.itype_as_type;
          `%EverParse3d.Interpreter.type_of_binding;
          `%EverParse3d.Interpreter.mk_dtyp_app;
          `%EverParse3d.Interpreter.coerce];
         delta_namespace ["Tiny"]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()));
-    Some (coerce_eq () v)
+    (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))
 
-#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
-let value_nf : Type0 =
-  FStar.Tactics.synth_by_tactic (fun () ->
-    FStar.Tactics.exact
-      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
-#pop-options
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.value_nf [`%value_tiny])]
+let value_nf_tiny : Type0 = value_tiny
 
-let answer #r invalid valid o =
-  match o with
-  | None -> invalid ()
-  | Some v ->
-    let v : value_nf = coerce_eq () v in
-    let (c1, c2) = v in
-    valid (P.of_u8 c1)
-      (P.of_u16 c2)
+let to_tiny (v:EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ())) : value_nf_tiny =
+  norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+         `%EverParse3d.Interpreter.dtyp_as_type;
+         `%EverParse3d.Interpreter.itype_as_type;
+         `%EverParse3d.Interpreter.type_of_binding;
+         `%EverParse3d.Interpreter.mk_dtyp_app;
+         `%EverParse3d.Interpreter.coerce];
+        delta_namespace ["Tiny"]; zeta; iota; primops]
+    (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()));
+  let v : value_tiny = coerce_eq () v in
+  coerce_eq () v
+
+let outs_tiny (v:value_nf_tiny) : tiny_o =
+  let (c1, c2) = v in
+  ({ tiny_a = (P.of_u8 c1); tiny_b = (P.of_u16 c2) } <: tiny_o)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
-let flat_is_3d #r invalid valid s =
-  if Seq.length s < 3 then
-    assert (Seq.length s < 3 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Tiny"])
-  else
-    assert (Seq.length s >= 3 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Tiny"])
+let node_tiny (s:bytes)
+  : Lemma (requires True)
+          (ensures read_tiny s ==
+            (match (Tiny.parser____WireTiny () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_tiny (to_tiny v), (c <: nat))))
+          [SMTPatOr [[SMTPat ((Tiny.parser____WireTiny () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))) s)];
+                     [SMTPat (LP.parse (Tiny.parser____WireTiny ()) s)]]]
+  = if Seq.length s < 3 then
+      assert (Seq.length s < 3 ==> read_tiny s ==
+            (match (Tiny.parser____WireTiny () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_tiny (to_tiny v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Tiny" []
+          [`%outs_tiny; `%read_tiny; `%to_tiny])
+    else
+      assert (Seq.length s >= 3 ==> read_tiny s ==
+            (match (Tiny.parser____WireTiny () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_tiny (to_tiny v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Tiny" []
+          [`%outs_tiny; `%read_tiny; `%to_tiny])
 #pop-options
+
+let spec (s:bytes) : GTot (option value) =
+  match LP.parse (Tiny.parser____WireTiny ()) s with
+  | None -> None
+  | Some (v, _) -> Some v
+
+let answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (o:option value) : r =
+  match o with
+  | None -> invalid ()
+  | Some v -> visit valid (outs_tiny (to_tiny v))
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let flat_is_read (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (s:bytes)
+  : Lemma ((match read_tiny s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+  = assert ((match read_tiny s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+      by (WireGen.Compose.joins [`%read_tiny; `%visit; `%flat; `%WireGen.Compose.opt_read])
+#pop-options
+
+let flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> r) (s:bytes)
+  : Lemma (answer invalid valid (spec s) == flat invalid valid s) =
+  node_tiny s;
+  flat_is_read invalid valid s
 
 === Tiny.Visitor.fsti
 module Tiny.Visitor
@@ -1011,20 +1064,28 @@ module Ethernet.Flat
 open WireGen.Lib
 module P = WireGen.OCaml
 
-(* The value 3d.exe's parser builds, its type written out but for Prelude's types. *)
-let value : Type0 =
-  norm [delta_only [`%EverParse3d.Interpreter.as_type;
-         `%EverParse3d.Interpreter.dtyp_as_type;
-         `%EverParse3d.Interpreter.itype_as_type;
-         `%EverParse3d.Interpreter.type_of_binding;
-         `%EverParse3d.Interpreter.mk_dtyp_app;
-         `%EverParse3d.Interpreter.coerce];
-        delta_namespace ["Ethernet"]; zeta; iota; primops]
-    (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))
+(* The value 3d.exe's parser builds. *)
+let value : Type0 = EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ())
 
-val spec (s:bytes) : GTot (option value)
+(* The reading of each 3D type: its outputs, and the bytes it reads, where its parser accepts the bytes. *)
 
-val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (o:option value) : r
+type ethernet_o = {
+  ethernet_ether_type : P.int;
+}
+
+let read_ethernet (s:bytes) : option (ethernet_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (ethernet_o & nat) = None in
+  if len < 6 then invalid () else
+  if len < 12 then invalid () else
+  if len < 14 then invalid () else
+  let f_ether_type1 = be s 12 2 in
+  Some ({ ethernet_ether_type = f_ether_type1 }, 14)
+
+(* The outputs of a record of the entry, in the order [valid] takes them. *)
+let visit (#r:Type) (valid:P.int -> r) (o:ethernet_o) : r =
+  let { ethernet_ether_type = y1 } = o in
+  valid y1
 
 let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (s:bytes) : r =
   let len = Seq.length s in
@@ -1033,6 +1094,10 @@ let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (s:bytes) : r =
   if len < 14 then invalid () else
   let f_ether_type1 = be s 12 2 in
   valid f_ether_type1
+
+val spec (s:bytes) : GTot (option value)
+
+val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (o:option value) : r
 
 val flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (s:bytes)
   : Lemma (answer invalid valid (spec s) == flat invalid valid s)
@@ -1082,44 +1147,83 @@ let unit_eq (s:LP.bytes)
           [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]
   = ()
 
-let spec (s:bytes) : GTot (option value) =
-  match LP.parse (Ethernet.parser____WireEthernet ()) s with
-  | None -> None
-  | Some (v, _) ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+let value_ethernet : Type0 =
+  norm [delta_only [`%EverParse3d.Interpreter.as_type;
          `%EverParse3d.Interpreter.dtyp_as_type;
          `%EverParse3d.Interpreter.itype_as_type;
          `%EverParse3d.Interpreter.type_of_binding;
          `%EverParse3d.Interpreter.mk_dtyp_app;
          `%EverParse3d.Interpreter.coerce];
         delta_namespace ["Ethernet"]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()));
-    Some (coerce_eq () v)
+    (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))
 
-#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
-let value_nf : Type0 =
-  FStar.Tactics.synth_by_tactic (fun () ->
-    FStar.Tactics.exact
-      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
-#pop-options
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.value_nf [`%value_ethernet])]
+let value_nf_ethernet : Type0 = value_ethernet
 
-let answer #r invalid valid o =
-  match o with
-  | None -> invalid ()
-  | Some v ->
-    let v : value_nf = coerce_eq () v in
-    let (c1, (c2, c3)) = v in
-    valid (P.of_u16 c3)
+let to_ethernet (v:EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ())) : value_nf_ethernet =
+  norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+         `%EverParse3d.Interpreter.dtyp_as_type;
+         `%EverParse3d.Interpreter.itype_as_type;
+         `%EverParse3d.Interpreter.type_of_binding;
+         `%EverParse3d.Interpreter.mk_dtyp_app;
+         `%EverParse3d.Interpreter.coerce];
+        delta_namespace ["Ethernet"]; zeta; iota; primops]
+    (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()));
+  let v : value_ethernet = coerce_eq () v in
+  coerce_eq () v
+
+let outs_ethernet (v:value_nf_ethernet) : ethernet_o =
+  let (c1, (c2, c3)) = v in
+  ({ ethernet_ether_type = (P.of_u16 c3) } <: ethernet_o)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
-let flat_is_3d #r invalid valid s =
-  if Seq.length s < 14 then
-    assert (Seq.length s < 14 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Ethernet"])
-  else
-    assert (Seq.length s >= 14 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Ethernet"])
+let node_ethernet (s:bytes)
+  : Lemma (requires True)
+          (ensures read_ethernet s ==
+            (match (Ethernet.parser____WireEthernet () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_ethernet (to_ethernet v), (c <: nat))))
+          [SMTPatOr [[SMTPat ((Ethernet.parser____WireEthernet () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))) s)];
+                     [SMTPat (LP.parse (Ethernet.parser____WireEthernet ()) s)]]]
+  = if Seq.length s < 14 then
+      assert (Seq.length s < 14 ==> read_ethernet s ==
+            (match (Ethernet.parser____WireEthernet () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_ethernet (to_ethernet v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Ethernet" []
+          [`%outs_ethernet; `%read_ethernet; `%to_ethernet])
+    else
+      assert (Seq.length s >= 14 ==> read_ethernet s ==
+            (match (Ethernet.parser____WireEthernet () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_ethernet (to_ethernet v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Ethernet" []
+          [`%outs_ethernet; `%read_ethernet; `%to_ethernet])
 #pop-options
+
+let spec (s:bytes) : GTot (option value) =
+  match LP.parse (Ethernet.parser____WireEthernet ()) s with
+  | None -> None
+  | Some (v, _) -> Some v
+
+let answer (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (o:option value) : r =
+  match o with
+  | None -> invalid ()
+  | Some v -> visit valid (outs_ethernet (to_ethernet v))
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let flat_is_read (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (s:bytes)
+  : Lemma ((match read_ethernet s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+  = assert ((match read_ethernet s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+      by (WireGen.Compose.joins [`%read_ethernet; `%visit; `%flat; `%WireGen.Compose.opt_read])
+#pop-options
+
+let flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> r) (s:bytes)
+  : Lemma (answer invalid valid (spec s) == flat invalid valid s) =
+  node_ethernet s;
+  flat_is_read invalid valid s
 
 === Ethernet.Visitor.fsti
 module Ethernet.Visitor
@@ -1320,20 +1424,54 @@ module Gate.Flat
 open WireGen.Lib
 module P = WireGen.OCaml
 
-(* The value 3d.exe's parser builds, its type written out but for Prelude's types. *)
-let value : Type0 =
-  norm [delta_only [`%EverParse3d.Interpreter.as_type;
-         `%EverParse3d.Interpreter.dtyp_as_type;
-         `%EverParse3d.Interpreter.itype_as_type;
-         `%EverParse3d.Interpreter.type_of_binding;
-         `%EverParse3d.Interpreter.mk_dtyp_app;
-         `%EverParse3d.Interpreter.coerce];
-        delta_namespace ["Gate"]; zeta; iota; primops]
-    (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()))
+(* The value 3d.exe's parser builds. *)
+let value : Type0 = EverParse3d.Interpreter.as_type (Gate.def'____WireGate ())
 
-val spec (s:bytes) : GTot (option value)
+(* The reading of each 3D type: its outputs, and the bytes it reads, where its parser accepts the bytes. *)
 
-val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (o:option value) : r
+type inner_o = {
+  inner_a : P.int;
+}
+
+let read_inner (s:bytes) : option (inner_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (inner_o & nat) = None in
+  if len < 1 then invalid () else
+  let f_a1 = be s 0 1 in
+  let p2 = 1 + f_a1 in
+  if p2 < 1 || len < p2 then invalid () else
+  Some ({ inner_a = f_a1 }, p2)
+
+let read_opt_inner (q_present:bool) (s:bytes) : option (option inner_o & nat) =
+  WireGen.Compose.opt_read q_present (read_inner s)
+
+type gate_o = {
+  gate_tag : P.int;
+  gate'o : option inner_o;
+  gate_x : P.int;
+}
+
+let read_gate (s:bytes) : option (gate_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (gate_o & nat) = None in
+  if len < 1 then invalid () else
+  let f_tag1 = be s 0 1 in
+  match read_opt_inner ((f_tag1 = 1)) (Seq.slice s 1 len) with
+  | None -> invalid ()
+  | Some (x2, c3) ->
+  let p4 = 1 + c3 in
+  if len < p4 then invalid () else
+  if len < (p4 + 1) then invalid () else
+  let f_x5 = be s p4 1 in
+  Some ({ gate_tag = f_tag1; gate'o = x2; gate_x = f_x5 }, (p4 + 1))
+
+(* The outputs of a record of the entry, in the order [valid] takes them. *)
+let visit (#r:Type) (valid:P.int -> bool -> P.int -> P.int -> r) (o:gate_o) : r =
+  let { gate_tag = y1; gate'o = y2; gate_x = y3 } = o in
+  valid y1
+    (match y2 with Some _ -> true | None -> false)
+    (match y2 with Some z4 -> (let { inner_a = y5 } = z4 in y5) | None -> 0)
+    y3
 
 let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (s:bytes) : r =
   let len = Seq.length s in
@@ -1352,6 +1490,10 @@ let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int ->
   let f_x5 = be s 1 1 in
   valid f_tag1 false 0 f_x5
   )
+
+val spec (s:bytes) : GTot (option value)
+
+val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (o:option value) : r
 
 val flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (s:bytes)
   : Lemma (answer invalid valid (spec s) == flat invalid valid s)
@@ -1401,48 +1543,148 @@ let unit_eq (s:LP.bytes)
           [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]
   = ()
 
-let spec (s:bytes) : GTot (option value) =
-  match LP.parse (Gate.parser____WireGate ()) s with
-  | None -> None
-  | Some (v, _) ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+let value_inner : Type0 =
+  norm [delta_only [`%EverParse3d.Interpreter.as_type;
          `%EverParse3d.Interpreter.dtyp_as_type;
          `%EverParse3d.Interpreter.itype_as_type;
          `%EverParse3d.Interpreter.type_of_binding;
          `%EverParse3d.Interpreter.mk_dtyp_app;
          `%EverParse3d.Interpreter.coerce];
         delta_namespace ["Gate"]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()));
-    Some (coerce_eq () v)
+    (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()))
 
-#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
-let value_nf : Type0 =
-  FStar.Tactics.synth_by_tactic (fun () ->
-    FStar.Tactics.exact
-      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
-#pop-options
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.value_nf [`%value_inner])]
+let value_nf_inner : Type0 = value_inner
 
-let answer #r invalid valid o =
-  match o with
-  | None -> invalid ()
-  | Some v ->
-    let v : value_nf = coerce_eq () v in
-    let (| c1, (c2, c3) |) = v in
-    let (o7, o8) = WireGen.Lib3d.ite_case #_ #_ #_ #(bool & P.int) c2 (fun _ -> (false, 0)) (fun _ b4 -> let (| c5, c6 |) = b4 in (true, (P.of_u8 c5))) in
-    valid (P.of_u8 c1)
-      o7
-      o8
-      (P.of_u8 c3)
+let to_inner (v:EverParse3d.Interpreter.as_type (Gate.def'____WireInner ())) : value_nf_inner =
+  norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+         `%EverParse3d.Interpreter.dtyp_as_type;
+         `%EverParse3d.Interpreter.itype_as_type;
+         `%EverParse3d.Interpreter.type_of_binding;
+         `%EverParse3d.Interpreter.mk_dtyp_app;
+         `%EverParse3d.Interpreter.coerce];
+        delta_namespace ["Gate"]; zeta; iota; primops]
+    (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()));
+  let v : value_inner = coerce_eq () v in
+  coerce_eq () v
+
+let outs_inner (v:value_nf_inner) : inner_o =
+  let (| c1, c2 |) = v in
+  ({ inner_a = (P.of_u8 c1) } <: inner_o)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
-let flat_is_3d #r invalid valid s =
-  if Seq.length s < 1 then
-    assert (Seq.length s < 1 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Gate"])
-  else
-    assert (Seq.length s >= 1 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Gate"])
+let node_inner (s:bytes)
+  : Lemma (requires True)
+          (ensures read_inner s ==
+            (match (Gate.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+          [SMTPatOr [[SMTPat ((Gate.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()))) s)];
+                     [SMTPat (LP.parse (Gate.parser____WireInner ()) s)]]]
+  = if Seq.length s < 1 then
+      assert (Seq.length s < 1 ==> read_inner s ==
+            (match (Gate.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Gate" []
+          [`%outs_inner; `%read_inner; `%to_inner])
+    else
+      assert (Seq.length s >= 1 ==> read_inner s ==
+            (match (Gate.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Gate" []
+          [`%outs_inner; `%read_inner; `%to_inner])
 #pop-options
+
+let outs_opt_inner (#k_present:FStar.Ghost.erased string) (#q_present:FStar.UInt8.t) (v:Gate.type__Opt_Inner k_present q_present ()) : option inner_o =
+  if q_present = 0uy then None
+  else begin
+    assert (Gate.type__Opt_Inner k_present q_present () == Gate.type____WireInner ())
+      by (WireGen.Compose.same_type "Gate" [`%Gate.parser____WireInner; `%Gate.type____WireInner] [`%EverParse3d.Prelude.t_ite]);
+    Some (outs_inner (to_inner (coerce_eq #_ #(Gate.type____WireInner ()) () v)))
+  end
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let node_opt_inner (k_present:FStar.Ghost.erased string) (q_present:FStar.UInt8.t) (s:bytes)
+  : Lemma (requires True)
+          (ensures read_opt_inner (q_present <> 0uy) s ==
+            (match (Gate.parser__Opt_Inner k_present q_present () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'__Opt_Inner k_present q_present ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_opt_inner v, (c <: nat))))
+          [SMTPatOr [[SMTPat ((Gate.parser__Opt_Inner k_present q_present () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'__Opt_Inner k_present q_present ()))) s)];
+                     [SMTPat (LP.parse (Gate.parser__Opt_Inner k_present q_present ()) s)]]]
+  = assert (read_opt_inner (q_present <> 0uy) s ==
+            (match (Gate.parser__Opt_Inner k_present q_present () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'__Opt_Inner k_present q_present ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_opt_inner v, (c <: nat))))
+      by (WireGen.Compose.unfold_node "Gate" [`%Gate.parser____WireInner; `%Gate.type____WireInner]
+          [`%outs_opt_inner; `%read_opt_inner; `%WireGen.Compose.opt_read])
+#pop-options
+
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.node_type "Gate" [`%Gate.parser__Opt_Inner; `%Gate.type__Opt_Inner])]
+let value_gate : Type0 =
+  EverParse3d.Interpreter.as_type (Gate.def'____WireGate ())
+
+let value_eq_gate ()
+  : Lemma (Gate.type____WireGate () == value_gate)
+  = assert (Gate.type____WireGate () == value_gate)
+      by (WireGen.Compose.same_type "Gate" [`%Gate.parser__Opt_Inner; `%Gate.type__Opt_Inner] [`%value_gate])
+
+let outs_gate (v:Gate.type____WireGate ()) : gate_o =
+  value_eq_gate ();
+  let v : value_gate = coerce_eq () v in
+  let (| c1, (c2, c3) |) = v in
+  ({ gate_tag = (P.of_u8 c1); gate'o = (outs_opt_inner c2); gate_x = (P.of_u8 c3) } <: gate_o)
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let node_gate (s:bytes)
+  : Lemma (requires True)
+          (ensures read_gate s ==
+            (match (Gate.parser____WireGate () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_gate v, (c <: nat))))
+          [SMTPatOr [[SMTPat ((Gate.parser____WireGate () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()))) s)];
+                     [SMTPat (LP.parse (Gate.parser____WireGate ()) s)]]]
+  = if Seq.length s < 1 then
+      assert (Seq.length s < 1 ==> read_gate s ==
+            (match (Gate.parser____WireGate () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_gate v, (c <: nat))))
+        by (WireGen.Compose.unfold_node "Gate" [`%Gate.parser__Opt_Inner; `%Gate.type__Opt_Inner]
+          [`%outs_gate; `%read_gate; `%value_gate])
+    else
+      assert (Seq.length s >= 1 ==> read_gate s ==
+            (match (Gate.parser____WireGate () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_gate v, (c <: nat))))
+        by (WireGen.Compose.unfold_node "Gate" [`%Gate.parser__Opt_Inner; `%Gate.type__Opt_Inner]
+          [`%outs_gate; `%read_gate; `%value_gate])
+#pop-options
+
+let spec (s:bytes) : GTot (option value) =
+  match LP.parse (Gate.parser____WireGate ()) s with
+  | None -> None
+  | Some (v, _) -> Some v
+
+let answer (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (o:option value) : r =
+  match o with
+  | None -> invalid ()
+  | Some v -> visit valid (outs_gate v)
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let flat_is_read (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (s:bytes)
+  : Lemma ((match read_gate s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+  = assert ((match read_gate s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+      by (WireGen.Compose.joins [`%read_inner; `%read_opt_inner; `%read_gate; `%visit; `%flat; `%WireGen.Compose.opt_read])
+#pop-options
+
+let flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> bool -> P.int -> P.int -> r) (s:bytes)
+  : Lemma (answer invalid valid (spec s) == flat invalid valid s) =
+  node_gate s;
+  flat_is_read invalid valid s
 
 === Gate.Visitor.fsti
 module Gate.Visitor
@@ -1580,20 +1822,66 @@ module Region.Flat
 open WireGen.Lib
 module P = WireGen.OCaml
 
-(* The value 3d.exe's parser builds, its type written out but for Prelude's types. *)
-let value : Type0 =
-  norm [delta_only [`%EverParse3d.Interpreter.as_type;
-         `%EverParse3d.Interpreter.dtyp_as_type;
-         `%EverParse3d.Interpreter.itype_as_type;
-         `%EverParse3d.Interpreter.type_of_binding;
-         `%EverParse3d.Interpreter.mk_dtyp_app;
-         `%EverParse3d.Interpreter.coerce];
-        delta_namespace ["Region"]; zeta; iota; primops]
-    (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()))
+(* The value 3d.exe's parser builds. *)
+let value : Type0 = EverParse3d.Interpreter.as_type (Region.def'____WireRegion ())
 
-val spec (s:bytes) : GTot (option value)
+(* The reading of each 3D type: its outputs, and the bytes it reads, where its parser accepts the bytes. *)
 
-val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (o:option value) : r
+type inner_o = {
+  inner_a : P.int;
+}
+
+let read_inner (s:bytes) : option (inner_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (inner_o & nat) = None in
+  if len < 1 then invalid () else
+  let f_a1 = be s 0 1 in
+  let p2 = 1 + f_a1 in
+  if p2 < 1 || len < p2 then invalid () else
+  Some ({ inner_a = f_a1 }, p2)
+
+let read_optregion_seamlen_inner (q_len:nat) (s:bytes) : option (inner_o & nat) =
+  let len = Seq.length s in
+  let n = q_len in
+  if n < 0 || len < n then None else
+  match read_inner (Seq.slice s 0 n) with
+  | None -> None
+  | Some (x, c) -> Some (x, n)
+
+let read_opt_seamlen_inner (q_present:bool) (q_len:nat) (s:bytes) : option (option inner_o & nat) =
+  WireGen.Compose.opt_read q_present (read_optregion_seamlen_inner q_len s)
+
+type region_o = {
+  region_tag : P.int;
+  region_len : P.int;
+  region'o : option inner_o;
+  region_x : P.int;
+}
+
+let read_region (s:bytes) : option (region_o & nat) =
+  let len = Seq.length s in
+  let invalid () : option (region_o & nat) = None in
+  if len < 1 then invalid () else
+  let f_tag1 = be s 0 1 in
+  if len < 2 then invalid () else
+  let f_len2 = be s 1 1 in
+  match read_opt_seamlen_inner ((f_tag1 = 1)) (f_len2) (Seq.slice s 2 len) with
+  | None -> invalid ()
+  | Some (x3, c4) ->
+  let p5 = 2 + c4 in
+  if len < p5 then invalid () else
+  if len < (p5 + 1) then invalid () else
+  let f_x6 = be s p5 1 in
+  Some ({ region_tag = f_tag1; region_len = f_len2; region'o = x3; region_x = f_x6 }, (p5 + 1))
+
+(* The outputs of a record of the entry, in the order [valid] takes them. *)
+let visit (#r:Type) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (o:region_o) : r =
+  let { region_tag = y1; region_len = y2; region'o = y3; region_x = y4 } = o in
+  valid y1
+    y2
+    (match y3 with Some _ -> true | None -> false)
+    (match y3 with Some z5 -> (let { inner_a = y6 } = z5 in y6) | None -> 0)
+    y4
 
 let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (s:bytes) : r =
   let len = Seq.length s in
@@ -1616,6 +1904,10 @@ let flat (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int ->
   let f_x7 = be s 2 1 in
   valid f_tag1 f_len2 false 0 f_x7
   )
+
+val spec (s:bytes) : GTot (option value)
+
+val answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (o:option value) : r
 
 val flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (s:bytes)
   : Lemma (answer invalid valid (spec s) == flat invalid valid s)
@@ -1665,49 +1957,182 @@ let unit_eq (s:LP.bytes)
           [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]
   = ()
 
-let spec (s:bytes) : GTot (option value) =
-  match LP.parse (Region.parser____WireRegion ()) s with
-  | None -> None
-  | Some (v, _) ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+let value_inner : Type0 =
+  norm [delta_only [`%EverParse3d.Interpreter.as_type;
          `%EverParse3d.Interpreter.dtyp_as_type;
          `%EverParse3d.Interpreter.itype_as_type;
          `%EverParse3d.Interpreter.type_of_binding;
          `%EverParse3d.Interpreter.mk_dtyp_app;
          `%EverParse3d.Interpreter.coerce];
         delta_namespace ["Region"]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()));
-    Some (coerce_eq () v)
+    (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()))
 
-#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
-let value_nf : Type0 =
-  FStar.Tactics.synth_by_tactic (fun () ->
-    FStar.Tactics.exact
-      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
-#pop-options
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.value_nf [`%value_inner])]
+let value_nf_inner : Type0 = value_inner
 
-let answer #r invalid valid o =
-  match o with
-  | None -> invalid ()
-  | Some v ->
-    let v : value_nf = coerce_eq () v in
-    let (| c1, (| c2, (c3, c4) |) |) = v in
-    let (o9, o10) = WireGen.Lib3d.ite_case #_ #_ #_ #(bool & P.int) c3 (fun _ -> (false, 0)) (fun _ b5 -> let (v6, _) = b5 in let (| c7, c8 |) = v6 in (true, (P.of_u8 c7))) in
-    valid (P.of_u8 c1)
-      (P.of_u8 c2)
-      o9
-      o10
-      (P.of_u8 c4)
+let to_inner (v:EverParse3d.Interpreter.as_type (Region.def'____WireInner ())) : value_nf_inner =
+  norm_spec [delta_only [`%EverParse3d.Interpreter.as_type;
+         `%EverParse3d.Interpreter.dtyp_as_type;
+         `%EverParse3d.Interpreter.itype_as_type;
+         `%EverParse3d.Interpreter.type_of_binding;
+         `%EverParse3d.Interpreter.mk_dtyp_app;
+         `%EverParse3d.Interpreter.coerce];
+        delta_namespace ["Region"]; zeta; iota; primops]
+    (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()));
+  let v : value_inner = coerce_eq () v in
+  coerce_eq () v
+
+let outs_inner (v:value_nf_inner) : inner_o =
+  let (| c1, c2 |) = v in
+  ({ inner_a = (P.of_u8 c1) } <: inner_o)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
-let flat_is_3d #r invalid valid s =
-  if Seq.length s < 2 then
-    assert (Seq.length s < 2 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Region"])
-  else
-    assert (Seq.length s >= 2 ==> answer invalid valid (spec s) == flat invalid valid s)
-      by (WireGen.Tac.unfold_flat ["Region"])
+let node_inner (s:bytes)
+  : Lemma (requires True)
+          (ensures read_inner s ==
+            (match (Region.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+          [SMTPatOr [[SMTPat ((Region.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()))) s)];
+                     [SMTPat (LP.parse (Region.parser____WireInner ()) s)]]]
+  = if Seq.length s < 1 then
+      assert (Seq.length s < 1 ==> read_inner s ==
+            (match (Region.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Region" []
+          [`%outs_inner; `%read_inner; `%to_inner])
+    else
+      assert (Seq.length s >= 1 ==> read_inner s ==
+            (match (Region.parser____WireInner () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireInner ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_inner (to_inner v), (c <: nat))))
+        by (WireGen.Compose.unfold_node "Region" []
+          [`%outs_inner; `%read_inner; `%to_inner])
 #pop-options
+
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.node_type "Region" [`%Region.parser____WireInner; `%Region.type____WireInner])]
+let value_optregion_seamlen_inner (k_len:FStar.Ghost.erased string) (q_len:FStar.UInt32.t) : Type0 =
+  EverParse3d.Interpreter.as_type (Region.def'____WireOptRegion_seamlen_Inner k_len q_len ())
+
+let value_eq_optregion_seamlen_inner (k_len:FStar.Ghost.erased string) (q_len:FStar.UInt32.t) ()
+  : Lemma (Region.type____WireOptRegion_seamlen_Inner k_len q_len () == value_optregion_seamlen_inner k_len q_len)
+  = assert (Region.type____WireOptRegion_seamlen_Inner k_len q_len () == value_optregion_seamlen_inner k_len q_len)
+      by (WireGen.Compose.same_type "Region" [`%Region.parser____WireInner; `%Region.type____WireInner] [`%value_optregion_seamlen_inner])
+
+let outs_optregion_seamlen_inner (#k_len:FStar.Ghost.erased string) (#q_len:FStar.UInt32.t) (v:Region.type____WireOptRegion_seamlen_Inner k_len q_len ()) : inner_o =
+  value_eq_optregion_seamlen_inner k_len q_len ();
+  let v : value_optregion_seamlen_inner k_len q_len = coerce_eq () v in
+  let (x, _) = v in
+  outs_inner (to_inner x)
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let node_optregion_seamlen_inner (k_len:FStar.Ghost.erased string) (q_len:FStar.UInt32.t) (s:bytes)
+  : Lemma (requires FStar.UInt32.v q_len < pow2 8)
+          (ensures read_optregion_seamlen_inner (FStar.UInt32.v q_len) s ==
+            (match (Region.parser____WireOptRegion_seamlen_Inner k_len q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireOptRegion_seamlen_Inner k_len q_len ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_optregion_seamlen_inner v, (c <: nat))))
+          [SMTPatOr [[SMTPat ((Region.parser____WireOptRegion_seamlen_Inner k_len q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireOptRegion_seamlen_Inner k_len q_len ()))) s)];
+                     [SMTPat (LP.parse (Region.parser____WireOptRegion_seamlen_Inner k_len q_len ()) s)]]]
+  = assert (FStar.UInt32.v q_len < pow2 8 ==>
+           read_optregion_seamlen_inner (FStar.UInt32.v q_len) s ==
+            (match (Region.parser____WireOptRegion_seamlen_Inner k_len q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireOptRegion_seamlen_Inner k_len q_len ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_optregion_seamlen_inner v, (c <: nat))))
+      by (WireGen.Compose.unfold_node "Region" [`%Region.parser____WireInner; `%Region.type____WireInner]
+          [`%outs_optregion_seamlen_inner; `%read_optregion_seamlen_inner; `%value_optregion_seamlen_inner])
+#pop-options
+
+let outs_opt_seamlen_inner (#k_present #k_len:FStar.Ghost.erased string) (#q_present:FStar.UInt8.t) (#q_len:FStar.UInt32.t) (v:Region.type__Opt_seamlen_Inner k_present k_len q_present q_len ()) : option inner_o =
+  if q_present = 0uy then None
+  else begin
+    assert (Region.type__Opt_seamlen_Inner k_present k_len q_present q_len () == Region.type____WireOptRegion_seamlen_Inner k_len q_len ())
+      by (WireGen.Compose.same_type "Region" [`%Region.parser____WireOptRegion_seamlen_Inner; `%Region.type____WireOptRegion_seamlen_Inner] [`%EverParse3d.Prelude.t_ite]);
+    Some (outs_optregion_seamlen_inner #k_len #q_len (coerce_eq #_ #(Region.type____WireOptRegion_seamlen_Inner k_len q_len ()) () v))
+  end
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let node_opt_seamlen_inner (k_present k_len:FStar.Ghost.erased string) (q_present:FStar.UInt8.t) (q_len:FStar.UInt32.t) (s:bytes)
+  : Lemma (requires FStar.UInt32.v q_len < pow2 8)
+          (ensures read_opt_seamlen_inner (q_present <> 0uy) (FStar.UInt32.v q_len) s ==
+            (match (Region.parser__Opt_seamlen_Inner k_present k_len q_present q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'__Opt_seamlen_Inner k_present k_len q_present q_len ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_opt_seamlen_inner v, (c <: nat))))
+          [SMTPatOr [[SMTPat ((Region.parser__Opt_seamlen_Inner k_present k_len q_present q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'__Opt_seamlen_Inner k_present k_len q_present q_len ()))) s)];
+                     [SMTPat (LP.parse (Region.parser__Opt_seamlen_Inner k_present k_len q_present q_len ()) s)]]]
+  = assert (FStar.UInt32.v q_len < pow2 8 ==>
+           read_opt_seamlen_inner (q_present <> 0uy) (FStar.UInt32.v q_len) s ==
+            (match (Region.parser__Opt_seamlen_Inner k_present k_len q_present q_len () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'__Opt_seamlen_Inner k_present k_len q_present q_len ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_opt_seamlen_inner v, (c <: nat))))
+      by (WireGen.Compose.unfold_node "Region" [`%Region.parser____WireOptRegion_seamlen_Inner; `%Region.type____WireOptRegion_seamlen_Inner]
+          [`%outs_opt_seamlen_inner; `%read_opt_seamlen_inner; `%WireGen.Compose.opt_read])
+#pop-options
+
+[@@FStar.Tactics.Effect.postprocess_with (WireGen.Compose.node_type "Region" [`%Region.parser__Opt_seamlen_Inner; `%Region.type__Opt_seamlen_Inner])]
+let value_region : Type0 =
+  EverParse3d.Interpreter.as_type (Region.def'____WireRegion ())
+
+let value_eq_region ()
+  : Lemma (Region.type____WireRegion () == value_region)
+  = assert (Region.type____WireRegion () == value_region)
+      by (WireGen.Compose.same_type "Region" [`%Region.parser__Opt_seamlen_Inner; `%Region.type__Opt_seamlen_Inner] [`%value_region])
+
+let outs_region (v:Region.type____WireRegion ()) : region_o =
+  value_eq_region ();
+  let v : value_region = coerce_eq () v in
+  let (| c1, (| c2, (c3, c4) |) |) = v in
+  ({ region_tag = (P.of_u8 c1); region_len = (P.of_u8 c2); region'o = (outs_opt_seamlen_inner c3); region_x = (P.of_u8 c4) } <: region_o)
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let node_region (s:bytes)
+  : Lemma (requires True)
+          (ensures read_region s ==
+            (match (Region.parser____WireRegion () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_region v, (c <: nat))))
+          [SMTPatOr [[SMTPat ((Region.parser____WireRegion () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()))) s)];
+                     [SMTPat (LP.parse (Region.parser____WireRegion ()) s)]]]
+  = if Seq.length s < 2 then
+      assert (Seq.length s < 2 ==> read_region s ==
+            (match (Region.parser____WireRegion () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_region v, (c <: nat))))
+        by (WireGen.Compose.unfold_node "Region" [`%Region.parser__Opt_seamlen_Inner; `%Region.type__Opt_seamlen_Inner]
+          [`%outs_region; `%read_region; `%value_region])
+    else
+      assert (Seq.length s >= 2 ==> read_region s ==
+            (match (Region.parser____WireRegion () <: LP.bare_parser (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()))) s with
+             | None -> None
+             | Some (v, c) -> Some (outs_region v, (c <: nat))))
+        by (WireGen.Compose.unfold_node "Region" [`%Region.parser__Opt_seamlen_Inner; `%Region.type__Opt_seamlen_Inner]
+          [`%outs_region; `%read_region; `%value_region])
+#pop-options
+
+let spec (s:bytes) : GTot (option value) =
+  match LP.parse (Region.parser____WireRegion ()) s with
+  | None -> None
+  | Some (v, _) -> Some v
+
+let answer (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (o:option value) : r =
+  match o with
+  | None -> invalid ()
+  | Some v -> visit valid (outs_region v)
+
+#push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
+let flat_is_read (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (s:bytes)
+  : Lemma ((match read_region s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+  = assert ((match read_region s with None -> invalid () | Some (o, _) -> visit valid o) ==
+          flat invalid valid s)
+      by (WireGen.Compose.joins [`%read_inner; `%read_optregion_seamlen_inner; `%read_opt_seamlen_inner; `%read_region; `%visit; `%flat; `%WireGen.Compose.opt_read])
+#pop-options
+
+let flat_is_3d (#r:Type) (invalid:unit -> r) (valid:P.int -> P.int -> bool -> P.int -> P.int -> r) (s:bytes)
+  : Lemma (answer invalid valid (spec s) == flat invalid valid s) =
+  node_region s;
+  flat_is_read invalid valid s
 
 === Region.Visitor.fsti
 module Region.Visitor

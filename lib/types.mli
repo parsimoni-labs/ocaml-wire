@@ -16,6 +16,21 @@ val module_ : ?doc:string -> decl list -> module_
 val case_args : ('a, 'k) case_branch list -> packed_expr list
 (** See {!Lower_3d.case_args}. *)
 
+val wrap_formals : 'a typ -> param list
+(** See {!Lower_3d.wrap_formals}. *)
+
+val optional_casetype_name : 'a typ -> string
+(** See {!Lower_3d.optional_casetype_name}. *)
+
+val optional_casetype_formals : 'a typ -> param list
+(** See {!Lower_3d.optional_casetype_formals}. *)
+
+val optional_region : 'a typ -> bool
+(** See {!Lower_3d.optional_region}. *)
+
+val optional_region_name : 'a typ -> string
+(** See {!Lower_3d.optional_region_name}. *)
+
 val collect_refs : 'a expr -> string list
 (** See {!Lower_3d.collect_refs}. *)
 

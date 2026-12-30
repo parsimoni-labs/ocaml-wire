@@ -77,6 +77,14 @@ val optional_casetype_args : 'a typ -> packed_expr list
 (** [optional_casetype_args inner] is what a use site passes to
     {!optional_casetype_name} after the gate. *)
 
+val optional_casetype_formals : 'a typ -> param list
+(** [optional_casetype_formals inner] is what {!optional_casetype_name} declares
+    after the gate: the formals of the sub-codec or of the region it applies. *)
+
+val optional_region_name : 'a typ -> string
+(** [optional_region_name inner] is the struct an [optional] over the region
+    [inner] applies where it is present, which declares {!wrap_formals}. *)
+
 (** {1 Field refinements} *)
 
 val extract_where_constraint : 'a typ -> bool expr option * 'a typ

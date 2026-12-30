@@ -211,15 +211,3 @@ let nlist_all w =
      (EP.nlist n t)) s)]]]\n\
     \  = WireGen.Loop.fldata_all p (U32.v n) s\n"
     w w w w w
-
-(* [value] normalised once, here where [friend] shows 3d.exe's definitions:
-   [value] itself is the normalisation of the 3D type, done again at each
-   use. Its rlimit is for the arithmetic of 3D's types, checked again in
-   their normal form. *)
-let value_nf =
-  "#push-options \"--z3rlimit 50 --fuel 0 --ifuel 0\"\n\
-   let value_nf : Type0 =\n\
-  \  FStar.Tactics.synth_by_tactic (fun () ->\n\
-  \    FStar.Tactics.exact\n\
-  \      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))\n\
-   #pop-options\n"

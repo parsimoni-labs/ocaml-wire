@@ -869,11 +869,11 @@ let test_nested_optional () =
       if not (contains ~sub:"an optional field inside another" e) then
         Alcotest.failf "refused for %s" e
 
-(* The Flat answer destructures the 3D value once, at [value_nf], the type
-   normalised once, and reads all the outputs of an optional codec in one
-   binding: a pattern typed at [value] normalises all of it again, and each
-   output read under the case of its own destructures the case again. *)
-let test_answer_once () =
+(* Each 3D type has a reading of its own, which a type that holds it calls
+   once and goes on after: an optional codec is its casetype's reading of
+   the codec's, and the lemma of each keeps the parsers of the types it
+   holds folded, so that no lemma unfolds a type twice. *)
+let test_per_type () =
   let tag = Wire.Field.make "tag" Wire.uint8 in
   let a = Wire.Field.make "a" Wire.uint8 in
   let inner =
@@ -890,34 +890,48 @@ let test_answer_once () =
   let c =
     Wire.Codec.(
       make "Once"
-        (fun t o -> (t, o))
+        (fun t o x -> (t, o, x))
         [
-          (tag $ fun (t, _) -> t);
+          (tag $ fun (t, _, _) -> t);
           ( Wire.Field.optional "o"
               ~present:Wire.Expr.(Wire.Field.ref tag = Wire.int 1)
               (Wire.codec inner)
-          $ fun (_, o) -> o );
+          $ fun (_, o, _) -> o );
+          (Wire.Field.make "x" Wire.uint8 $ fun (_, _, x) -> x);
         ])
   in
-  let fs = codec_files "Once" c [ "tag"; "o.a"; "o.b" ] in
-  let fst = file "Once.Flat.fst" fs in
-  has ~what:"Once.Flat.fst" fst
+  let fs = codec_files "Once" c [ "tag"; "o.a"; "o.b"; "x" ] in
+  let fsti = file "Once.Flat.fsti" fs in
+  has ~what:"Once.Flat.fsti" fsti
     [
-      "let value_nf : Type0 =";
-      "(FStar.Tactics.norm_term [delta_only [`%value]] (`value))";
-      "    let v : value_nf = coerce_eq () v in\n    let (| c1, c2 |) = v in\n";
-      "= WireGen.Lib3d.ite_case #_ #_ #_ #(bool & (P.int & P.int)) c2";
+      "type pair_o = {\n  pair_a : P.int;\n  pair_b : P.int;\n}";
+      "let read_opt_pair (q_present:bool) (s:bytes) : option (option pair_o & \
+       nat) =\n\
+      \  WireGen.Compose.opt_read q_present (read_pair s)";
+      "  once'o : option pair_o;";
     ];
-  let count sub =
+  let count text sub =
     let k = String.length sub in
     let rec go i n =
-      if i + k > String.length fst then n
-      else go (i + 1) (if String.sub fst i k = sub then n + 1 else n)
+      if i + k > String.length text then n
+      else go (i + 1) (if String.sub text i k = sub then n + 1 else n)
     in
     go 0 0
   in
-  Alcotest.(check int) "the value destructured once" 1 (count " = v in");
-  Alcotest.(check int) "the case read once" 1 (count "ite_case")
+  Alcotest.(check int)
+    "the optional codec read once" 1
+    (count fsti "match read_opt_pair");
+  has ~what:"Once.Flat.fst" (file "Once.Flat.fst" fs)
+    [
+      "let node_opt_pair (k_present:FStar.Ghost.erased string) \
+       (q_present:FStar.UInt8.t) (s:bytes)";
+      "by (WireGen.Compose.unfold_node \"Once\" [`%Once.parser____WirePair; \
+       `%Once.type____WirePair]";
+      "  = if Seq.length s < 2 then";
+      "by (WireGen.Compose.unfold_node \"Once\" []\n\
+      \          [`%outs_pair; `%read_pair; `%to_pair])";
+      "  node_once s;\n  flat_is_read invalid valid s";
+    ]
 
 (* The view of a byte string answers an OCaml string, the sequence of the
    bytes it copies out of the buffer; the empty one where it lies past the
@@ -1360,7 +1374,7 @@ let suite =
       Alcotest.test_case "division and remainder" `Quick test_div_rem;
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
-      Alcotest.test_case "answer destructured once" `Quick test_answer_once;
+      Alcotest.test_case "a reading per 3D type" `Quick test_per_type;
       Alcotest.test_case "nested optional" `Quick test_nested_optional;
       Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
       Alcotest.test_case "strings" `Quick test_strings;
