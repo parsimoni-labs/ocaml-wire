@@ -119,13 +119,13 @@ copies of `buf`:
 
 ### Generating a module
 
-The examples above run the codec as `wire` interprets it. The `routing`
-workload of [bench/README.md](bench/README.md) reads two fields of each space
-packet. Run this way, it costs 312 instructions per packet on OCaml 5.4.1. A
-module generated from the same codec costs 89, and 35 on OxCaml. Each field
+The examples above run the codec as `wire` interprets it. For the loops
+where speed matters, `wire` writes a module from the same codec. Each field
 is a function in it and each offset a constant, so reading a field is one
-load, and a shift and a mask for a bitfield. A generator executable declares
-the module with `Wire_ocaml.make` and the folds it needs with `Wire_gen.fold`:
+load, and a shift and a mask for a bitfield.
+[bench/README.md](bench/README.md) counts the instructions and cycles of
+both forms on OCaml and OxCaml. A generator executable declares the module
+with `Wire_ocaml.make` and the folds it needs with `Wire_gen.fold`:
 
 <!-- $MDX file=test/readme/gen.ml,part=main -->
 ```ocaml
@@ -169,8 +169,8 @@ The fold reads the `apid` that `reroute` wrote above, in two copies of `buf`:
 
 `Wire_rust.make` writes the same module as one Rust file, `space_packet.rs`. It
 uses nothing outside `core`, so it builds under `#![no_std]`. It has no
-unsafe code, and no input makes it panic. On the routing workload it runs 26
-instructions per packet, where three released Rust crates run 19 to 22.
+unsafe code, and no input makes it panic.
+[bench/README.md](bench/README.md) compares it with released Rust crates.
 
 ```rust
 mod space_packet;

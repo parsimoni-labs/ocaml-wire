@@ -70,6 +70,24 @@ with a message that names the field and the reason.
   action cannot pass a constant to a big-endian setter: the validator
   cannot clear the visitor members of an absent optional.
 
+## Wire's names in EverParse
+
+`wire` names its concepts after OCaml libraries. The table gives the
+EverParse 3D construct or C function, and the LowParse combinator under it,
+that each one corresponds to.
+
+| `wire` | EverParse 3D and its C | LowParse |
+|---|---|---|
+| `View.check`, the generated `check` | the validator `<Name>Validate<T>`, called by the wrapper `<Base>Check<T>` | `validator` |
+| `View.get`, the generated accessor `M.apid` | the visitor setter the validator calls with the field (`SpacePacketSetU16BE`) | `accessor`, then `leaf_reader` |
+| `Codec.size_at` | the position the validator answers past the record | `jumper`, which assumes bytes already validated |
+| `Codec.fixed_size`, `Codec.min_size` | the size of a type of constant size | the bounds `parser_kind_low` and `parser_kind_high` of a parser kind; a fixed size where they are equal |
+| `Field.make ~where`, a field refinement | the refinement `T name { e }` of a field, checked as the field is read | `parse_filter` |
+| none: a guard on a type's parameters | the `where (e)` clause of a parameterised type, checked before its first field | `parse_filter` on the parameters |
+
+`wire` writes a 3D `where` clause only for a declaration it adds itself,
+such as the struct of a case body that guards its size (above).
+
 ## Arithmetic
 
 3D computes every integer expression in a fixed-width unsigned type and F*
