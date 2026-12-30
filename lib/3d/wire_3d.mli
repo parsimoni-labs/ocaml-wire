@@ -38,7 +38,8 @@
             (Field.make "Version" (bits ~width:4 U8) $ fun h -> h.version);
             (Field.make "Length" uint16be $ fun h -> h.length);
           ]
-
+    ]}
+    {@ocaml skip[
     let () = Wire_3d.main ~mode:`Ffi ~package:"hdr" [ Wire_3d.pack codec ]
     ]}
 
