@@ -644,6 +644,21 @@ let frame_facts ~ox sc walk aheads =
   sc.sruntime := before || runtime;
   (facts, runtime)
 
+(* That the fields [xs] read ahead are what [load] answers, each field a
+   component of it: a tuple of the fields, whose types state their ranges, is
+   not of the type the load answers. *)
+let ahead_premise xs load =
+  match xs with
+  | [ x ] -> Fmt.str "%s == %s" x load
+  | xs ->
+      let n = List.length xs in
+      String.concat " /\\ "
+        (List.mapi
+           (fun i x ->
+             Fmt.str "%s == FStar.Pervasives.Native.Mktuple%d?._%d %s" x n
+               (i + 1) load)
+           xs)
+
 (* The theorem of [f], the walk of a frame of [m], where it has the shape
    the loops call: a test of [known], the walk of the frame it knows at
    [base], [stop] bytes long, and [within] otherwise. *)
@@ -681,11 +696,7 @@ let frame_of ~codec ~kind sc (within : Ir.fn) (f : Ir.fn) =
            | _ -> Some (text a))
          (call_args within wargs))
   in
-  let premise (xs, _, load) =
-    match List.map nm xs with
-    | [ x ] -> Fmt.str "%s == %s" x (text load)
-    | xs -> Fmt.str "(%s) == %s" (String.concat ", " xs) (text load)
-  in
+  let premise (xs, _, load) = ahead_premise (List.map nm xs) (text load) in
   let base = nm base and stop = nm stop and args = String.concat " " names in
   Some
     {
