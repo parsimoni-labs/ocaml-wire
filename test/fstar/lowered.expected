@@ -23,7 +23,7 @@ Tiny OCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
-  window_ok: printed
+  window_ok: printed, CheckProof
   refused_slot: printed
   slot_error: printed, Fold
   refused_frame: printed
@@ -54,7 +54,7 @@ Tiny OxCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
-  window_ok: printed
+  window_ok: printed, OxCheckProof
   refused_slot: printed
   slot_error: printed, OxFold
   refused_frame: printed
@@ -87,7 +87,7 @@ Ethernet OCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
-  window_ok: printed
+  window_ok: printed, CheckProof
   refused_slot: printed
   slot_error: printed, Fold
   refused_frame: printed
@@ -118,7 +118,7 @@ Ethernet OxCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
-  window_ok: printed
+  window_ok: printed, OxCheckProof
   refused_slot: printed
   slot_error: printed, OxFold
   refused_frame: printed
@@ -162,7 +162,7 @@ Gate OCaml
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
-  window_ok: printed
+  window_ok: printed, CheckProof
   refused_slot: printed
   slot_error: printed, Fold
   refused_frame: printed
@@ -204,7 +204,7 @@ Gate OxCaml
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold
-  window_ok: printed
+  window_ok: printed, OxCheckProof
   refused_slot: printed
   slot_error: printed, OxFold
   refused_frame: printed
@@ -250,7 +250,7 @@ Region OCaml
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
-  window_ok: printed
+  window_ok: printed, CheckProof
   refused_slot: printed
   slot_error: printed, Fold
   refused_frame: printed
@@ -294,7 +294,7 @@ Region OxCaml
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold
-  window_ok: printed
+  window_ok: printed, OxCheckProof
   refused_slot: printed
   slot_error: printed, OxFold
   refused_frame: printed
@@ -327,7 +327,7 @@ Folded OCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
-  window_ok: printed
+  window_ok: printed, CheckProof
   refused_slot: printed
   slot_error: printed, Fold
   refused_frame: printed
@@ -358,7 +358,7 @@ Folded OxCaml
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
-  window_ok: printed
+  window_ok: printed, OxCheckProof
   refused_slot: printed
   slot_error: printed, OxFold
   refused_frame: printed

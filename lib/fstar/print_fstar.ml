@@ -1459,6 +1459,8 @@ type check = {
   cfn : Ir.fn;
   len : bool;
   decoded : (string * string list) option;
+  window : bool;
+      (** [window_ok buf off len]: a [bool], of the [len] bytes at [off]. *)
 }
 
 let checks (m : Ir.modl) outs sc =
@@ -1485,17 +1487,25 @@ let checks (m : Ir.modl) outs sc =
                      && List.for_all
                           (fun (fld, _) -> List.mem_assoc fld outs)
                           fields ->
-                  Some { cfn = f; len; decoded = Some (n, List.map fst fields) }
-              | _ -> Some { cfn = f; len; decoded = None })
-          | _ -> Some { cfn = f; len; decoded = None })
+                  Some
+                    {
+                      cfn = f;
+                      len;
+                      decoded = Some (n, List.map fst fields);
+                      window = false;
+                    }
+              | _ -> Some { cfn = f; len; decoded = None; window = false })
+          | _ -> Some { cfn = f; len; decoded = None; window = false })
       | _ -> None)
     (fns_of m)
 
 (* The arguments of a check, and its binders. *)
-let check_args c = if c.len then "len buf off" else "buf off"
+let check_args c =
+  if c.window then "buf off len" else if c.len then "len buf off" else "buf off"
 
 let check_binders c =
-  (if c.len then "(len:option P.int) " else "") ^ "(buf:P.buf) (off:P.int)"
+  if c.window then "(buf:P.buf) (off:P.int) (len:P.int)"
+  else (if c.len then "(len:option P.int) " else "") ^ "(buf:P.buf) (off:P.int)"
 
 (* Whether [e] raises on a negative offset, the misuse a check or a decoder
    rules out. *)
@@ -1514,7 +1524,10 @@ let check_statement outs c =
     | xs -> Fmt.str "(fun %s -> %s)" (String.concat " " (List.map snd xs)) body
   in
   let slice, inside =
-    if c.len then
+    if c.window then
+      ( "(Seq.slice buf off (off + len))",
+        "0 <= off && 0 <= len && off + len <= P.length buf" )
+    else if c.len then
       let n = "(match len with Some l -> l | None -> P.length buf - off)" in
       ( Fmt.str "(Seq.slice buf off (off + %s))" n,
         Fmt.str
@@ -1527,7 +1540,7 @@ let check_statement outs c =
   let call = Fmt.str "(%s %s)" (ident c.cfn.name) (check_args c) in
   match c.decoded with
   | None ->
-      ( Fmt.str "R.is_ok %s" call,
+      ( (if c.window then call else Fmt.str "R.is_ok %s" call),
         Fmt.str "(%s && Flat.flat (fun () -> false) %s %s)" inside (lam "true")
           slice,
         "accepts exactly the records the fold accepts" )
@@ -1614,9 +1627,16 @@ let check_theorem ~codec ~kind sc outs c =
           unfold)
 
 let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
+  let window =
+    match fn_named m "window_ok" with
+    | Some f when Hashtbl.mem sc.sfns f.name ->
+        [ { cfn = f; len = false; decoded = None; window = true } ]
+    | _ -> []
+  in
   match checks m outs sc with
   | [] -> []
   | cs ->
+      let cs = cs @ window in
       (* What each value a check reads holds, as the walk's proof states
          it: a check reads its fields through the masks the walk does. *)
       let facts =
@@ -1922,8 +1942,10 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     else []
   in
   let checks =
-    if List.exists (fun c -> c.cfn.name = f.name) (checks m outs sc) then
-      [ proof "CheckProof" ]
+    if
+      f.name = "window_ok"
+      || List.exists (fun c -> c.cfn.name = f.name) (checks m outs sc)
+    then [ proof "CheckProof" ]
     else []
   in
   let round_trips =

@@ -371,6 +371,7 @@ allocates nothing.
 | `fold_step_frames`, `fold_step_frames_short`, `fold_step_back`, `fold_step_index`: the loops over slots, over records of a constant size and over an index | all | all | open | open | | open | all | all | open | | | open | open | open |
 | `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
+| `window_ok`: whether a fold accepts a window | all | all | 63 | open | | | all | all | open | | | | open | open |
 | `refused_slot`, `refused_frame`: the search of the first slot or frame a fold refuses | all | all | | | | | all | all | | | | | open | open |
 | `window_error`: the error of a refused window | 63 | open | | | open | | 63 | 63 | | | | | | |
 | `slot_error`, `frame_error`: the error of the first refused slot or frame | 63 | open | | | open | | 63 | open | | | | | | |
@@ -384,6 +385,8 @@ lists, per codec and target, each member that is not printed and the
 node of the tree that keeps it out; the loops not rendered and the
 members that call them are `fold_step_seq`, `fold` and `iter`.
 
+`window_ok`, the test the search of a refused window makes, accepts the
+windows 3d.exe's parser accepts (`window_ok_is_3d` in `M.CheckProof`).
 `window_error` runs `validate` on a copy of the window's bytes: (8) is
 `M.CheckProof`'s `validate_safe`, that `validate` finds an error in every
 buffer its check refuses, so `M.Fold` is checked after it. `slot_error` and
