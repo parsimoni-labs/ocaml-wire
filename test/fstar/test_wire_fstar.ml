@@ -1153,7 +1153,9 @@ let test_casetype () =
     [ "(WireGen.Lib3d.ite_split b3 (fun _ y4 -> true) (fun _ y4 -> false))" ]
 
 (* A casetype on a signed tag reads the tag unsigned, as 3D does, and
-   selects each case by the bit pattern of its label, as 3D's switch does. *)
+   selects each case by the bit pattern of its label, as 3D's switch does.
+   The loop over an index carries the tag as an [int64], a 64-bit pattern,
+   of which no range from below 0 is stated. *)
 let test_signed_casetype () =
   let typ =
     Wire.casetype "Sig" Wire.int8
@@ -1171,7 +1173,11 @@ let test_signed_casetype () =
   in
   let fs = codec_files "Sig" c [ "v.case_m1"; "v.case_m2" ] in
   has ~what:"Sig.Flat.fsti" (file "Sig.Flat.fsti" fs)
-    [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ]
+    [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ];
+  let step = file "Sig.Step.fst" fs in
+  has ~what:"Sig.Step.fst" step [ "(f1_anon_c:P.int64{True})" ];
+  if contains ~sub:"(-128) <= f1_anon_c" step then
+    Alcotest.failf "Sig.Step.fst states a signed range of a pattern:\n%s" step
 
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)

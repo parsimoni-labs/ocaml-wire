@@ -604,6 +604,12 @@ let rec raises env (e : Ir.t) =
 
 (* An integer term as F* arithmetic on [Prims.int], for a refinement and a
    measure: each variable is the integer it holds, an [int64] its pattern. *)
+(* Whether a range from [lo] is stated of [v]. An [int64] is its 64-bit
+   pattern, which a range from 0 bounds as the value; one below 0 is two
+   ranges of patterns, not stated. *)
+let range_stated (v : Ir.var) lo =
+  match v.ty with Rep Int -> true | Rep (I64 | U64) -> lo >= 0 | _ -> false
+
 let rec math env (e : Ir.t) =
   match e with
   | Var v -> (
@@ -1030,7 +1036,7 @@ and kept_text env : Ir.req -> string = function
   | Under (k, es) ->
       Fmt.str "(%s ==> (%s))" (name env k)
         (String.concat " /\\ " (List.map (fun e -> "0 <= " ^ math env e) es))
-  | Bounded (x, lo, hi) ->
+  | Bounded (x, lo, hi) when range_stated x lo ->
       Fmt.str "(%d) <= %s /\\ %s <= %d" lo (name env x) (name env x) hi
   | _ -> "True"
 
@@ -1458,16 +1464,8 @@ let refinement env (f : Ir.fn) (v : Ir.var) n = function
   | Ir.Holds (x, _) when x.id = v.id ->
       fail_unsupported "Holds of %s, which is not a window" v.name
   | Ir.Bounded (x, lo, hi) when x.id = v.id ->
-      (* An [int64] is its 64-bit pattern, which a range from 0 bounds as
-         the value; one below 0 is two ranges of patterns, not stated. *)
-      let stated =
-        match v.ty with
-        | Rep Int -> true
-        | Rep (I64 | U64) -> lo >= 0
-        | _ -> false
-      in
       let lit k = lit Int (Int64.of_int k) in
-      if stated then
+      if range_stated v lo then
         Fmt.kstr Option.some "%s <= %s /\\ %s <= %s" (lit lo) n n (lit hi)
       else None
   | _ -> None
