@@ -1670,7 +1670,7 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
    folded ({!Slots.theorem}). *)
 
 let fold_files ~codec ~kind ~checked sc held =
-  let slots = if kind = Stock then Slots.theorem ~codec sc.sfns else None in
+  let slots = Slots.theorem ~ox:(kind = Ox) ~codec sc.sfns in
   match List.map snd held @ Option.to_list slots with
   | [] -> []
   | texts ->
@@ -1906,7 +1906,7 @@ type status = Proved of string list | Refused of string
 (* The modules that state theorems of [f]. *)
 (* Whether a theorem of [f] is in the module checked after the checks'. *)
 let late_proved ~kind sc (f : Ir.fn) =
-  List.mem f.name late || (kind = Stock && Slots.proved sc.sfns f)
+  List.mem f.name late || Slots.proved ~ox:(kind = Ox) sc.sfns f
 
 let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in

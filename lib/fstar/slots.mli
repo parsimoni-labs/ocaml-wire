@@ -41,12 +41,14 @@ val of_fn :
   (string, Ir.fn) Hashtbl.t ->
   Ir.fn ->
   spec option
-(** [of_fn ~ox ~binders fns f] is what [f] answers where it is a loop over slots
-    or over an index of the OCaml target whose walks [fns] holds, [binders g]
-    the parameters of the function [g] as F* binds them. *)
+(** [of_fn ~ox ~binders fns f] is what [f] answers where it is a loop over an
+    index, or a loop over slots of the OCaml target, whose walks [fns] holds,
+    [binders g] the parameters of the function [g] as F* binds them. [ox] is
+    whether [fns] is of the OxCaml target, whose walk of a frame takes its
+    positions as [int64_u]. *)
 
-val proved : (string, Ir.fn) Hashtbl.t -> Ir.fn -> bool
-(** [proved fns f] is whether {!theorem} is of [f]. *)
+val proved : ox:bool -> (string, Ir.fn) Hashtbl.t -> Ir.fn -> bool
+(** [proved ~ox fns f] is whether {!theorem} is of [f]. *)
 
 val kept :
   spec option ->
@@ -87,8 +89,9 @@ val at : m:string -> string -> string
 (** [at ~m text] is [text], the functions of the module [m], with [m] where a
     function's options name its module. *)
 
-val theorem : codec:string -> (string, Ir.fn) Hashtbl.t -> string option
-(** [theorem ~codec fns] is the proof that the loops of [fns] over slots and
+val theorem :
+  ox:bool -> codec:string -> (string, Ir.fn) Hashtbl.t -> string option
+(** [theorem ~ox ~codec fns] is the proof that the loops of [fns] over slots and
     over an index, where {!of_fn} states one, answer what the parser of [codec]
     answers on each slot, or frame, in order, folded: [<step>_frames_is_3d] and
     [<step>_index_is_3d]. *)

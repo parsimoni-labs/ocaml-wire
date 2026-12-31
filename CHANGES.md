@@ -258,7 +258,8 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 - `make prove` proves that the loops of a generated fold over slots and over an
   index of frames answer the walk of each slot, or frame, folded in order, the
-  walk it already proves is EverParse's parser on its bytes (#711, @samoht)
+  walk it already proves is EverParse's parser on its bytes; of the OxCaml
+  module, the loop over an index (#711, @samoht)
 
 - `make prove` proves that `window_error`, which finds the error a generated
   fold answers for a window it refuses, raises nothing (#711, @samoht)

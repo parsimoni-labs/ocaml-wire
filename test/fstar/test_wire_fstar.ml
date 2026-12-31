@@ -1193,13 +1193,26 @@ let test_index_loop () =
        offs) 0 init)";
       "fold_step_indexed buf offs lens (P.array_length offs) (i - 1) acc == \
        fold_step_indexed buf offs lens (P.array_length offs) 0 init /\\ (i <= \
-       (P.array_length offs) ==> (base_c == P.unsafe_get offs (i - 1)";
+       (P.array_length offs) ==> (base_c == (P.unsafe_get offs (i - 1))";
       "loop_1 acc base_c stop_c known_c f1_anon_c i ()";
     ];
   has ~what:"Sig.Fold.fst" (file "Sig.Fold.fst" fs)
     [
       "FP.frame_is_within buf (P.length buf) known base stop acc \
        (fold_step_index_ahead buf known base);";
+      "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \
+       init)";
+    ];
+  has ~what:"Sig.OxStep.fst" (file "Sig.OxStep.fst" fs)
+    [
+      "base_c == (P.int64_of_int (P.unsafe_get offs (i - 1)))";
+      "known_c == fold_step_index_known (P.int64_of_int (P.length buf)) base_c \
+       stop_c";
+    ];
+  has ~what:"Sig.OxFold.fst" (file "Sig.OxFold.fst" fs)
+    [
+      "module FP = Sig.OxFramesProof";
+      "assert (P.offset base == P.unsafe_get offs i);";
       "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \
        init)";
     ]
