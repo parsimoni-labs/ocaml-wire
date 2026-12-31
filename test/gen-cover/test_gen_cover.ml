@@ -20,7 +20,7 @@ let generators c =
    is still refused by one, so that an entry cannot outlive its refusal. *)
 let test_shape label (Fuzz_gen.Pack g) () =
   let c = Fuzz_gen.codec g in
-  (match Wire.Everparse.project c with
+  (match Wire.Everparse.project ~mode:`Standalone c with
   | _ -> ()
   | exception Invalid_argument why ->
       Alcotest.failf "%s does not project to 3D: %s" label why);

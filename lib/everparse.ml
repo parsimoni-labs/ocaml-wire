@@ -604,8 +604,8 @@ let standalone_of_struct ?doc (s : Types.struct_) : t =
 
 type mode = [ `Ffi | `Standalone ]
 
-let project : type r. ?mode:mode -> r Codec.t -> t =
- fun ?(mode = `Standalone) codec ->
+let project : type r. mode:mode -> r Codec.t -> t =
+ fun ~mode codec ->
   match mode with
   | `Ffi -> ffi_of_struct (Codec.to_struct codec)
   | `Standalone ->
@@ -852,7 +852,7 @@ module Raw = struct
   let to_3d_file = Types.to_3d_file
   let struct_of_codec = struct_of_codec
 
-  let project_struct ?(mode = `Standalone) s =
+  let project_struct ~mode s =
     match mode with
     | `Ffi -> ffi_of_struct s
     | `Standalone -> standalone_of_struct s

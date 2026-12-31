@@ -1308,7 +1308,10 @@ let test_3d_span_guard_once () =
   (* A span sized [length - 8] puts [length >= 8] on [length]. When the field
      already states it, or two spans need it, it is written once. *)
   let render c =
-    flatten (to_3d (Wire.Private.Everparse.module_ (Everparse.project c)))
+    flatten
+      (to_3d
+         (Wire.Private.Everparse.module_
+            (Everparse.project ~mode:`Standalone c)))
   in
   let checked =
     Field.make "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))

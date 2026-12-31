@@ -11,7 +11,7 @@ let write dir file contents =
 
 let spec dir name codec =
   Wire.Everparse.write ~layout:(`Merged name) ~outdir:dir
-    [ Wire.Everparse.project codec ]
+    [ Wire.Everparse.project ~mode:`Standalone codec ]
 
 let () =
   let dir = Sys.argv.(1) in

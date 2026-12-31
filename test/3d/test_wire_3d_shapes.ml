@@ -429,11 +429,14 @@ let test_nested_field_projects () =
 let test_der_regions_project () =
   Gate.needs_3d_exe ();
   let framed = Asn1_modules.framed in
-  (match Wire_3d.Private.batch_check [ Everparse.project framed ] with
+  (match
+     Wire_3d.Private.batch_check [ Everparse.project ~mode:`Standalone framed ]
+   with
   | Ok () -> ()
   | Error e -> Alcotest.failf "standalone Framed: %s" e);
   (match
-     Wire_3d.Private.batch_check [ Everparse.project Asn1_modules.opt_framed ]
+     Wire_3d.Private.batch_check
+       [ Everparse.project ~mode:`Standalone Asn1_modules.opt_framed ]
    with
   | Ok () -> ()
   | Error e -> Alcotest.failf "standalone OptFramed: %s" e);

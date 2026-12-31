@@ -243,7 +243,7 @@ let test_3d_typeof_reaches_c_escaped () =
 (* [codec_3d c] is the 3D of [c] with its enums declared as types. *)
 let codec_3d c =
   to_3d ~enum_as_type:true
-    (Wire.Private.Everparse.module_ (Everparse.project c))
+    (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
 
 let one_field_codec name typ =
   let f = Field.make "k" typ in

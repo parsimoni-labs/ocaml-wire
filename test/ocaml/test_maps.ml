@@ -428,7 +428,7 @@ let test_folded_labels () =
   let src =
     Wire.Private.Everparse.Raw.to_3d
       (Wire.Private.Everparse.module_
-         (Wire.Everparse.project Schemas.folded_tags))
+         (Wire.Everparse.project ~mode:`Standalone Schemas.folded_tags))
   in
   List.iter
     (fun (what, needle, expected) ->

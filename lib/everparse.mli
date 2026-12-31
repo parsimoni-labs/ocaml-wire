@@ -120,10 +120,10 @@ type mode = [ `Ffi | `Standalone ]
     extern and a setter call per field, so the validator extracts each field
     through the visitor. *)
 
-val project : ?mode:mode -> 'r Codec.t -> t
-(** [project ?mode codec] projects [codec] to a 3D schema; [mode] defaults to
-    [`Standalone]. A DER value under [nested ~size] is a byte region of that
-    size. The struct-level and raw entry points live in {!Raw}. *)
+val project : mode:mode -> 'r Codec.t -> t
+(** [project ~mode codec] projects [codec] to a 3D schema in [mode]. A DER value
+    under [nested ~size] is a byte region of that size. The struct-level and raw
+    entry points live in {!Raw}. *)
 
 val entrypoint_struct : t -> struct_ option
 (** [entrypoint_struct s] is the struct of the entrypoint typedef of [s], if
@@ -205,8 +205,8 @@ module Raw : sig
   val struct_of_codec : 'r Codec.t -> struct_
   (** [struct_of_codec c] is the 3D struct of [c]. *)
 
-  val project_struct : ?mode:mode -> struct_ -> t
-  (** [project_struct ?mode s] is {!project} on an already-lowered struct. *)
+  val project_struct : mode:mode -> struct_ -> t
+  (** [project_struct ~mode s] is {!project} on an already-lowered struct. *)
 
   val field :
     string ->

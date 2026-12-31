@@ -341,9 +341,9 @@ let contained types =
     (fun (path, Binary t) ->
       match t with
       | Types.Codec { codec_struct; _ } ->
-          Everparse.Raw.project_struct codec_struct
+          Everparse.Raw.project_struct ~mode:`Standalone codec_struct
       | _ ->
-          Everparse.Raw.project_struct
+          Everparse.Raw.project_struct ~mode:`Standalone
             (Everparse.Raw.struct_ path [ Everparse.Raw.field "value" t ]))
     unique
 

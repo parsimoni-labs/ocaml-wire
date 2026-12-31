@@ -194,7 +194,7 @@ handed over as a byte region, which each backend checks for its part:
 - **Interpreted.** `View.check` on the outer codec calls the inner
   codec's own validator on the region; one answer either way.
 
-`Everparse.project c` is a binary codec's 3D schema, DER regions as byte
+`Everparse.project ~mode c` is a binary codec's 3D schema, DER regions as byte
 regions; it raises `Invalid_argument` on a DER codec. `Asn1.project m c` is
 the ASN.1 module of a DER codec, or of the DER types a binary codec holds;
 `Asn1.contained c` is the 3D schemas of the binary codecs a DER codec holds.

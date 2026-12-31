@@ -149,7 +149,8 @@ let test_negative_int64 () =
     "constraint on -1" (Ok (-1L))
     (string_error (Codec.decode c ones ~off:0));
   let projected =
-    to_3d (Wire.Private.Everparse.module_ (Everparse.project c))
+    to_3d
+      (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
   in
   Alcotest.(check bool)
     "3D compares the bit pattern" true
@@ -165,7 +166,9 @@ let test_negative_int64 () =
   Alcotest.(check bool)
     "3D reads the parameter unsigned" true
     (contains ~sub:"(UINT64BE neg)"
-       (to_3d (Wire.Private.Everparse.module_ (Everparse.project codec))));
+       (to_3d
+          (Wire.Private.Everparse.module_
+             (Everparse.project ~mode:`Standalone codec))));
   match Param.bind p (-1L) (Codec.env codec) with
   | _ -> Alcotest.fail "bound a parameter no native int holds"
   | exception Invalid_argument message ->

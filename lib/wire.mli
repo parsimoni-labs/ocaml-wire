@@ -1424,11 +1424,11 @@ module Everparse : sig
       setter callback per field, so the C validator is called from OCaml and
       hands every field to its visitor. *)
 
-  val project : ?mode:mode -> 'r Codec.t -> t
-  (** [project ~mode c] is the 3D schema of [c] ([mode] defaults to
-      [`Standalone]). A DER value [c] holds under [nested ~size] is a byte
-      region of that size, whose DER {!Asn1.project} hands to everparse-asn1.
-      Raises [Invalid_argument] if [c] is an {!Asn1.codec}. *)
+  val project : mode:mode -> 'r Codec.t -> t
+  (** [project ~mode c] is the 3D schema of [c] in [mode]. A DER value [c] holds
+      under [nested ~size] is a byte region of that size, whose DER
+      {!Asn1.project} hands to everparse-asn1. Raises [Invalid_argument] if [c]
+      is an {!Asn1.codec}. *)
 
   val name : t -> string
   (** [name s] is the name of the schema [s], the name of its codec. *)
@@ -2345,8 +2345,8 @@ module Private : sig
       val struct_of_codec : 'r Codec.t -> struct_
       (** [struct_of_codec c] is the 3D struct of [c]. *)
 
-      val project_struct : ?mode:mode -> struct_ -> t
-      (** [project_struct ?mode s] is {!project} on an already-lowered struct.
+      val project_struct : mode:mode -> struct_ -> t
+      (** [project_struct ~mode s] is {!project} on an already-lowered struct.
       *)
 
       val field :
