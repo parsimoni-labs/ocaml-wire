@@ -42,6 +42,15 @@ type buf = s:bytes{Seq.length s <= max_string_length}
 
 let length (b:buf) : int = Seq.length b
 
+(* An [int array]: no longer than Sys.max_array_length, which is less than
+   Sys.max_string_length on every host. *)
+type array = s:Seq.seq int{Seq.length s <= max_string_length}
+
+let array_length (a:array) : int = Seq.length a
+
+(* Array.unsafe_get, of an index the array holds. *)
+let unsafe_get (a:array) (i:int{0 <= i /\ i < array_length a}) : int = Seq.index a i
+
 let add (a b:int) : Pure int (requires fits (a + b)) (ensures fun r -> r == a + b) = a + b
 let sub (a b:int) : Pure int (requires fits (a - b)) (ensures fun r -> r == a - b) = a - b
 let mul (a b:int) : Pure int (requires fits (a * b)) (ensures fun r -> r == a * b) = a * b

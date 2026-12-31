@@ -57,6 +57,13 @@ let max_string_length
 (* A Bytes.t of that host. *)
 type buf = b:O.buf{FStar.Seq.length b <= max_string_length}
 
+(* An [int array] of that host, and Array.unsafe_get of an index it holds. *)
+type array = s:FStar.Seq.seq int{FStar.Seq.length s <= max_string_length}
+
+let array_length (a:array) : int = FStar.Seq.length a
+
+let unsafe_get (a:array) (i:int{0 <= i /\ i < array_length a}) : int = FStar.Seq.index a i
+
 (* The pattern of an int of [int_size] bits, and back. *)
 let pattern (a:int) : r:nat{r < pow2 W.int_size} =
   M.lemma_mod_lt a (pow2 W.int_size); a % pow2 W.int_size

@@ -34,6 +34,17 @@ val read : Wire_gen.Ir.t -> Wire_gen.Ir.var list
 val over_params : Wire_gen.Ir.fn -> Wire_gen.Ir.t -> bool
 (** [over_params f e] is whether [e] reads parameters of [f] alone. *)
 
-val kept : Wire_gen.Ir.fn -> Wire_gen.Ir.t list
-(** [kept f] is the sums a loop of [f] keeps not negative: each
-    {!Wire_gen.Ir.Nat} it requires that reads a variable it binds. *)
+val kept : Wire_gen.Ir.fn -> Wire_gen.Ir.req list
+(** [kept f] is what a loop of [f] keeps: each {!Wire_gen.Ir.Nat} it requires
+    that reads a variable it binds, each {!Wire_gen.Ir.Bounded} of one and each
+    {!Wire_gen.Ir.Under}. *)
+
+val kept_reads : Wire_gen.Ir.req -> Wire_gen.Ir.var list
+(** [kept_reads r] is the variables a requirement of {!kept} reads. *)
+
+val kept_on :
+  Wire_gen.Ir.req list ->
+  Wire_gen.Ir.var list ->
+  (Wire_gen.Ir.var * Wire_gen.Ir.req list) list
+(** [kept_on rs ls] is each variable of [ls] with the requirements of [rs] that
+    read it and none of the variables after it. *)

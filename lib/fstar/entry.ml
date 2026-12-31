@@ -32,9 +32,19 @@ let read (e : Ir.t) : Ir.var list =
 let over_params (f : Ir.fn) e = List.for_all (fun x -> index f x >= 0) (read e)
 
 let kept (f : Ir.fn) =
-  List.filter_map
-    (function Ir.Nat e when not (over_params f e) -> Some e | _ -> None)
+  List.filter
+    (function
+      | Ir.Nat e -> not (over_params f e)
+      | Bounded (x, _, _) -> index f x < 0
+      | Under _ -> true
+      | _ -> false)
     f.requires
+
+let kept_reads : Ir.req -> Ir.var list = function
+  | Nat e -> read e
+  | Under (k, es) -> k :: List.concat_map read es
+  | Bounded (x, _, _) -> [ x ]
+  | _ -> []
 
 let holds reqs (v : Ir.var) =
   List.find_map
@@ -118,3 +128,16 @@ let guarded (f : Ir.fn) =
       | If (Var k, body, _) when k.ty = Bool && param k ->
           within [ b.id ] [] (Some k) body
       | body -> within [ b.id ] [] None body)
+
+let kept_on rs (ls : Ir.var list) =
+  let index (v : Ir.var) =
+    let rec go i = function
+      | [] -> -1
+      | (x : Ir.var) :: r -> if x.id = v.id then i else go (i + 1) r
+    in
+    go 0 ls
+  in
+  let last r =
+    List.fold_left (fun a x -> max a (index x)) (-1) (kept_reads r)
+  in
+  List.mapi (fun i v -> (v, List.filter (fun r -> last r = i) rs)) ls

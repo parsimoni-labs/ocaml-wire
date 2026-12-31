@@ -9,6 +9,9 @@ let ocaml =
   [
     "int";
     "buf";
+    "array";
+    "array_length";
+    "unsafe_get";
     "fits";
     "add";
     "sub";

@@ -100,9 +100,8 @@ type env = {
   mutable ret : string;
   mutable measures : (Ir.var * Ir.t) list;
       (** Each loop's measure, by a variable it steps. *)
-  mutable kept : Ir.t list;
-      (** The sums each iteration of a loop of the function keeps not negative.
-      *)
+  mutable kept : Ir.req list;
+      (** What each iteration of a loop of the function keeps. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
       (** The values a fact reads in place of their variables. *)
@@ -268,6 +267,7 @@ let rec ty env : Ir.ty -> string = function
   | String | Fixed (_, String) -> rt env "string"
   | Slice | Fixed (_, Slice) -> Refusal.refuse Slice
   | Fixed _ -> Refusal.refuse ~detail:"Fixed" String
+  | Array (Rep Int) -> "P.array"
   | Array _ -> Refusal.refuse Array
   | Ref _ -> Refusal.refuse Ref
   | List _ -> Refusal.refuse List
@@ -732,7 +732,10 @@ and term env ~tail (e : Ir.t) : string =
   | Length v -> (
       match v.ty with
       | Window -> Fmt.str "(P.length %s)" env.buf
+      | Array (Rep Int) -> Fmt.str "(P.array_length %s)" (name env v)
       | _ -> Refusal.refuse Length_array)
+  | Index (({ ty = Array (Rep Int); _ } as v), i) ->
+      Fmt.str "(P.unsafe_get %s %s)" (name env v) (t i)
   | Index _ -> Refusal.refuse Index
   | Load { win; at; width; endian; sign; into } ->
       load env ~w:(window env win) ~at ~width ~endian ~sign ~into
@@ -1026,27 +1029,39 @@ and var_ty env (v : Ir.var) =
    the code after it. *)
 and bind_state env vs st =
   let names = List.map (name env) vs in
-  Fmt.str "let %s : %s = %s in\n" (tuple names) (state_ty env vs) (block st)
+  Fmt.str "let %s : %s = %s in\n" (tuple names) (plain_ty env vs) (block st)
 
-(* The type of the values of [vs], with the sums the function keeps not
-   negative that read one of them. *)
+and plain_ty env (vs : Ir.var list) =
+  match List.map (var_ty env) vs with
+  | [ t ] -> t
+  | ts -> "(" ^ String.concat " & " ts ^ ")"
+
+(* The type of the values of [vs] a loop answers, with what the function's
+   loops keep that reads one of them. *)
 and state_ty env (vs : Ir.var list) =
-  let tys = List.map (var_ty env) vs in
-  let ty =
-    match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
-  in
+  let ty = plain_ty env vs in
   match
     List.filter
-      (fun e -> List.exists (fun x -> mem x vs) (Entry.read e))
+      (fun r -> List.exists (fun x -> mem x vs) (Entry.kept_reads r))
       env.kept
   with
   | [] -> ty
-  | es ->
+  | rs ->
       let r = fresh env "s" in
       Fmt.str "(%s:%s{let %s = %s in %s})" r ty
         (tuple (List.map (name env) vs))
         r
+        (String.concat " /\\ " (List.map (kept_text env) rs))
+
+(* What a loop keeps, of the variables as they are named. *)
+and kept_text env : Ir.req -> string = function
+  | Nat e -> "0 <= " ^ math env e
+  | Under (k, es) ->
+      Fmt.str "(%s ==> (%s))" (name env k)
         (String.concat " /\\ " (List.map (fun e -> "0 <= " ^ math env e) es))
+  | Bounded (x, lo, hi) ->
+      Fmt.str "(%d) <= %s /\\ %s <= %d" lo (name env x) (name env x) hi
+  | _ -> "True"
 
 (* A store as [Print_ocaml.store] writes it: the primitive, the rep of the
    value it takes and the position, an [int] for a byte. *)
@@ -1201,31 +1216,17 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       | v :: _ -> fail_unsupported "Set of %s inside a %s" v.name (node_name s))
 
 (* The variables [ls] a loop assigns as the parameters of its function, each
-   with the sums the function keeps not negative that read it and none of
-   those after it. *)
+   with what the function's loops keep that reads it and none of those after
+   it. *)
 and loop_params env (ls : Ir.var list) =
-  let index (v : Ir.var) =
-    let rec go i = function
-      | [] -> -1
-      | (x : Ir.var) :: r -> if x.id = v.id then i else go (i + 1) r
-    in
-    go 0 ls
-  in
-  List.mapi
-    (fun i (v : Ir.var) ->
-      let kept =
-        List.filter
-          (fun e ->
-            List.fold_left (fun a x -> max a (index x)) (-1) (Entry.read e) = i)
-          env.kept
-      in
-      match kept with
+  List.map
+    (fun ((v : Ir.var), rs) ->
+      match rs with
       | [] -> Fmt.str "(%s:%s)" (name env v) (var_ty env v)
-      | es ->
+      | rs ->
           Fmt.str "(%s:%s{%s})" (name env v) (var_ty env v)
-            (String.concat " /\\ "
-               (List.map (fun e -> "0 <= " ^ math env e) es)))
-    ls
+            (String.concat " /\\ " (List.map (kept_text env) rs)))
+    (Entry.kept_on env.kept ls)
 
 (* The loop [elems_loop] recognises, as WireGen.Loop.elems from [i], its
    body the test of the element at [i]: [true] where it steps to the next
