@@ -52,3 +52,13 @@ val kept_by :
   Wire_gen.Ir.req list
 (** [kept_by rs vs] is the requirements of [rs] each assigned variable of which
     is among [vs]: those a binding of [vs] alone can state. *)
+
+val strict : Wire_gen.Ir.t option list -> Wire_gen.Ir.t option
+(** [strict conds] is the condition under which terms all evaluated raise
+    nothing, each of them raising nothing under its own in [conds]; [None] where
+    none has one. *)
+
+val window : string -> string -> safe:bool -> string list -> string
+(** [window rt validate ~safe args] is the call of the runtime's [window], named
+    [rt], on [validate] and [args]: [validate] at offset 0 of any bytes, after
+    its theorem [<validate>_safe] where [safe], that it raises nothing there. *)

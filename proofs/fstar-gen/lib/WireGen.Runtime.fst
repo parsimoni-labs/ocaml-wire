@@ -91,6 +91,14 @@ let sub (a b:P.int) : r:P.int{P.fits (a - b) ==> r == a - b} =
   if P.fits (a - b) then wrap_exact (a - b);
   r
 
+(* [+] wraps, its value exact where it fits. *)
+[@@"opaque_to_smt"]
+let add (a b:P.int) : r:P.int{P.fits (a + b) ==> r == a + b} =
+  M.pow2_double_sum 62;
+  let r = P.of_pattern ((a + b) % pow2 63) in
+  if P.fits (a + b) then wrap_exact (a + b);
+  r
+
 [@@"opaque_to_smt"]
 let lor (a b:P.int) : r:P.int{r < 0 <==> (a < 0 \/ b < 0)} =
   let pa = P.pattern a in
@@ -757,6 +765,23 @@ let ok_value (#a #b:Type) (r:result a b) : option a =
 let is_eof (e:error) : bool = Unexpected_eof? e.kind
 
 let within (name:string) (e:error) : error = { e with field = name :: e.field }
+
+(* [Errors.window], on the bytes of [buf] from its start: the error
+   [validate] answers on the bytes of the window that [buf] holds, alone, at
+   its offset in [buf]; the end of input where the window starts outside
+   [buf], and the bytes from [off] as trailing where [validate] accepts. *)
+let window (validate:(b:P.buf -> o:P.int{o == 0} -> result unit error))
+    (min_size:P.int) (buf:P.buf) (off len:P.int) : error =
+  let length = P.length buf in
+  if off < 0 || off > length then
+    { at = off; field = []; kind = Unexpected_eof min_size 0 }
+  else
+    let stop : P.int =
+      if len < 0 then off else if len > length - off then length else off + len
+    in
+    match validate (Seq.slice buf off stop) 0 with
+    | Error e -> { e with at = add e.at off }
+    | Ok _ -> { at = off; field = []; kind = Trailing_bytes (length - off) }
 
 let framed (at expected got:P.int) (r:result P.int error) : result P.int error =
   match r with

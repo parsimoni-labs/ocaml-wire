@@ -1445,61 +1445,129 @@ let window_ok ~size =
              icmp Le (Var len) (iop Sub (Length buf) (Var off)) ),
          check ))
 
-(* The error of the first of [n] windows [at i] refuses. *)
-let first_refused ~codec ~buf ~n ~at ~len =
-  let i = var "i" (Rep Int) in
-  Ir.Mut
-    ( i,
-      int Int 0,
-      Seq
-        [
-          While
-            ( And
-                ( icmp Lt (Var i) n,
-                  Call
-                    ( "window_ok",
-                      [
-                        (Pos, Var buf);
-                        (Pos, at (Ir.Var i));
-                        (Pos, len (Ir.Var i));
-                      ] ) ),
-              Set (i, iop Add (Var i) (int Int 1)) );
-          If
-            ( icmp Ge (Var i) n,
-              Invalid_arg
-                (codec ^ ": the generated code found no error to report"),
-              Call
-                ( "window_error",
-                  [ (Pos, Var buf); (Pos, at (Var i)); (Pos, len (Var i)) ] ) );
-        ] )
+let window_error_at buf at len =
+  Ir.Call ("window_error", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
 
+let window_ok_at buf at len =
+  Ir.Call ("window_ok", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
+
+let none ~codec =
+  Ir.Invalid_arg (codec ^ ": the generated code found no error to report")
+
+(* Where the first slot of [stride] bytes from [off] that [window_ok] refuses
+   starts, or past the last slot where it refuses none. *)
+let refused_slot =
+  let buf = var "buf" Window and stride = var "stride" (Rep Int) in
+  let off = var "off" (Rep Int) and cursor = var "cursor" (Rep Int) in
+  let left = iop Sub (Length buf) (Var cursor) in
+  fn "refused_slot"
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (Length buf) (Var off));
+        Nat left;
+        Decreases (cursor, left);
+      ]
+    [ (Pos, buf); (Lab "off", off); (Lab "stride", stride) ]
+    (Rep Int)
+    (Mut
+       ( cursor,
+         Var off,
+         Seq
+           [
+             While
+               ( And
+                   ( icmp Le (Var cursor) (iop Sub (Length buf) (Var stride)),
+                     window_ok_at buf (Var cursor) (Var stride) ),
+                 Set (cursor, iop Add (Var cursor) (Var stride)) );
+             Var cursor;
+           ] ))
+
+(* The error of the first slot from [off] that is refused, which the caller
+   knows there is. *)
 let slot_error ~codec =
   let buf = var "buf" Window and stride = var "stride" (Rep Int) in
-  let off = var "off" (Rep Int) and n = var "n" (Rep Int) in
+  let off = var "off" (Rep Int) and at = var "at" (Rep Int) in
   fn "slot_error" ~attrs:[ Inline_never ]
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (Length buf) (Var off));
+      ]
     [ (Pos, buf); (Lab "off", off); (Lab "stride", stride) ]
     Err
     (Let
-       ( n,
-         iop Div (iop Sub (Length buf) (Var off)) (Var stride),
-         first_refused ~codec ~buf ~n:(Var n)
-           ~at:(fun i -> iop Add (Var off) (iop Mul i (Var stride)))
-           ~len:(fun _ -> Var stride) ))
+       ( at,
+         Call
+           ( "refused_slot",
+             [
+               (Pos, Var buf); (Lab "off", Var off); (Lab "stride", Var stride);
+             ] ),
+         If
+           ( icmp Gt (Var at) (iop Sub (Length buf) (Var stride)),
+             none ~codec,
+             window_error_at buf (Var at) (Var stride) ) ))
 
+(* The frames an index of [offs] and [lens] gives: as many as the shorter. *)
+let frames_of offs lens = Ir.Op (Int, Min, Length offs, Length lens)
+
+(* The index of the first frame that [window_ok] refuses, or the number of
+   frames where it refuses none. *)
+let refused_frame =
+  let buf = var "buf" Window in
+  let offs = var "offs" (Array (Rep Int))
+  and lens = var "lens" (Array (Rep Int)) in
+  let n = var "n" (Rep Int) and i = var "i" (Rep Int) in
+  let left = iop Sub (Var n) (Var i) in
+  fn "refused_frame"
+    ~requires:
+      [
+        Nat (Var i);
+        Nat left;
+        Decreases (i, left);
+        Ensures (int Int 0, frames_of offs lens);
+      ]
+    [ (Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ]
+    (Rep Int)
+    (Let
+       ( n,
+         frames_of offs lens,
+         Mut
+           ( i,
+             int Int 0,
+             Seq
+               [
+                 While
+                   ( And
+                       ( icmp Lt (Var i) (Var n),
+                         window_ok_at buf
+                           (Index (offs, Var i))
+                           (Index (lens, Var i)) ),
+                     Set (i, iop Add (Var i) (int Int 1)) );
+                 Var i;
+               ] ) ))
+
+(* The error of the first frame of the index that is refused, which the
+   caller knows there is. *)
 let frame_error ~codec =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
   and lens = var "lens" (Array (Rep Int)) in
-  let n = var "n" (Rep Int) in
+  let i = var "i" (Rep Int) in
   fn "frame_error" ~attrs:[ Inline_never ]
     [ (Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ]
     Err
     (Let
-       ( n,
-         Ir.Op (Int, Min, Length offs, Length lens),
-         first_refused ~codec ~buf ~n:(Var n)
-           ~at:(fun i -> Index (offs, i))
-           ~len:(fun i -> Index (lens, i)) ))
+       ( i,
+         Call
+           ( "refused_frame",
+             [ (Pos, Var buf); (Lab "offs", Var offs); (Lab "lens", Var lens) ]
+           ),
+         If
+           ( icmp Ge (Var i) (frames_of offs lens),
+             none ~codec,
+             window_error_at buf (Index (offs, Var i)) (Index (lens, Var i)) )
+       ))
 
 (* {1 The fold}
 
@@ -1515,9 +1583,6 @@ let error e acc = Ir.Make ("Error", [ Tuple [ e; acc ] ])
 let stop refusal =
   let a = var "acc" (Poly "a") in
   Ir.Lambda ([ (Pos, a) ], Return (error refusal (Var a)))
-
-let window_error_at buf at len =
-  Ir.Call ("window_error", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
 
 (* The fold of records of [n] bytes back to back, then the error of the
    bytes left over. *)
@@ -1829,7 +1894,9 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
             @ [
                 window_error ~min_size:(Lower_records.min_size decl);
                 window_ok ~size;
+                refused_slot;
                 slot_error ~codec;
+                refused_frame;
                 frame_error ~codec;
               ]
             @ List.concat_map

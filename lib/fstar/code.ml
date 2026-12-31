@@ -655,6 +655,7 @@ let rec raises env (e : Ir.t) =
   | Rt (r, _) when List.mem r raisers -> true
   | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> true
   | Call (g, _) when Hashtbl.mem env.fns (g ^ "_pre") -> true
+  | Rt ("Errors.window", _) -> false
   | e -> List.exists (raises env) (children e)
 
 (* An integer term as F* arithmetic on [Prims.int], for a refinement and a
@@ -807,6 +808,10 @@ and term env ~tail (e : Ir.t) : string =
       Fmt.str "(%s %s %Ld)" (rt env "below") (t x) n
   | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
+  | Rt ("Errors.window", [ (_, Lambda (_, Call (v, _))); m; _; o; n ]) ->
+      Entry.window (rt env "window") (ident v)
+        ~safe:(Hashtbl.mem env.fns (v ^ "_safe"))
+        [ t (snd m); env.buf; t (snd o); t (snd n) ]
   | Rt ("Errors.within", [ (Pos, Str name); (Pos, e) ]) ->
       Fmt.str "(%s %S %s)" (rt env "within") name (t e)
   | Rt (f, [ (Pos, Var g); (Pos, n) ]) when List.mem_assoc f of_window ->
@@ -1762,12 +1767,6 @@ let measures (f : Ir.fn) =
 
 (* The condition, a [bool] tree, under which [e] raises no Invalid_argument;
    [None] where it never does. *)
-(* The condition of terms all evaluated: each one's. *)
-let strict conds =
-  match List.filter_map Fun.id conds with
-  | [] -> None
-  | c :: cs -> Some (List.fold_left (fun a c -> Ir.And (a, c)) c cs)
-
 let rec safe env (e : Ir.t) : Ir.t option =
   let raises = raises env in
   let or_true x = Option.value ~default:(Ir.Bool true) (safe env x) in
@@ -1811,8 +1810,9 @@ let rec safe env (e : Ir.t) : Ir.t option =
     | Call (g, args) when not (List.exists (fun (_, a) -> raises a) args) ->
         if always_raises env g then Some (Bool false)
         else Some (Call (g ^ "_pre", args))
-    | Make (_, xs) | Tuple xs -> strict (List.map (safe env) xs)
-    | Op (_, _, a, b) | Cmp (_, _, _, a, b) -> strict [ safe env a; safe env b ]
+    | Make (_, xs) | Tuple xs -> Entry.strict (List.map (safe env) xs)
+    | Op (_, _, a, b) | Cmp (_, _, _, a, b) ->
+        Entry.strict [ safe env a; safe env b ]
     | Not a | Wrap (_, a) | Unwrap (_, a) | Conv { e = a; _ } | Get (a, _) ->
         safe env a
     | Rt ("Errors.check_unsigned", _) ->
@@ -1821,7 +1821,7 @@ let rec safe env (e : Ir.t) : Ir.t option =
         Refusal.refuse
           ~detail:"UInt63.check_encode of no literal size from 1 to 7 bytes" Rt
     | Call (_, args) | Rt (_, args) ->
-        strict (List.map (fun (_, a) -> safe env a) args)
+        Entry.strict (List.map (fun (_, a) -> safe env a) args)
     | If (c, a, b) when not (raises c) -> Some (If (c, or_true a, or_true b))
     | Let (v, x, b) when not (raises x) ->
         Option.map (fun b -> Ir.Let (v, x, b)) (safe env b)
@@ -1892,7 +1892,7 @@ let root_view env (f : Ir.fn) =
       Fmt.str "let %s = %s in\n" n src
 
 (* [ret], the type of what [f] answers, refined with what [f] ensures of the
-   integer of its [Ok]. *)
+   integer it answers or of the integer of its [Ok]. *)
 let ensured env (f : Ir.fn) ret =
   match
     List.filter_map
@@ -1900,15 +1900,18 @@ let ensured env (f : Ir.fn) ret =
       f.requires
   with
   | [] -> ret
-  | ranges ->
+  | ranges -> (
       let r = fresh env "answer" and q = fresh env "end" in
       let within (lo, hi) =
         Fmt.str "%s <= %s /\\ %s <= %s" (term env ~tail:false lo) q q
           (term env ~tail:false hi)
       in
-      Fmt.str "(%s:%s{(match %s with %s %s -> %s | _ -> True)})" r ret r
-        (rt env "Ok") q
-        (String.concat " /\\ " (List.map within ranges))
+      let ranges = String.concat " /\\ " (List.map within ranges) in
+      match f.ret with
+      | Rep _ -> Fmt.str "(%s:%s{%s})" q ret ranges
+      | _ ->
+          Fmt.str "(%s:%s{(match %s with %s %s -> %s | _ -> True)})" r ret r
+            (rt env "Ok") q ranges)
 
 (* [f] as F*: a function that writes its buffer answers the bytes it leaves,
    of the same length; one that may raise Invalid_argument is [Pure] and

@@ -12,6 +12,7 @@ let step_proof_name k = step_name k ^ "Proof"
 let narrow_name = function Stock -> "NarrowStep" | Ox -> "OxNarrowStep"
 let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
 let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
+let fold_name = function Stock -> "Fold" | Ox -> "OxFold"
 let header = Flat.header
 
 let fns_of (m : Ir.modl) =
@@ -222,23 +223,39 @@ let owners sc (m : Ir.modl) =
       | _ -> ())
     m.items
 
-(* Each item of [m] the F* model covers, in order, and those it leaves out
-   with the node it has no model for. A function the fold or a walk of a
-   frame calls must be covered. *)
+(* The functions that find the error of a refused window: they call
+   [validate] on any bytes, which raises nothing by a theorem of its checks,
+   so they are printed in a module of their own after it. *)
+let late = [ "window_error"; "slot_error"; "frame_error" ]
+
+(* The text of [f], or the node F* has no model for. A function of {!late}
+   is printed after [validate_safe], the theorem that [validate] raises
+   nothing. *)
+let step_fn ~ox sc (f : Ir.fn) =
+  if List.mem f.name late && Hashtbl.mem sc.sfns "validate_pre" then
+    Hashtbl.replace sc.sfns "validate_safe" f;
+  match print_fn ~ox sc f with
+  | text ->
+      Hashtbl.replace sc.sfns f.name f;
+      Ok text
+  | exception Refused why -> Error why
+
+(* Each item of [m] the F* model covers, in order, those of {!late} apart,
+   and those it leaves out with the node it has no model for. A function the
+   fold or a walk of a frame calls must be covered. *)
 let step_items ~ox (m : Ir.modl) =
   let sc = scope () in
   owners sc m;
   let env = item_env ~ox sc in
-  let printed = ref [] and refused = ref [] in
+  let printed = ref [] and refused = ref [] and held = ref [] in
   List.iter
     (fun (item : Ir.item) ->
       match item with
       | Fn f -> (
-          match print_fn ~ox sc f with
-          | text ->
-              Hashtbl.replace sc.sfns f.name f;
-              printed := (f.name, text) :: !printed
-          | exception Refused why -> refused := (f.name, why) :: !refused)
+          let into = if List.mem f.name late then held else printed in
+          match step_fn ~ox sc f with
+          | Ok text -> into := (f.name, text) :: !into
+          | Error why -> refused := (f.name, why) :: !refused)
       | Rec fs ->
           List.iter
             (fun (f : Ir.fn) ->
@@ -274,7 +291,7 @@ let step_items ~ox (m : Ir.modl) =
           refused := (name, Refusal.message Variant) :: !refused
       | Sub (name, _) -> refused := (name, Refusal.message Sub) :: !refused)
     m.items;
-  (sc, List.rev !printed, List.rev !refused)
+  (sc, List.rev !printed, List.rev !refused, List.rev !held)
 
 let refusals_comment refused =
   match refused with
@@ -487,7 +504,7 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
         fail_unsupported "%s: no fold with a visitor and its _within walk"
           m.name
   in
-  let sc, printed, refused = step_items ~ox m in
+  let sc, printed, refused, held = step_items ~ox m in
   let st = step_of ~codec ~kind sc fold within in
   let needed =
     (match fold with Some f -> f.name :: callees f | None -> [])
@@ -514,6 +531,7 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
       printed
   in
   ( sc,
+    held,
     [
       ( file step "fst",
         module_text ~codec
@@ -1638,6 +1656,34 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
             ^ "#pop-options\n") );
       ]
 
+(* {1 The error of a refused window}
+
+   [window_error] calls [validate] on the bytes of a window, any bytes:
+   that it raises nothing is the theorem [validate_safe] of the checks, so
+   the function and those that call it are checked after that theorem. *)
+
+let fold_files ~codec ~kind ~checked sc held =
+  match held with
+  | [] -> []
+  | held ->
+      let mname = codec ^ "." ^ fold_name kind in
+      [
+        ( mname ^ ".fst",
+          module_text ~codec ~m:mname
+            ~what:
+              (Fmt.str
+                 "the functions of its %s that find the error of a refused \
+                  window, which raise nothing by the theorems of its checks"
+                 (scanner_name kind))
+            ~visitor:false ~runtime:!(sc.sruntime)
+            (Fmt.str "open %s.%s\n%s" codec (step_name kind)
+               (if checked then
+                  Fmt.str "open %s.%sCheckProof\n" codec
+                    (match kind with Stock -> "" | Ox -> "Ox")
+                else "")
+            :: List.map snd held) );
+      ]
+
 (* {1 Round trips}
 
    A writer of every output, whose read-back is proved, composed with each
@@ -1829,12 +1875,14 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
     let visitor = (codec ^ ".Visitor.fsti", visitor_module ~codec outs) in
     let per_target (t, (m : Ir.modl)) =
       let kind = kind_of t in
-      let sc, step = step_files ~codec ~kind ~outs m in
+      let sc, held, step = step_files ~codec ~kind ~outs m in
       let fold = Option.get (fold_of m) in
+      let checks = check_files ~codec ~kind ~outs sc m in
       narrowed ~codec ~kind m step
       @ frame_files ~codec ~kind sc m
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
-      @ check_files ~codec ~kind ~outs sc m
+      @ checks
+      @ fold_files ~codec ~kind ~checked:(checks <> []) sc held
       @ round_trip_files ~codec ~kind ~outs sc m
     in
     let targets = List.concat_map per_target modules in
@@ -1886,7 +1934,8 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     then [ proof "RoundTrip" ]
     else []
   in
-  fold @ frame @ writes @ checks @ round_trips
+  let late = if List.mem f.name late then [ fold_name kind ] else [] in
+  fold @ frame @ writes @ checks @ round_trips @ late
 
 let coverage (s : Wire.Private.Types.struct_) modules =
   (* The outputs [files] states its theorems of: where the struct has no
@@ -1899,7 +1948,7 @@ let coverage (s : Wire.Private.Types.struct_) modules =
       | kind ->
           let listed = m in
           let m = Submodules.flatten m in
-          let sc, _, refused = step_items ~ox:(kind = Ox) m in
+          let sc, _, refused, _ = step_items ~ox:(kind = Ox) m in
           let outs =
             match fold_of m with
             | Some (_, w) -> ( try fold_outputs ~wide w with Refused _ -> [])

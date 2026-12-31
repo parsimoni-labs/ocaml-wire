@@ -49,6 +49,7 @@ let runtime =
     "ule";
     "ugt";
     "uge";
+    "window";
   ]
 
 let is_ident c =

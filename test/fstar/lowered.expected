@@ -22,10 +22,12 @@ Tiny OCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, Fold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, Fold
+  refused_frame: printed
+  frame_error: printed, Fold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
 Tiny OxCaml
@@ -51,13 +53,15 @@ Tiny OxCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, OxFold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, OxFold
+  refused_frame: printed
+  frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.NarrowStep.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxNarrowStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxRoundTrip.fst
+Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.NarrowStep.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.Fold.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxNarrowStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxFold.fst Tiny.OxRoundTrip.fst
 Ethernet OCaml
   fixed_size: printed
   check': printed
@@ -82,10 +86,12 @@ Ethernet OCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Rt Errors.window: F* has no model of the runtime
+  window_error: printed, Fold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, Fold
+  refused_frame: printed
+  frame_error: printed, Fold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
 Ethernet OxCaml
@@ -111,13 +117,15 @@ Ethernet OxCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Rt Errors.window: F* has no model of the runtime
+  window_error: printed, OxFold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, OxFold
+  refused_frame: printed
+  frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.NarrowStep.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.OxStep.fst Ethernet.OxNarrowStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst
+Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.NarrowStep.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.Fold.fst Ethernet.OxStep.fst Ethernet.OxNarrowStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst Ethernet.OxFold.fst
 Gate OCaml
   min_size: printed
   check_o_a: printed
@@ -153,10 +161,12 @@ Gate OCaml
   fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, Fold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, Fold
+  refused_frame: printed
+  frame_error: printed, Fold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
 Gate OxCaml
@@ -193,13 +203,15 @@ Gate OxCaml
   fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, OxFold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, OxFold
+  refused_frame: printed
+  frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.NarrowStep.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.CheckProof.fst Gate.OxStep.fst Gate.OxNarrowStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxCheckProof.fst
+Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.NarrowStep.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.CheckProof.fst Gate.Fold.fst Gate.OxStep.fst Gate.OxNarrowStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxCheckProof.fst Gate.OxFold.fst
 Region OCaml
   min_size: printed
   check_o_a: printed
@@ -237,10 +249,12 @@ Region OCaml
   fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, Fold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, Fold
+  refused_frame: printed
+  frame_error: printed, Fold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
 Region OxCaml
@@ -279,13 +293,15 @@ Region OxCaml
   fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, OxFold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, OxFold
+  refused_frame: printed
+  frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.NarrowStep.fst Region.StepProof.fsti Region.StepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.OxStep.fst Region.OxNarrowStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst
+Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.NarrowStep.fst Region.StepProof.fsti Region.StepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.Fold.fst Region.OxStep.fst Region.OxNarrowStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst Region.OxFold.fst
 Folded OCaml
   fixed_size: printed
   check': printed
@@ -310,10 +326,12 @@ Folded OCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, Fold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, Fold
+  refused_frame: printed
+  frame_error: printed, Fold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
 Folded OxCaml
@@ -339,10 +357,12 @@ Folded OxCaml
   fold_step_index: printed
   step_back_record: printed
   fold_step_back: printed
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: printed, OxFold
   window_ok: printed
-  slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
-  frame_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  refused_slot: printed
+  slot_error: printed, OxFold
+  refused_frame: printed
+  frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Folded files: Folded.Flat.fsti Folded.Flat.fst Folded.Visitor.fsti Folded.Step.fst Folded.NarrowStep.fst Folded.StepProof.fsti Folded.StepProof.fst Folded.FramesProof.fsti Folded.FramesProof.fst Folded.WriteProof.fst Folded.CheckProof.fst Folded.RoundTrip.fst Folded.OxStep.fst Folded.OxNarrowStep.fst Folded.OxStepProof.fsti Folded.OxStepProof.fst Folded.OxFramesProof.fsti Folded.OxFramesProof.fst Folded.OxWriteProof.fst Folded.OxCheckProof.fst Folded.OxRoundTrip.fst
+Folded files: Folded.Flat.fsti Folded.Flat.fst Folded.Visitor.fsti Folded.Step.fst Folded.NarrowStep.fst Folded.StepProof.fsti Folded.StepProof.fst Folded.FramesProof.fsti Folded.FramesProof.fst Folded.WriteProof.fst Folded.CheckProof.fst Folded.Fold.fst Folded.RoundTrip.fst Folded.OxStep.fst Folded.OxNarrowStep.fst Folded.OxStepProof.fsti Folded.OxStepProof.fst Folded.OxFramesProof.fsti Folded.OxFramesProof.fst Folded.OxWriteProof.fst Folded.OxCheckProof.fst Folded.OxFold.fst Folded.OxRoundTrip.fst

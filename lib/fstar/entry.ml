@@ -174,3 +174,14 @@ let kept_by rs (vs : Ir.var list) =
     (fun (r, ws) ->
       match List.rev ws with w :: _ when mem w -> Some r | _ -> None)
     rs
+
+(* The condition of terms all evaluated: each one's. *)
+let strict conds =
+  match List.filter_map Fun.id conds with
+  | [] -> None
+  | c :: cs -> Some (List.fold_left (fun a c -> Ir.And (a, c)) c cs)
+
+let window rt validate ~safe args =
+  Fmt.str "(%s (fun (b:P.buf) (o:P.int{o == 0}) -> %s%s b o) %s)" rt
+    (if safe then validate ^ "_safe b o; " else "")
+    validate (String.concat " " args)

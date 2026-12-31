@@ -182,6 +182,7 @@ those it reads, which `prove.sh` checks in that order:
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
 | `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
+| `M.Fold.fst` | `window_error`, `slot_error` and `frame_error`, the errors of a window, a slot and a frame a fold refuses, which call `validate` on any bytes and so are checked after `M.CheckProof` |
 | `M.Ox...` | the same of the OxCaml module |
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
@@ -251,6 +252,9 @@ promote` writes it again.
   or 63 bits where a module loads, that a buffer there is no longer than
   `max_string_length`, and that each operation is OCaml's on two's
   complement patterns of that width.
+- `WireGen.Runtime.window` and `WireGen.NarrowRuntime.window`: that they
+  are `Wire_runtime.Errors.window`, read by hand, its copy of the window's
+  bytes a slice of the buffer.
 - That an `int array` is no longer than `Sys.max_string_length`
   (`Sys.max_array_length` is less on every host), and that
   `Array.unsafe_get` of an index the array holds answers its element.
@@ -367,7 +371,9 @@ allocates nothing.
 | `fold_step_frames`, `fold_step_frames_short`, `fold_step_back`, `fold_step_index`: the loops over slots, over records of a constant size and over an index | all | all | open | open | | open | all | all | open | | | open | open | open |
 | `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
-| `window_error`, `slot_error`, `frame_error` | open | open | | | open | | open | open | | | | | | |
+| `refused_slot`, `refused_frame`: the search of the first slot or frame a fold refuses | all | all | | | | | all | all | | | | | open | open |
+| `window_error`: the error of a refused window | 63 | open | | | open | | 63 | 63 | | | | | | |
+| `slot_error`, `frame_error`: the error of the first refused slot or frame | 63 | open | | | open | | 63 | open | | | | | | |
 | `of_view`, `encode_at`, `size`, `decode`, `encode` of a module whose record holds a nested codec's | open | open | open | | open | | open | open | | open | | | | |
 
 A row is `all` for (1), (2) and (7) because `M.NarrowStep` types it; (8)
@@ -376,7 +382,16 @@ is `63` where the member raises under a precondition, `check_pre` or
 with the `int` of `WireGen.OCaml` only. `test/fstar/lowered.expected`
 lists, per codec and target, each member that is not printed and the
 node of the tree that keeps it out; the loops not rendered and the
-members that call them are those of the last four rows.
+members that call them are `fold_step_seq`, `fold` and `iter`.
+
+`window_error` runs `validate` on a copy of the window's bytes: (8) is
+`M.CheckProof`'s `validate_safe`, that `validate` finds an error in every
+buffer its check refuses, so `M.Fold` is checked after it. `slot_error` and
+`frame_error` raise `Invalid_argument` where the search finds no refused
+window: each requires that it finds one (`slot_error_pre`,
+`frame_error_pre`), which is not yet proved of `fold`, their caller, so
+their (8) is open. The position of the error `window_error` answers is a
+sum F* reads as wrapping, so its (2) is open.
 
 ## Scope
 
