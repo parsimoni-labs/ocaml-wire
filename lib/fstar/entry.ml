@@ -14,6 +14,28 @@ let index (f : Ir.fn) (u : Ir.var) =
   in
   go 0 f.params
 
+(* The variables [e] reads, a window through its length. *)
+let read (e : Ir.t) : Ir.var list =
+  let found = ref [] in
+  let rec go (e : Ir.t) =
+    (match e with Var x | Length x -> found := x :: !found | _ -> ());
+    ignore
+      (Ir.map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  !found
+
+let over_params (f : Ir.fn) e = List.for_all (fun x -> index f x >= 0) (read e)
+
+let kept (f : Ir.fn) =
+  List.filter_map
+    (function Ir.Nat e when not (over_params f e) -> Some e | _ -> None)
+    f.requires
+
 let holds reqs (v : Ir.var) =
   List.find_map
     (function Ir.Holds (w, n) when w.id = v.id -> Some n | _ -> None)

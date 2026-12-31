@@ -100,6 +100,9 @@ type env = {
   mutable ret : string;
   mutable measures : (Ir.var * Ir.t) list;
       (** Each loop's measure, by a variable it steps. *)
+  mutable kept : Ir.t list;
+      (** The sums each iteration of a loop of the function keeps not negative.
+      *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
       (** The values a fact reads in place of their variables. *)
@@ -140,6 +143,7 @@ let env ~ox sc =
     buf0 = "buf";
     ret = "_";
     measures = [];
+    kept = [];
     fresh = 0;
     subst = Hashtbl.create 16;
     sub = None;
@@ -1021,12 +1025,28 @@ and var_ty env (v : Ir.var) =
 (* [let (vs) = st in], each variable typed, so that a branch's facts reach
    the code after it. *)
 and bind_state env vs st =
-  let tys = List.map (var_ty env) vs in
   let names = List.map (name env) vs in
+  Fmt.str "let %s : %s = %s in\n" (tuple names) (state_ty env vs) (block st)
+
+(* The type of the values of [vs], with the sums the function keeps not
+   negative that read one of them. *)
+and state_ty env (vs : Ir.var list) =
+  let tys = List.map (var_ty env) vs in
   let ty =
     match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
   in
-  Fmt.str "let %s : %s = %s in\n" (tuple names) ty (block st)
+  match
+    List.filter
+      (fun e -> List.exists (fun x -> mem x vs) (Entry.read e))
+      env.kept
+  with
+  | [] -> ty
+  | es ->
+      let r = fresh env "s" in
+      Fmt.str "(%s:%s{let %s = %s in %s})" r ty
+        (tuple (List.map (name env) vs))
+        r
+        (String.concat " /\\ " (List.map (fun e -> "0 <= " ^ math env e) es))
 
 (* A store as [Print_ocaml.store] writes it: the primitive, the rep of the
    value it takes and the position, an [int] for a byte. *)
@@ -1153,14 +1173,8 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       let ls = assigned_in env body in
       let loop = fresh env "loop" in
       let names = List.map (name env) ls in
-      let tys = List.map (var_ty env) ls in
-      let params =
-        String.concat " "
-          (List.map2 (fun n t -> Fmt.str "(%s:%s)" n t) names tys)
-      in
-      let rty =
-        match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
-      in
+      let params = String.concat " " (loop_params env ls) in
+      let rty = state_ty env ls in
       let test = term env ~tail:false test in
       let m = math env decreases in
       let step = state env ls body in
@@ -1185,6 +1199,33 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
           Fmt.str "let _ = %s in\n%s" (term env ~tail:false s) (now ())
       | [] -> now ()
       | v :: _ -> fail_unsupported "Set of %s inside a %s" v.name (node_name s))
+
+(* The variables [ls] a loop assigns as the parameters of its function, each
+   with the sums the function keeps not negative that read it and none of
+   those after it. *)
+and loop_params env (ls : Ir.var list) =
+  let index (v : Ir.var) =
+    let rec go i = function
+      | [] -> -1
+      | (x : Ir.var) :: r -> if x.id = v.id then i else go (i + 1) r
+    in
+    go 0 ls
+  in
+  List.mapi
+    (fun i (v : Ir.var) ->
+      let kept =
+        List.filter
+          (fun e ->
+            List.fold_left (fun a x -> max a (index x)) (-1) (Entry.read e) = i)
+          env.kept
+      in
+      match kept with
+      | [] -> Fmt.str "(%s:%s)" (name env v) (var_ty env v)
+      | es ->
+          Fmt.str "(%s:%s{%s})" (name env v) (var_ty env v)
+            (String.concat " /\\ "
+               (List.map (fun e -> "0 <= " ^ math env e) es)))
+    ls
 
 (* The loop [elems_loop] recognises, as WireGen.Loop.elems from [i], its
    body the test of the element at [i]: [true] where it steps to the next
@@ -1618,6 +1659,20 @@ let entry_reaches env (f : Ir.fn) (v : Ir.var) n =
       | _ -> None)
     f.requires
 
+(* The sums over its parameters [f] requires not to be negative, each
+   stated on the last parameter it reads. *)
+let entry_nats env (f : Ir.fn) (v : Ir.var) =
+  let index = Entry.index f in
+  List.filter_map
+    (function
+      | Ir.Nat e
+        when Entry.over_params f e
+             && List.fold_left (fun a x -> max a (index x)) (-1) (Entry.read e)
+                = index v ->
+          Some ("0 <= " ^ math env e)
+      | _ -> None)
+    f.requires
+
 (* On OxCaml a position is an [int64]: the parameter a window is opened at
    is not negative, as the caller that computed it established. *)
 let entry_position env (f : Ir.fn) (v : Ir.var) n =
@@ -1669,7 +1724,7 @@ let value_binder env (f : Ir.fn) (v : Ir.var) =
     | [] -> entry_position env f v n
     | rs -> rs
   in
-  let entry = entry @ entry_reaches env f v n in
+  let entry = entry @ entry_reaches env f v n @ entry_nats env f v in
   match
     List.filter_map (refinement env f v n) f.requires
     @ view_requires env f v @ entry @ bound
@@ -1903,6 +1958,7 @@ let print_fn ~ox sc (f : Ir.fn) =
   in
   let env = env ~ox sc in
   env.measures <- measures f;
+  env.kept <- Entry.kept f;
   let bs = binders env f in
   let root = root_view env f in
   let writes = writes env f in

@@ -27,3 +27,13 @@ val guarded :
 (** [guarded f] is the parameter at which the body of [f] opens a window of its
     buffer that holds bytes, those bytes, and the [bool] parameter the body
     tests first where it opens it only under that test. *)
+
+val read : Wire_gen.Ir.t -> Wire_gen.Ir.var list
+(** [read e] is the variables [e] reads, a window through its length. *)
+
+val over_params : Wire_gen.Ir.fn -> Wire_gen.Ir.t -> bool
+(** [over_params f e] is whether [e] reads parameters of [f] alone. *)
+
+val kept : Wire_gen.Ir.fn -> Wire_gen.Ir.t list
+(** [kept f] is the sums a loop of [f] keeps not negative: each
+    {!Wire_gen.Ir.Nat} it requires that reads a variable it binds. *)
