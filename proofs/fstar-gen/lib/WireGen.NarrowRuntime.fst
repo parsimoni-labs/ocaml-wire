@@ -12,6 +12,10 @@ module W = WireGen.Width
 module U = FStar.UInt
 module M = FStar.Math.Lemmas
 
+(* The carrier of an unsigned field of up to 63 bits is an [int] of the
+   host: of 31 or 32 bits here. *)
+type uint63 = x:N.int{0 <= x}
+
 (* [-] wraps, its value exact where it fits, as WireGen.Runtime's does. *)
 [@@"opaque_to_smt"]
 let sub (a b:N.int) : r:N.int{N.fits (a - b) ==> r == a - b} =
