@@ -270,7 +270,7 @@ int apid(uint8_t *buf, uint64_t len) {
 The validator returns the position after the header, here 6, or an error
 code. Like `Codec.decode` by default, it accepts a header followed by more
 bytes. `Wire_stubs.generate` binds the validator to OCaml: the stubs it
-writes have a `parse` that returns the record, or the `Error.t` that
+writes have a `decode` that returns the record, or the `Error.t` that
 `View.check` returns for the same bytes.
 
 ## Scope of the proof

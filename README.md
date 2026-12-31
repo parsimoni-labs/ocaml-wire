@@ -15,7 +15,7 @@ compare what each accepts and reads.
 
 Bad bytes never raise: a decoder and a check return an `Error.t`.
 `Invalid_argument` means a mistake in the calling code, such as a negative
-offset, or a codec whose layout 3D cannot express.
+offset to an encoder, or a codec whose layout 3D cannot express.
 
 ## Install
 
