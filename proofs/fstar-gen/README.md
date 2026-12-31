@@ -124,20 +124,39 @@ answers what 3d.exe's parser answers on the frame's bytes, and reads no
 byte outside the buffer. Its proof unfolds the walk of the known frame
 against `Flat.flat` of the frame's bytes, as `fold_step_within`'s does.
 
-The loops themselves (the cursor, `last`, four frames an iteration, the
-batch too short for the loop, the index's offsets and lengths, the test
-`known` and the loads ahead they guard) are not rendered: F* has no
-`while` or `ref` that the OCaml's tree maps to. `Plan.Frames` and
+`M.Step` holds the loops over frames of a constant size as they are
+written: `fold_step_frames` and its `fold_step_frames_short` (over slots)
+and `fold_step_back` (records back to back). Each `while` is a recursive
+function of the variables its body assigns, the cursor and the
+accumulator, and F* proves of it, at each width of `int` the module loads
+on:
+
+- it ends: the bytes left before the end of the region, which the
+  generator states as the loop's measure, are fewer each iteration;
+- the cursor stays between the start of the region and its end, the
+  invariant the generator states with the measure, so no sum of the
+  cursor, a stride or a multiple of one wraps;
+- each frame it hands `fold_step_index_frame`, four an iteration or one,
+  lies in the buffer and holds the bytes the walk reads with no test,
+  which that function's type requires;
+- `fold_step_frames` raises `Invalid_argument` only where its test of the
+  bounds and the stride fails, its precondition `fold_step_frames_pre`.
+
+`Wire_gen.Ir.wf` checks the same requirements at each call when the
+module is lowered: a caller of `fold_step_back` or of
+`fold_step_frames_short` passes a region that lies in the buffer.
+
+The loop over an index of frames, `fold_step_index`, the loop over records
+of variable size, `fold_step_seq`, and `fold` and `iter` are not rendered
+yet: F* has no model here of an `int array`, of a reference a callee
+assigns, or of the exception `fold` leaves a loop with. `Plan.Frames` and
 `Plan.Loop` prove of the plan model of `fold_frames`' control that it
 visits the frames `len / stride` counts, in order, each in the buffer,
-and that a field it loads ahead lies in its frame; the model of
-`fold_step_index`'s pipelined loop is being written apart. What the
-frame's theorem leaves to the loops is exactly its premises: the types of
-`base`, `stop` and the fields read ahead, and that each field read ahead
-is what `fold_step_index_ahead` loads (the loop over slots loads it with
-the same term, `known` being `true`). The theorem the loops call for,
-their result as the fold of the frames' answers in order, is not stated
-here.
+and that a field it loads ahead lies in its frame. What the frame's
+theorem leaves to the loops is that each field read ahead is what
+`fold_step_index_ahead` loads (the loop over slots loads it with the same
+term, `known` being `true`). The theorem the loops call for, their result
+as the fold of the frames' answers in order, is not stated here.
 
 ## What is generated
 
@@ -335,7 +354,8 @@ allocates nothing.
 | `check`, `validate`, `decode`, `refused` | all | all | 63 | open | open | open | all | 63 | open | | | | open | open |
 | the accessors of a view | all | all | open | open | | | all | all | open | | open | | open | open |
 | the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
-| `fold_step_frames`, `fold_step_frames_short`, `fold_step_index`, `fold_step_back`, `fold_step_seq`: the loops | open | open | open | open | | open | open | open | open | | | open | open | open |
+| `fold_step_frames`, `fold_step_frames_short`, `fold_step_back`: the loops over frames of a constant size | all | all | open | open | | open | all | all | open | | | open | open | open |
+| `fold_step_index`, `fold_step_seq`: the loops over an index and over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
 | `window_error`, `slot_error`, `frame_error` | open | open | | | open | | open | open | | | | | | |
 | `of_view`, `encode_at`, `size`, `decode`, `encode` of a module whose record holds a nested codec's | open | open | open | | open | | open | open | | open | | | | |
@@ -345,8 +365,8 @@ is `63` where the member raises under a precondition, `check_pre` or
 `write_pre`, that `M.CheckProof` and `M.WriteProof` prove of every input
 with the `int` of `WireGen.OCaml` only. `test/fstar/lowered.expected`
 lists, per codec and target, each member that is not printed and the
-node of the tree that keeps it out; the loops and the members that call
-them are those of the last four rows.
+node of the tree that keeps it out; the loops not rendered and the
+members that call them are those of the last four rows.
 
 ## Scope
 

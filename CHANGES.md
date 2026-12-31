@@ -251,6 +251,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   wasm_of_ocaml overflows no `int` and reads nothing outside its buffer where an
   `int` has 31 or 32 bits (#711, @samoht)
 
+- `make prove` proves that the loops of a generated fold over slots and over
+  records of a constant size back to back end and keep each frame in the
+  buffer (#711, @samoht)
+
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing where its check is inlined, keeps integers unboxed and with
   `~simd:true` uses NEON or SSE (#492, #493, #498, #501, #504, #618, @samoht)
