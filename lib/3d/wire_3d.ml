@@ -603,12 +603,12 @@ let parse_3d ?(batch = false) ~outdir file =
     in
     Error (if msg = "" then Fmt.str "exit %d" ret else msg)
 
-let emit_sanity_check ppf ~name ~validator ~ctx_arg wire_size =
+let emit_sanity_check ppf ~name ~validator ~args wire_size =
   let pr fmt = Fmt.pf ppf fmt in
   (* Every later check assumes the validator consumes the codec's fixed size,
      so a mismatch aborts the test binary. *)
-  pr "    r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator
-    ctx_arg wire_size;
+  pr "    r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator args
+    wire_size;
   pr "    if (!EverParseIsSuccess(r) || r != %d) {\n" wire_size;
   pr "      fprintf(stderr,\n";
   pr "        \"FATAL: %s size mismatch -- Codec.fixed_size is %d bytes, \"\n"
@@ -619,10 +619,10 @@ let emit_sanity_check ppf ~name ~validator ~ctx_arg wire_size =
   pr "      return 2;\n";
   pr "    }\n"
 
-let emit_truncation_checks ppf ~validator ~ctx_arg wire_size =
+let emit_truncation_checks ppf ~validator ~args wire_size =
   let pr fmt = Fmt.pf ppf fmt in
-  pr "    r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator
-    ctx_arg (wire_size * 2);
+  pr "    r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator args
+    (wire_size * 2);
   pr "    CHECK(\"larger buffer validates\", EverParseIsSuccess(r));\n";
   pr "    CHECK(\"position is %d not %d\", r == %d);\n" wire_size
     (wire_size * 2) wire_size;
@@ -630,36 +630,35 @@ let emit_truncation_checks ppf ~validator ~ctx_arg wire_size =
   pr "    for (uint64_t len = 0; len < %d; len++) {\n" wire_size;
   pr "      error_count = 0;\n";
   pr "      r = %s(%sNULL, counting_error_handler, buf, len, 0);\n" validator
-    ctx_arg;
+    args;
   pr "      CHECK(\"truncated to len fails\", EverParseIsError(r));\n";
   pr "    }\n";
   pr "\n";
-  pr "    r = %s(%sNULL, counting_error_handler, buf, 0, 0);\n" validator
-    ctx_arg;
+  pr "    r = %s(%sNULL, counting_error_handler, buf, 0, 0);\n" validator args;
   pr "    CHECK(\"empty input fails\", EverParseIsError(r));\n"
 
-let emit_random_checks ppf ~validator ~ctx_arg wire_size =
+let emit_random_checks ppf ~validator ~args wire_size =
   let pr fmt = Fmt.pf ppf fmt in
   pr "    srand(42);\n";
   pr "    for (int i = 0; i < 1000; i++) {\n";
   pr "      for (int j = 0; j < %d; j++)\n" wire_size;
   pr "        buf[j] = (uint8_t)(rand() & 0xff);\n";
   pr "      r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator
-    ctx_arg wire_size;
+    args wire_size;
   pr "      CHECK(\"random buffer validates\", EverParseIsSuccess(r));\n";
   pr "      CHECK(\"random position correct\", r == %d);\n" wire_size;
   pr "    }\n"
 
 (* The check function accepts the zero record and refuses it followed by one
    more byte. *)
-let emit_check_test ppf ~check ~ctx_arg wire_size =
+let emit_check_test ppf ~check ~args wire_size =
   let pr fmt = Fmt.pf ppf fmt in
   pr "    {\n";
   pr "      uint8_t tail[%d] = {0};\n" (wire_size + 1);
-  pr "      CHECK(\"check accepts the record\", %s(%stail, %d));\n" check
-    ctx_arg wire_size;
+  pr "      CHECK(\"check accepts the record\", %s(%stail, %d));\n" check args
+    wire_size;
   pr "      CHECK(\"check refuses a trailing byte\", !%s(%stail, %d));\n" check
-    ctx_arg (wire_size + 1);
+    args (wire_size + 1);
   pr "    }\n"
 
 let emit_schema_test ppf s wire_size =
@@ -674,25 +673,39 @@ let emit_schema_test ppf s wire_size =
   let validator = check.validator in
   let lower = String.lowercase_ascii (Wire.Everparse.name s) in
   let uses_ctx = Wire.Private.Everparse.uses_wire_ctx s in
-  let ctx_arg = if uses_ctx then "(WIRECTX *) &ctx, " else "" in
+  (* The parameters the validator and the check function take before the
+     buffer: each input is 0 and each output a cell of the test's own. *)
+  let args =
+    List.mapi
+      (fun i -> function
+        | Check_wrapper.Input _ -> Fmt.str "p%d, " i
+        | Output _ -> Fmt.str "&p%d, " i
+        | Ctx -> "(WIRECTX *) &ctx, ")
+      check.params
+    |> String.concat ""
+  in
   pr "\n  /* %s (%d bytes) */\n" (Wire.Everparse.name s) wire_size;
   pr "  {\n";
   pr "    int pass = 0, fail = 0;\n";
   pr "    uint8_t buf[%d];\n" wire_size;
   pr "    uint64_t r;\n";
   if uses_ctx then pr "    %sFields ctx = {0};\n" (c_ident s);
+  List.iteri
+    (fun i -> function
+      | Check_wrapper.Input t | Output t -> pr "    %s p%d = 0;\n" t i
+      | Ctx -> ())
+    check.params;
   pr "\n";
   pr "    memset(buf, 0, %d);\n" wire_size;
-  emit_sanity_check ppf ~name:(Wire.Everparse.name s) ~validator ~ctx_arg
-    wire_size;
+  emit_sanity_check ppf ~name:(Wire.Everparse.name s) ~validator ~args wire_size;
   pr "    CHECK(\"zero buffer validates\", EverParseIsSuccess(r));\n";
   pr "    CHECK(\"position advanced to %d\", r == %d);\n" wire_size wire_size;
   pr "\n";
-  emit_check_test ppf ~check:check.check ~ctx_arg wire_size;
+  emit_check_test ppf ~check:check.check ~args wire_size;
   pr "\n";
-  emit_truncation_checks ppf ~validator ~ctx_arg wire_size;
+  emit_truncation_checks ppf ~validator ~args wire_size;
   pr "\n";
-  emit_random_checks ppf ~validator ~ctx_arg wire_size;
+  emit_random_checks ppf ~validator ~args wire_size;
   pr "\n";
   if uses_ctx then pr "    (void) ctx;\n";
   pr "    printf(\"%s: %%d passed, %%d failed\\n\", pass, fail);\n" lower;

@@ -328,6 +328,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- The `test.c` that `Wire_3d` writes for a fixed-size codec with parameters
+  compiles, and passes each parameter to the validator and the check function
+  (#715, @samoht)
+
 - `Param.bind` raises `Invalid_argument` on a value outside the range of the
   parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D
   would read truncated (#712, @samoht)
