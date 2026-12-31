@@ -34,6 +34,6 @@
   (memtrace :with-test)
   (alcotest :with-test)
   (alcobar :with-test)
-  (re (>= 1.11))
+  (re (and (>= 1.11) :with-test))
   (mdx :with-test)
   (odoc :with-doc)))

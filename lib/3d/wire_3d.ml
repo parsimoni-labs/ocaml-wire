@@ -227,101 +227,6 @@ let check_provenance ~outdir three_d_files =
           stamp recorded three_d actual)
     three_d_files
 
-let everparse_dir () =
-  Filename.dirname (Filename.dirname (get_tool three_d_exe))
-
-(* A freestanding endianness branch for EverParseEndianness.h. The shipped
-   header keys byte order off an OS (<endian.h> on Linux, OSSwap on macOS, ...)
-   and [#error]s when none matches, so it does not compile for a no-OS target
-   like a unikernel (which defines neither [__linux__] nor [__APPLE__]). Any GCC
-   or Clang exposes byte order as [__BYTE_ORDER__] and byte-swaps with
-   [__builtin_bswap*] without an OS, so this branch, spliced in before the
-   [#error], makes the header portable to a cross target. *)
-let endianness_freestanding_branch =
-  {|#elif (defined(__GNUC__) || defined(__clang__)) && defined(__BYTE_ORDER__)
-/* Freestanding target with no OS <endian.h> (e.g. a unikernel): take byte
-   order from the compiler and byte-swap with its builtins. */
-#  if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#    define htobe16(x) __builtin_bswap16(x)
-#    define htole16(x) (x)
-#    define be16toh(x) __builtin_bswap16(x)
-#    define le16toh(x) (x)
-#    define htobe32(x) __builtin_bswap32(x)
-#    define htole32(x) (x)
-#    define be32toh(x) __builtin_bswap32(x)
-#    define le32toh(x) (x)
-#    define htobe64(x) __builtin_bswap64(x)
-#    define htole64(x) (x)
-#    define be64toh(x) __builtin_bswap64(x)
-#    define le64toh(x) (x)
-#  else
-#    define htobe16(x) (x)
-#    define htole16(x) __builtin_bswap16(x)
-#    define be16toh(x) (x)
-#    define le16toh(x) __builtin_bswap16(x)
-#    define htobe32(x) (x)
-#    define htole32(x) __builtin_bswap32(x)
-#    define be32toh(x) (x)
-#    define le32toh(x) __builtin_bswap32(x)
-#    define htobe64(x) (x)
-#    define htole64(x) __builtin_bswap64(x)
-#    define be64toh(x) (x)
-#    define le64toh(x) __builtin_bswap64(x)
-#  endif
-
-|}
-
-(* The EverParse anchor the freestanding branch is spliced before: the
-   fallthrough that rejects an unrecognized platform. EverParse ships this
-   header with CRLF line endings, so the blank line between the two directives
-   is matched as a run of newline characters rather than pinned to [\n]. *)
-let endianness_unsupported_anchor =
-  Re.compile
-    (Re.seq
-       [
-         Re.str "#else";
-         Re.rep1 (Re.set "\r\n");
-         Re.str "#error \"Unsupported platform\"";
-       ])
-
-(* Present once the freestanding branch is spliced in, so a second pass over
-   the file does not add it twice. *)
-let endianness_freestanding_marker =
-  Re.compile (Re.str "defined(__BYTE_ORDER__)")
-
-let with_freestanding_endianness content =
-  if Re.execp endianness_freestanding_marker content then content
-  else if not (Re.execp endianness_unsupported_anchor content) then
-    failwith
-      "EverParseEndianness.h: no \"Unsupported platform\" fallthrough to \
-       splice the freestanding byte-order branch before; EverParse's header \
-       layout changed"
-  else
-    Re.replace ~all:false endianness_unsupported_anchor
-      ~f:(fun g -> endianness_freestanding_branch ^ Re.Group.get g 0)
-      content
-
-(* Patch the [EverParseEndianness.h] in [outdir], else the EverParse
-   release's copy, so it compiles for a target with no <endian.h>. 3d.exe
-   overwrites this header on every run, so the patch runs after it. *)
-let patch_everparse_endianness ~outdir =
-  let dst = Filename.concat outdir "EverParseEndianness.h" in
-  let src =
-    if Sys.file_exists dst then dst
-    else begin
-      let src =
-        List.fold_left Filename.concat (everparse_dir ())
-          [ "lib"; "everparse"; "3d"; "EverParseEndianness.h" ]
-      in
-      if not (Sys.file_exists src) then
-        Fmt.failwith "Cannot find EverParseEndianness.h at %s" src;
-      src
-    end
-  in
-  let content = In_channel.with_open_bin src In_channel.input_all in
-  let patched = with_freestanding_endianness content in
-  Out_channel.with_open_bin dst (fun oc -> Out_channel.output_string oc patched)
-
 (* The [_ExternalTypedefs.h] the validator and the check functions include:
    [WIRECTX] is the [<Name>Fields] struct of the default visitor. A custom
    visitor, such as {!Wire_stubs}', replaces this file and leaves
@@ -666,9 +571,7 @@ let run_everparse_files ?quiet ~outdir files =
     write_provenance ~outdir:dir ~version three_d;
     publish ~dir ~outdir three_d
   in
-  run_pool ?quiet (List.map (fun f -> (f, job f)) files);
-  (* Last, because every 3d.exe run above writes this header. *)
-  patch_everparse_endianness ~outdir
+  run_pool ?quiet (List.map (fun f -> (f, job f)) files)
 
 let run_everparse ?(quiet = true) ~outdir schemas =
   run_everparse_files ~quiet ~outdir (List.map Wire.Everparse.filename schemas)
@@ -1334,9 +1237,9 @@ let generate_standalone ?(quiet = true) ?name ~outdir ~package codecs =
    run. *)
 let host_context = "(= %{context_name} default)"
 
-(* [(and)] of the host-context gate and [cond], laid out as [dune fmt] prints
-   it. *)
-let host_context_and cond = Fmt.str "(and\n   %s\n   %s)" host_context cond
+(* [(and)] of two conditions, laid out as [dune fmt] prints it. *)
+let dune_and a b = Fmt.str "(and\n   %s\n   %s)" a b
+let host_context_and cond = dune_and host_context cond
 
 (* No rule targets the committed [.3d]: the install stanza depends on it, so
    such a rule would promote over it before the drift check diffs it. The C
@@ -1427,18 +1330,23 @@ let emit_standalone_check_rules ppf ~base ~archive =
     (Check_wrapper.header_file base)
     strict_cc_flags archive host_context
 
+(* EverParseEndianness.h knows the byte order of the OSes it names and stops
+   at [#error] on any other, such as a context with no OS (ocaml-solo5's
+   [system] is [none]). Its [__USE_SYSTEM_ENDIAN_H__] takes the byte order
+   from the libc's <endian.h> instead, which ocaml-solo5's nolibc ships. *)
+let no_os_cc_flags = "-D__USE_SYSTEM_ENDIAN_H__"
+
 (* Build the validator into the installed archive with the context's own
    toolchain, so a cross build makes a target archive. The rule runs in a
    shell because dune has no variable for [objcopy] or [ar]: the C compiler
    finds them with [-print-prog-name]. *)
 let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
-  let compile cc =
-    Fmt.str "%s %s -c %s.c %s" cc strict_cc_flags base
-      (Check_wrapper.source_file base)
+  let compile ~flags cc =
+    Fmt.str "%s %s -c %s.c %s" cc flags base (Check_wrapper.source_file base)
   in
-  let emit_rule ~cond ~macos =
+  let emit_rule ~cond ~macos ~flags =
     let steps =
-      compile "\"$CC\""
+      compile ~flags "\"$CC\""
       :: archive_link_steps ~macos
            ~pack_linker:"%{ocaml-config:native_pack_linker}"
            ~objcopy:"\"$(\"$CC\" -print-prog-name=objcopy)\""
@@ -1461,8 +1369,15 @@ let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
       (String.concat " " c_files)
       quoted
   in
-  emit_rule ~cond:"(= %{ocaml-config:system} macosx)" ~macos:true;
-  emit_rule ~cond:"(<> %{ocaml-config:system} macosx)" ~macos:false;
+  emit_rule ~cond:"(= %{ocaml-config:system} macosx)" ~macos:true
+    ~flags:strict_cc_flags;
+  emit_rule ~cond:"(= %{ocaml-config:system} none)" ~macos:false
+    ~flags:(strict_cc_flags ^ " " ^ no_os_cc_flags);
+  emit_rule
+    ~cond:
+      (dune_and "(<> %{ocaml-config:system} macosx)"
+         "(<> %{ocaml-config:system} none)")
+    ~macos:false ~flags:strict_cc_flags;
   emit_standalone_check_rules ppf ~base ~archive
 
 (* Install the header of the check functions only. The raw [<Base>Validate*]

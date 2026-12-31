@@ -306,6 +306,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   and reads the setters from `<Name>_ExternalAPI.h` or `<Name>.h` (#514, #590,
   @samoht)
 
+- `Wire_3d` ships `EverParseEndianness.h` as `everparse-3d.exe` writes it. In a
+  context with no OS, such as ocaml-solo5's, the standalone archive takes byte
+  order from the libc's `<endian.h>` through `-D__USE_SYSTEM_ENDIAN_H__`, which
+  a program including its headers there passes too (#715, @samoht)
+
 - `Wire.Codec.decode` rejects a malformed packet faster, and names the first
   field to fail in field order, the `where` clause last (#522, @samoht)
 

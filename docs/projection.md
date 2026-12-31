@@ -384,6 +384,14 @@ context with that context's toolchain. The C compiler is
 that run on the host (regenerating C with `everparse-3d.exe`, the `agree`
 differential) are gated on `(= %{context_name} default)`.
 
+The headers ship as `everparse-3d.exe` wrote them. `EverParseEndianness.h`
+knows the byte order of the OSes it names and stops at `#error` on any
+other, so in a context with no OS (`%{ocaml-config:system}` is `none`, as
+for ocaml-solo5) the C is compiled with EverParse's
+`-D__USE_SYSTEM_ENDIAN_H__`, which takes the byte order from the libc's
+`<endian.h>`. A program that includes the installed headers on such a
+target passes the same define.
+
 EverParse emits embedded sub-validators `static inline` and the
 entrypoint validator external, named after the codec. Many codecs link
 into one library as one translation unit each. Two codecs projecting to
