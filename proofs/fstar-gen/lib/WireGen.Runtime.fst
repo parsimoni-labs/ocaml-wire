@@ -34,6 +34,11 @@ type sint8 = x:P.int{-128 <= x /\ x <= 127}
 type sint16 = x:P.int{-32768 <= x /\ x <= 32767}
 type sint32 = x:P.int{-2147483648 <= x /\ x <= 2147483647}
 
+(* [UInt63.check_encode] of a field of fewer than 8 bytes raises unless its
+   carrier's value is not negative and below [n], 2 to the bits of the
+   field: a test of the carrier, which holds 63 bits on every host. *)
+let below (x:uint63) (n:Prims.int) : bool = 0 <= x && x < n
+
 (* A branch no input reaches: the type of the function it is in requires
    what makes it unreachable, as the Invalid_argument it stands for guards. *)
 let unreachable (#a:Type) (_:unit) : Pure a (requires False) (ensures fun _ -> False) =

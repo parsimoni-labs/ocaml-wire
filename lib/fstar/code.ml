@@ -803,6 +803,8 @@ and term env ~tail (e : Ir.t) : string =
   | Rt (r, _) when List.mem r raisers ->
       Fmt.str "(%s ())" (rt env "unreachable")
   | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> "()"
+  | Rt ("UInt63.below", [ (_, x); (_, Int (_, n)) ]) ->
+      Fmt.str "(%s %s %Ld)" (rt env "below") (t x) n
   | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
   | Rt ("Errors.within", [ (Pos, Str name); (Pos, e) ]) ->
@@ -1797,17 +1799,19 @@ let rec safe env (e : Ir.t) : Ir.t option =
             (_, ((Var _ | Rt ("UInt63.unsafe_of_int", [ (_, Var _) ])) as v));
           ] )
       when size >= 1L && size <= 7L ->
-        (* Raises unless the carrier's value [x] holds in [size] bytes. *)
-        let x = match v with Rt (_, [ (_, x) ]) -> x | x -> x in
+        (* Raises unless the carrier's value holds in [size] bytes: a test
+           of the carrier, which is no [int] where an [int] is narrower, or
+           of the [int] it is made of. *)
+        let bound : Ir.t =
+          Int (Int, Int64.shift_left 1L (8 * Int64.to_int size))
+        in
         Some
-          (And
-             ( Cmp (Int, Signed, Ge, x, Int (Int, 0L)),
-               Cmp
-                 ( Int,
-                   Signed,
-                   Lt,
-                   x,
-                   Int (Int, Int64.shift_left 1L (8 * Int64.to_int size)) ) ))
+          (match v with
+          | Rt (_, [ (_, x) ]) ->
+              And
+                ( Cmp (Int, Signed, Ge, x, Int (Int, 0L)),
+                  Cmp (Int, Signed, Lt, x, bound) )
+          | x -> Rt ("UInt63.below", [ (Pos, x); (Pos, bound) ]))
     | Call (g, args) when not (List.exists (fun (_, a) -> raises a) args) ->
         if always_raises env g then Some (Bool false)
         else Some (Call (g ^ "_pre", args))
