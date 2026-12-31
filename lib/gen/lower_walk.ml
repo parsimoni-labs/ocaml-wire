@@ -155,6 +155,7 @@ let outside w w'' =
     held = w.held;
     region = w.region;
     base = w.base;
+    anchor = w.anchor;
   }
 
 (* {2 Dispatch} *)
@@ -782,17 +783,36 @@ and refused_element w e p at =
       (fun (f : field) -> if f.checks = [] then None else Some f.id)
       (fields_of e.body)
   in
+  let base = absolute w at in
   let inner =
     {
       inner with
       fail = w.fail;
-      base = Some (absolute w at);
+      base = Some base;
       naming = true;
       live = Sset.union inner.live (Sset.of_list checked);
     }
   in
-  in_element w ew e at
-    (walk inner e.body { var = None; at = 0 } (fun w _ -> w.found w p))
+  let walked inner =
+    walk inner e.body { var = None; at = 0 } (fun w _ -> w.found w p)
+  in
+  match w.origin with
+  | None -> in_element w ew e at (walked inner)
+  | Some (buf, off) ->
+      (* The element's position in the buffer is bound once: its window
+         opens there and its errors are counted from there. *)
+      let pos = var "at" (Rep Int) in
+      Ir.Let
+        ( pos,
+          Ir.Op (Int, Add, off, base),
+          Ir.Within
+            {
+              win = ew;
+              of_ = Var buf;
+              at = Var pos;
+              known = e.stride;
+              in_ = walked { inner with anchor = Some (base, pos) };
+            } )
 
 (* A region is measured to fit first, the error naming it, or its record for
    a region of one scalar, which is then measured against the region before
@@ -1090,6 +1110,7 @@ let start ~short ~eofs ~subs ~ends ~refuse ~origin ~below (t : Target.t)
     tails = plan.tails;
     region = None;
     base = None;
+    anchor = None;
     naming = true;
     here = { var = None; at = 0 };
     origin;
@@ -1159,6 +1180,7 @@ let answer = Lower_walk_tree.answer
 let calls = Lower_walk_tree.calls
 let callees = Lower_walk_tree.callees
 let field_at = field_at
+let in_buffer = in_buffer
 let value w id = Smap.find id w.env
 let values_rep w = w.vr
 let position w p = pos_term w p

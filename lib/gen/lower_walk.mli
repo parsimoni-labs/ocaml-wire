@@ -103,6 +103,10 @@ val guard : w -> pos -> int -> (w -> Ir.var -> int -> Ir.t) -> Ir.t
     [g] a window that holds them from [d], and [w]'s failure otherwise: no test
     where a test before covers them. *)
 
+val in_buffer : w -> off:Ir.t -> Ir.t -> Ir.t
+(** [in_buffer w ~off at] is where [at], a position of [w] as {!field_at} or a
+    failure gives it, lies in the buffer of a record at [off]. *)
+
 val origin : w -> (Ir.var * Ir.t) option
 (** [origin w] is the buffer the window [w] started in lies in, and where that
     window starts in it, as {!run}'s [origin] gives them. *)

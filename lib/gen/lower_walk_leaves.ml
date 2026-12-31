@@ -772,6 +772,7 @@ let element w ew (e : elems) ~bad =
     held = [];
     region = None;
     naming = false;
+    anchor = None;
     framed = [];
     fail = (fun _ _ -> bad);
     place = None;

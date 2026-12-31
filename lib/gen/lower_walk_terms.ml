@@ -61,6 +61,7 @@ type w = {
   tails : string list Smap.t;
   region : string list option;
   base : Ir.t option;
+  anchor : (Ir.t * Ir.var) option;
   naming : bool;
   here : pos;
   origin : (Ir.var * Ir.t) option;
@@ -532,6 +533,23 @@ let bound ?(failure = Bounds) w p need k =
 let absolute w at =
   let at = conv ~from:w.pr ~into:Int at in
   match w.base with None -> at | Some b -> Ir.Op (Int, Add, b, at)
+
+(* Where [at], a position {!absolute} made, lies in the buffer of a record at
+   [off]: counted from the walk's anchor where [at] is counted from the
+   anchor's term, so that the code the walk is cut into takes one position,
+   the one its caller read at. *)
+let in_buffer w ~off at =
+  let rec from b pos (at : Ir.t) =
+    if at == b then Some (Ir.Var pos)
+    else
+      match at with
+      | Op (Int, ((Add | Sub) as op), l, r) ->
+          Option.map (fun l -> Ir.Op (Int, op, l, r)) (from b pos l)
+      | _ -> None
+  in
+  match Option.bind w.anchor (fun (b, pos) -> from b pos at) with
+  | Some at -> at
+  | None -> Ir.Op (Int, Add, off, at)
 
 let field_at w k = absolute w (pos_term w { w.here with at = w.here.at + k })
 
