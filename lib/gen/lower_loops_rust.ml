@@ -88,55 +88,60 @@ let end_at (t : Target.t) (c : L.consumer) =
          fail = Make ("None", []);
        })
 
-(* [window_error buf off len]: the error [validate] answers on the [len]
-   bytes at [off] alone, those up to the end of [buf] where they pass it.
-   [validate] at [off] of the bytes of [buf] up to the window's end reads
-   none before [off], so its error is at its offset in [buf]; it takes the
-   window's length too for a record of variable size, as [check] does. *)
+(* [window_error buf off len]: the error of the [len] bytes at [off], as
+   [Wire_runtime.Errors.window] answers it. A window [buf] does not hold is
+   the end of input at [off]. Otherwise it is the error [validate] answers
+   on the window alone: [validate] at [off] of the bytes of [buf] up to the
+   window's end reads none before [off], so its error is at its offset in
+   [buf]; it takes the window's length too for a record of variable size,
+   as [check] does. A window [validate] accepts holds a record of no bytes,
+   which no other follows: the bytes from [off] are trailing. *)
 let window_error ~fixed ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let len = var "len" (Rep Int) and w = var "w" Window in
   let stop = var "stop" (Rep Int) in
   let u = var "u" Unit and e = var "e" Err in
-  let none : Ir.t =
-    Err { at = Var off; field = []; error = Constraint (Where, None) }
+  let left = iop Sub (Length buf) (Var off) in
+  let eof got : Ir.t =
+    Err
+      {
+        at = Var off;
+        field = [];
+        error = Eof { expected = int Int min_size; got };
+      }
   in
+  let none : Ir.t = Err { at = Var off; field = []; error = Trailing left } in
   fn "window_error" ~attrs:[ Inline_never ]
     [ (Pos, buf); (Pos, off); (Pos, len) ]
     Err
     (If
        ( icmp Gt (Var off) (Length buf),
-         Err
-           {
-             at = Var off;
-             field = [];
-             error = Eof { expected = int Int min_size; got = int Int 0 };
-           },
-         Let
-           ( stop,
-             If
-               ( icmp Gt (Var len) (iop Sub (Length buf) (Var off)),
-                 Length buf,
-                 iop Add (Var off) (Var len) ),
-             Guard
-               {
-                 win = w;
-                 of_ = Var buf;
-                 at = int Int 0;
-                 len = Var stop;
-                 fails = Bool false;
-                 rest = None;
-                 ok =
-                   Match
-                     ( Call
-                         ( "validate",
-                           [ (Pos, Var w); (Lab "off", Var off) ]
-                           @
-                           if fixed then []
-                           else [ (Pos, iop Sub (Var stop) (Var off)) ] ),
-                       [ ("Err", [ e ], Var e); ("Ok", [ u ], none) ] );
-                 fail = none;
-               } ) ))
+         eof (int Int 0),
+         If
+           ( icmp Gt (Var len) left,
+             eof left,
+             Let
+               ( stop,
+                 iop Add (Var off) (Var len),
+                 Guard
+                   {
+                     win = w;
+                     of_ = Var buf;
+                     at = int Int 0;
+                     len = Var stop;
+                     fails = Bool false;
+                     rest = None;
+                     ok =
+                       Match
+                         ( Call
+                             ( "validate",
+                               [ (Pos, Var w); (Lab "off", Var off) ]
+                               @
+                               if fixed then []
+                               else [ (Pos, iop Sub (Var stop) (Var off)) ] ),
+                           [ ("Err", [ e ], Var e); ("Ok", [ u ], none) ] );
+                     fail = none;
+                   } ) ) ))
 
 (* What [fold] and [for_each] do with a record: [record xs] with its
    values, [refused e] with the error of its window, and their answer. *)

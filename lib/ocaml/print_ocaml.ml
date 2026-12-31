@@ -156,7 +156,7 @@ let uses ?(dot = false) text name =
 let errors_of (e : Ir.error) : Ir.t list =
   match e with
   | Eof { expected; got } -> [ expected; got ]
-  | Enum (v, _) | Tag v | Range v | Constraint (_, Some v) -> [ v ]
+  | Enum (v, _) | Tag v | Range v | Trailing v | Constraint (_, Some v) -> [ v ]
   | Constraint (_, None) | Static _ -> []
 
 (* The variables a node reads or assigns itself. *)
@@ -1125,6 +1125,7 @@ and kind env (e : Ir.error) =
         (String.concat "; " (List.map string_of_int valid))
   | Tag v -> Fmt.str "(%sInvalid_tag %s)" k (i64 v)
   | Range v -> Fmt.str "%sValue_out_of_range { value = %s }" k (i64 v)
+  | Trailing v -> Fmt.str "(%sTrailing_bytes %s)" k (int v)
   | Constraint (p, v) ->
       Fmt.str "%sConstraint_failed { which = %s; value = %s }" k (predicate p)
         (match v with None -> "None" | Some v -> Fmt.str "(Some %s)" (i64 v))

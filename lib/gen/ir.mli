@@ -205,6 +205,7 @@ and error =
   | Enum of t * int list
   | Tag of t
   | Range of t
+  | Trailing of t  (** The bytes left after the record. *)
   | Constraint of Wire.Error.predicate * t option
   | Static of Wire.Error.kind  (** One no value read at run time is in. *)
 

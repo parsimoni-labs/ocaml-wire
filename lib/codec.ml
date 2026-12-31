@@ -985,9 +985,9 @@ module View = struct
      names the error the check of that copy names. *)
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
-    if off < 0 || off > length then eof t ~at:off ~got:0
+    if off < 0 || off > length || len < 0 || len > length - off then
+      outside t buf off
     else
-      let len = min (length - off) (max 0 len) in
       let result =
         if off + len = length then validate_whole env t buf off
         else

@@ -133,6 +133,7 @@ and error =
   | Enum of t * int list
   | Tag of t
   | Range of t
+  | Trailing of t
   | Constraint of Wire.Error.predicate * t option
   | Static of Wire.Error.kind
 
@@ -314,6 +315,7 @@ let map f (e : t) : t =
         | Enum (v, vs) -> Enum (f v, vs)
         | Tag v -> Tag (f v)
         | Range v -> Range (f v)
+        | Trailing v -> Trailing (f v)
         | Constraint (p, v) -> Constraint (p, Option.map f v)
         | Static _ -> error
       in
@@ -430,11 +432,7 @@ let rec pp ppf e =
   | Set_field (e, f, v) -> form ppf "set_field" [ t e; sexp_str f; t v ]
   | Err { at; field; error } ->
       form ppf "err"
-        [
-          t at;
-          sexp_str (String.concat "." field);
-          (fun ppf -> pp_error ppf error);
-        ]
+        [ t at; sexp_str (String.concat "." field); Fun.flip pp_error error ]
   | Fail e -> form ppf "fail" [ t e ]
   | Catch { body; err; eof; handler } ->
       form ppf
@@ -455,6 +453,7 @@ and pp_error ppf e =
       form ppf "enum" [ t e; cases ]
   | Tag e -> form ppf "tag" [ t e ]
   | Range e -> form ppf "range" [ t e ]
+  | Trailing e -> form ppf "trailing" [ t e ]
   | Constraint (p, e) ->
       form ppf "constraint"
         (sexp_str (predicate p)
@@ -1694,7 +1693,7 @@ let rec check cx known e =
       | Eof { expected; got } ->
           go expected;
           go got
-      | Enum (a, _) | Tag a | Range a -> go a
+      | Enum (a, _) | Tag a | Range a | Trailing a -> go a
       | Constraint (_, a) -> Option.iter go a
       | Static _ -> ())
   | Catch { body; err; handler; _ } ->

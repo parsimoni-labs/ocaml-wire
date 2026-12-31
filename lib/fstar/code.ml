@@ -1283,6 +1283,7 @@ and error_kind env (e : Ir.error) =
         (String.concat "; " (List.map string_of_int valid))
   | Tag v -> Fmt.str "(%s %s)" (k "Invalid_tag") (i64 v)
   | Range v -> Fmt.str "(%s %s)" (k "Value_out_of_range") (i64 v)
+  | Trailing v -> Fmt.str "(%s %s)" (k "Trailing_bytes") (t v)
   | Constraint (p, v) ->
       Fmt.str "(%s %s %s)" (k "Constraint_failed") (predicate env p)
         (match v with None -> "None" | Some v -> Fmt.str "(Some %s)" (i64 v))

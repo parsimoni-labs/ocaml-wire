@@ -115,6 +115,18 @@ fn defaults() {
         }
         Ok(_) => panic!("the fold accepts a record cut short"),
     }
+    // A frame the buffer does not hold is the end of input at its offset, with
+    // the bytes the buffer holds from there, as validate answers for a window
+    // and as the fold of the OCaml module answers (test/ocaml/test_scan.ml).
+    let past = [0usize];
+    let lens = [buf.len() + 1];
+    match late::fold(buf, late::Records::Frames(&past, &lens), 0usize, None, |n, _, _, _| n + 1) {
+        Err((e, n)) => {
+            assert_eq!((e.at, n), (0, 0));
+            assert!(matches!(e.kind, late::Kind::UnexpectedEof { got, .. } if got == buf.len()));
+        }
+        Ok(_) => panic!("the fold accepts a frame past the buffer"),
+    }
 }
 
 // A body of n >> 16 squared bytes, present unless that is 1, then a tail.

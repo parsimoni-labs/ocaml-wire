@@ -354,6 +354,16 @@ ASN.1 DER and CBOR codecs are new and experimental.
   buffer where the bytes the buffer holds of it are a record; it raised
   `Invalid_argument` (#711, @samoht)
 
+- A fold called without `invalid` answers one error for a frame the buffer
+  does not hold, in `View.fold` and in the `fold` of the modules `Wire_ocaml`
+  and `Wire_rust` generate: the `Unexpected_eof` at the frame's offset that
+  `View.check ~len` answers, with the bytes the buffer holds from there.
+  `View.fold` answered the error of those bytes, or `Trailing_bytes` where they
+  are a record; the OCaml module raised `Invalid_argument` there, and the Rust
+  one answered a failed constraint. For a record of no bytes back to back the
+  Rust module answers `TrailingBytes`, as the other two do, where it answered a
+  failed constraint (#711, @samoht)
+
 - `Param.bind` raises `Invalid_argument` on a value outside the range of the
   parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D
   would read truncated (#712, @samoht)

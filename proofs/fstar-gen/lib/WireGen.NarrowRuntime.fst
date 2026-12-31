@@ -105,11 +105,10 @@ let window (validate:(b:N.buf -> o:N.int{o == 0} -> R.result unit R.error))
   let length = FStar.Seq.length buf in
   if off < 0 || off > length then
     { R.at = off; R.field = []; R.kind = R.Unexpected_eof min_size 0 }
+  else if len < 0 || len > length - off then
+    { R.at = off; R.field = []; R.kind = R.Unexpected_eof min_size (length - off) }
   else
-    let stop : N.int =
-      if len < 0 then off else if len > length - off then length else off + len
-    in
-    match validate (FStar.Seq.slice buf off stop) 0 with
+    match validate (FStar.Seq.slice buf off (off + len)) 0 with
     | R.Error e -> { e with R.at = N.wrap (e.R.at + off) }
     | R.Ok _ ->
         { R.at = off; R.field = []; R.kind = R.Trailing_bytes (length - off) }

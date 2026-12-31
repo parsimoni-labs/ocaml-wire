@@ -97,13 +97,14 @@ val window :
   int ->
   int ->
   Error.t
-(** [window ~validate ~min_size buf start off len] is the error [validate]
-    answers on the [len] bytes at [off] of the bytes of [buf] from [start]
-    alone, at its offset in them: the end of input, expecting [min_size] bytes,
-    where [off] lies outside them, and the bytes up to their end where the
-    window passes it. Where [validate] accepts them, it is the bytes from [off]
-    as trailing bytes, as [Wire.View.fold] names them: a window that passes the
-    end of [buf], or a record of no bytes. *)
+(** [window ~validate ~min_size buf start off len] is the error of the window of
+    [len] bytes at [off] of the bytes of [buf] from [start], as [Wire.View.fold]
+    names it. A window those bytes do not hold is the end of input at [off],
+    expecting [min_size] bytes and finding the bytes from [off], as
+    [Wire.View.check ~len] answers. Otherwise it is the error [validate] answers
+    on the window alone, at its offset in the bytes of [buf]. A window
+    [validate] accepts holds a record of no bytes, which no other follows: the
+    bytes from [off] are trailing bytes. *)
 
 (** {1:encoding Encoding}
 

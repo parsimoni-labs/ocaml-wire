@@ -203,7 +203,9 @@ let test_stops () =
     (stopped (S_capture_step.fold buf ~stride ~init:[] ~f))
     (stopped (S_capture_step.classify buf ~stride ~init:[] ~f));
   (* A frame the buffer does not hold is refused with the error [View.fold]
-     names, also where the bytes the buffer holds of it are a record. *)
+     names, the end of input at its offset with the bytes the buffer holds
+     from there, as [View.check ~len] answers, also where those bytes are a
+     record. *)
   let one = Bytes.sub buf 0 stride in
   let interpreted ~offs ~lens =
     let open Packet_stack in
@@ -219,7 +221,36 @@ let test_stops () =
         (Fmt.str "frame %d %d" off len)
         (stopped (interpreted ~offs ~lens))
         (stopped (S_capture_step.fold one ~offs ~lens ~init:[] ~f)))
-    [ (0, stride + 1); (0, -1); (stride, 0); (stride + 1, 0); (-1, 4); (0, 10) ]
+    [ (0, stride + 1); (0, -1); (stride, 0); (stride + 1, 0); (-1, 4); (0, 10) ];
+  let outside off len =
+    let kind (e : Error.t) = (e.at, e.kind) in
+    let folded =
+      match
+        S_capture_step.fold one ~offs:[| off |] ~lens:[| len |] ~init:[] ~f
+      with
+      | Error (e, _) -> kind e
+      | Ok _ -> Alcotest.fail "no error"
+    in
+    let checked =
+      match View.check ~len Packet_stack.capture one ~off with
+      | Error e -> kind e
+      | Ok _ -> Alcotest.fail "no error"
+    in
+    if folded <> checked then
+      Alcotest.failf "frame %d %d: fold and check ~len name different errors"
+        off len;
+    match folded with
+    | at, Unexpected_eof { got; _ } -> (at, got)
+    | _ -> Alcotest.failf "frame %d %d: not the end of input" off len
+  in
+  Alcotest.(check (pair int int))
+    "past the end" (0, stride)
+    (outside 0 (stride + 1));
+  Alcotest.(check (pair int int)) "negative length" (0, stride) (outside 0 (-1));
+  Alcotest.(check (pair int int))
+    "after the end"
+    (stride + 1, 0)
+    (outside (stride + 1) 0)
 
 (* A tag whose enum and where clause the cases of a union test: the check
    dispatches on the tag first, and each case tests the length its tag fixes

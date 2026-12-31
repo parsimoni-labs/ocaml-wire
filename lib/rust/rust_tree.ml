@@ -5,7 +5,7 @@ module Ir = Wire_gen.Ir
 
 let error_terms : Ir.error -> Ir.t list = function
   | Eof { expected; got } -> [ expected; got ]
-  | Enum (t, _) | Tag t | Range t -> [ t ]
+  | Enum (t, _) | Tag t | Range t | Trailing t -> [ t ]
   | Constraint (_, t) -> Option.to_list t
   | Static _ -> []
 
