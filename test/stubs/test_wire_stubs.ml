@@ -463,8 +463,8 @@ let test_archive_failed_unit () =
         "int wire_archive_b(void) { return }\n";
       let archive = Filename.concat dir "libwire_archive.a" in
       (match Wire_stubs.build_codec_archive ~schema_dir:dir ~archive () with
-      | () -> Alcotest.fail "archived a unit that does not compile"
-      | exception Failure _ -> ());
+      | Ok () -> Alcotest.fail "archived a unit that does not compile"
+      | Error _ -> ());
       Alcotest.(check bool)
         "no object of the unit that compiled is left" false
         (Sys.file_exists built))

@@ -75,7 +75,11 @@ val generate : schema_dir:string -> outdir:string -> Wire_3d.packed list -> unit
     and [wire_ffi.c] and [stubs.ml] into [outdir]. *)
 
 val build_codec_archive :
-  ?cflags:string list -> schema_dir:string -> archive:string -> unit -> unit
+  ?cflags:string list ->
+  schema_dir:string ->
+  archive:string ->
+  unit ->
+  (unit, string) result
 (** [build_codec_archive ~schema_dir ~archive ()] compiles each generated
     validator and [_Fields] visitor in [schema_dir] as its own translation unit
     and archives them into [archive] (pass [lib<name>.a] to consume it from a
@@ -85,8 +89,10 @@ val build_codec_archive :
     links. [cflags] (default none, so [cc]'s own optimisation level) are passed
     to every compilation. [test.c], [<Name>_Check.c] and [<Name>Wrapper.c] are
     skipped. Requires [cc] and [ar], run without a shell. The objects are
-    written in the current directory and removed when it returns or raises.
-    Raises [Failure] with the output of the [cc] or [ar] that fails. *)
+    written in the current directory and removed when it returns.
+
+    The error names the [cc] or [ar] that fails, with its output, or says that
+    [schema_dir] cannot be read or a tool cannot be run. *)
 
 (**/**)
 

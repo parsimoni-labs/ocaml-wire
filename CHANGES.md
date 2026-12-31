@@ -27,8 +27,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `Ascii.pp`, `case` takes a required `~index`, the optional arguments of
   `View.reduce` come before the codec, `Everparse.write` takes
   ``~layout:`Separate`` or ``~layout:(`Merged name)`` for `~mode`, and
-  `Wire_3d.run`, `Wire_asn1.run` and `Wire_cbor.run` answer a `(unit, string)
-  result` where they raised `Failure` (#712, @samoht)
+  `Wire_3d.run`, `Wire_asn1.run`, `Wire_cbor.run` and
+  `Wire_stubs.build_codec_archive` answer a `(unit, string) result` where they
+  raised `Failure` (#712, #NNN, @samoht)
 
 - `Codec.v` and `Field.v` are `Codec.make` and `Field.make`, as `Array.make`
   builds an array: write `Codec.make "Header" (fun a b -> ...) [ ... ]`

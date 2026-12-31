@@ -178,33 +178,42 @@ let build_codec_archive ?(cflags = []) ~schema_dir ~archive () =
     && (not (Filename.check_suffix f "Wrapper.c"))
     && not (Filename.check_suffix f "_Check.c")
   in
-  let units =
-    Sys.readdir schema_dir |> Array.to_list |> List.filter is_codec_unit
-    |> List.sort compare
-  in
   let run what exe args =
     match Wire_3d.Private.run_command exe args with
-    | 0, _ -> ()
+    | 0, _ -> Ok ()
     | n, output ->
-        Fmt.failwith "wire_stubs: %s exited with code %d:@\n%s" what n output
+        Fmt.error "wire_stubs: %s exited with code %d:@\n%s" what n output
+    | exception Unix.Unix_error (e, _, _) ->
+        Fmt.error "wire_stubs: %s: %s: %s" what exe (Unix.error_message e)
   in
-  let objects =
-    List.map (fun c -> (c, Filename.remove_extension c ^ ".codec.o")) units
+  let archive_units units =
+    let objects =
+      List.map (fun c -> (c, Filename.remove_extension c ^ ".codec.o")) units
+    in
+    let rec compile = function
+      | [] -> run "ar" "ar" ("rcs" :: archive :: List.map snd objects)
+      | (c, obj) :: rest -> (
+          match
+            run ("cc on " ^ c) "cc"
+              ([ "-c"; "-D_DEFAULT_SOURCE" ]
+              @ cflags
+              @ [ "-I"; schema_dir; Filename.concat schema_dir c; "-o"; obj ])
+          with
+          | Ok () -> compile rest
+          | Error _ as e -> e)
+    in
+    Fun.protect
+      ~finally:(fun () ->
+        List.iter
+          (fun (_, o) -> try Sys.remove o with Sys_error _ -> ())
+          objects)
+      (fun () -> compile objects)
   in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (_, o) -> try Sys.remove o with Sys_error _ -> ())
-        objects)
-    (fun () ->
-      List.iter
-        (fun (c, obj) ->
-          run ("cc on " ^ c) "cc"
-            ([ "-c"; "-D_DEFAULT_SOURCE" ]
-            @ cflags
-            @ [ "-I"; schema_dir; Filename.concat schema_dir c; "-o"; obj ]))
-        objects;
-      run "ar" "ar" ("rcs" :: archive :: List.map snd objects))
+  match Sys.readdir schema_dir with
+  | exception Sys_error e -> Error ("wire_stubs: " ^ e)
+  | files ->
+      Array.to_list files |> List.filter is_codec_unit |> List.sort compare
+      |> archive_units
 
 (* The record label of each of [kinds]: the label the generated module gives
    the field, so escaped against the keywords of OCaml and OxCaml and named
