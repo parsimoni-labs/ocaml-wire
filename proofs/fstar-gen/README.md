@@ -124,31 +124,38 @@ answers what 3d.exe's parser answers on the frame's bytes, and reads no
 byte outside the buffer. Its proof unfolds the walk of the known frame
 against `Flat.flat` of the frame's bytes, as `fold_step_within`'s does.
 
-`M.Step` holds the loops over frames of a constant size as they are
-written: `fold_step_frames` and its `fold_step_frames_short` (over slots)
-and `fold_step_back` (records back to back). Each `while` is a recursive
-function of the variables its body assigns, the cursor and the
-accumulator, and F* proves of it, at each width of `int` the module loads
-on:
+`M.Step` holds the loops over frames as they are written:
+`fold_step_frames` and its `fold_step_frames_short` (over slots),
+`fold_step_back` (records of a constant size back to back) and
+`fold_step_index` (over an index, `offs` and `lens`). Each `while` is a
+recursive function of the variables its body assigns, and F* proves of it,
+at each width of `int` the module loads on:
 
-- it ends: the bytes left before the end of the region, which the
-  generator states as the loop's measure, are fewer each iteration;
-- the cursor stays between the start of the region and its end, the
-  invariant the generator states with the measure, so no sum of the
-  cursor, a stride or a multiple of one wraps;
-- each frame it hands `fold_step_index_frame`, four an iteration or one,
-  lies in the buffer and holds the bytes the walk reads with no test,
-  which that function's type requires;
+- it ends: the bytes left before the end of the region, or the frames
+  left in the index, which the generator states as the loop's measure, are
+  fewer each iteration;
+- the cursor stays between the start of the region and its end, and the
+  index between the first frame and one past the last, the invariant the
+  generator states with the measure, so no sum of a cursor, a stride or an
+  index wraps;
+- each `Array.unsafe_get` of `fold_step_index` reads an index both arrays
+  hold;
+- each frame it hands `fold_step_index_frame` as known lies in the buffer
+  and holds the bytes the walk reads with no test, and each field it read
+  ahead lies in the range of its load, which that function's type
+  requires: the loop over an index keeps both of the frame it carries from
+  one iteration to the next;
 - `fold_step_frames` raises `Invalid_argument` only where its test of the
-  bounds and the stride fails, its precondition `fold_step_frames_pre`.
+  bounds and the stride fails, and `fold_step_index` only where `offs` and
+  `lens` differ in length: their preconditions `fold_step_frames_pre` and
+  `fold_step_index_pre`.
 
-`Wire_gen.Ir.wf` checks the same requirements at each call when the
-module is lowered: a caller of `fold_step_back` or of
-`fold_step_frames_short` passes a region that lies in the buffer.
+`Wire_gen.Ir.wf` checks at each call, when the module is lowered, that a
+caller of `fold_step_back` or of `fold_step_frames_short` passes a region
+that lies in the buffer.
 
-The loop over an index of frames, `fold_step_index`, the loop over records
-of variable size, `fold_step_seq`, and `fold` and `iter` are not rendered
-yet: F* has no model here of an `int array`, of a reference a callee
+The loop over records of variable size, `fold_step_seq`, and `fold` and
+`iter` are not rendered yet: F* has no model here of a reference a callee
 assigns, or of the exception `fold` leaves a loop with. `Plan.Frames` and
 `Plan.Loop` prove of the plan model of `fold_frames`' control that it
 visits the frames `len / stride` counts, in order, each in the buffer,
@@ -244,6 +251,9 @@ promote` writes it again.
   or 63 bits where a module loads, that a buffer there is no longer than
   `max_string_length`, and that each operation is OCaml's on two's
   complement patterns of that width.
+- That an `int array` is no longer than `Sys.max_string_length`
+  (`Sys.max_array_length` is less on every host), and that
+  `Array.unsafe_get` of an index the array holds answers its element.
 - The OxCaml primitives' meaning, read as `WireGen.OCaml`'s on the 64-bit
   pattern of an `int64_u`: that `Int64_u`'s operations, conversions and
   comparisons are those of `Int64` on the same pattern, `Target.offset`
@@ -354,8 +364,8 @@ allocates nothing.
 | `check`, `validate`, `decode`, `refused` | all | all | 63 | open | open | open | all | 63 | open | | | | open | open |
 | the accessors of a view | all | all | open | open | | | all | all | open | | open | | open | open |
 | the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
-| `fold_step_frames`, `fold_step_frames_short`, `fold_step_back`: the loops over frames of a constant size | all | all | open | open | | open | all | all | open | | | open | open | open |
-| `fold_step_index`, `fold_step_seq`: the loops over an index and over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
+| `fold_step_frames`, `fold_step_frames_short`, `fold_step_back`, `fold_step_index`: the loops over slots, over records of a constant size and over an index | all | all | open | open | | open | all | all | open | | | open | open | open |
+| `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
 | `window_error`, `slot_error`, `frame_error` | open | open | | | open | | open | open | | | | | | |
 | `of_view`, `encode_at`, `size`, `decode`, `encode` of a module whose record holds a nested codec's | open | open | open | | open | | open | open | | open | | | | |
