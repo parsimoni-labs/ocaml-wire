@@ -663,21 +663,6 @@ let frame_facts ~ox sc walk aheads =
   sc.sruntime := before || runtime;
   (facts, runtime)
 
-(* That the fields [xs] read ahead are what [load] answers, each field a
-   component of it: a tuple of the fields, whose types state their ranges, is
-   not of the type the load answers. *)
-let ahead_premise xs load =
-  match xs with
-  | [ x ] -> Fmt.str "%s == %s" x load
-  | xs ->
-      let n = List.length xs in
-      String.concat " /\\ "
-        (List.mapi
-           (fun i x ->
-             Fmt.str "%s == FStar.Pervasives.Native.Mktuple%d?._%d %s" x n
-               (i + 1) load)
-           xs)
-
 (* The theorem of [f], the walk of a frame of [m], where it has the shape
    the loops call: a test of [known], the walk of the frame it knows at
    [base], [stop] bytes long, and [within] otherwise. *)
@@ -715,7 +700,9 @@ let frame_of ~codec ~kind sc (within : Ir.fn) (f : Ir.fn) =
            | _ -> Some (text a))
          (call_args within wargs))
   in
-  let premise (xs, _, load) = ahead_premise (List.map nm xs) (text load) in
+  let premise (xs, _, load) =
+    Slots.ahead_premise (List.map nm xs) (text load)
+  in
   let base = nm base and stop = nm stop and args = String.concat " " names in
   Some
     {
@@ -1676,24 +1663,26 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
             ^ "#pop-options\n") );
       ]
 
-(* {1 The error of a refused window}
+(* {1 After the checks}
 
-   [window_error] calls [validate] on the bytes of a window, any bytes:
-   that it raises nothing is the theorem [validate_safe] of the checks, so
-   the function and those that call it are checked after that theorem. *)
+   [window_error] calls [validate] on any bytes, which raises nothing by the
+   checks' [validate_safe]; the loop over slots answers the walks' theorems
+   folded ({!Slots.theorem}). *)
 
 let fold_files ~codec ~kind ~checked sc held =
-  match held with
+  let slots = if kind = Stock then Slots.theorem ~codec sc.sfns else None in
+  match List.map snd held @ Option.to_list slots with
   | [] -> []
-  | held ->
+  | texts ->
       let mname = codec ^ "." ^ fold_name kind in
       [
         ( mname ^ ".fst",
           module_text ~codec ~m:mname
             ~what:
               (Fmt.str
-                 "the functions of its %s that find the error of a refused \
-                  window, which raise nothing by the theorems of its checks"
+                 "what the loops of its %s answer, and the functions that find \
+                  the error of a refused window, which raise nothing by the \
+                  theorems of its checks"
                  (scanner_name kind))
             ~visitor:false ~runtime:!(sc.sruntime)
             (Fmt.str "open %s.%s\n%s" codec (step_name kind)
@@ -1701,7 +1690,7 @@ let fold_files ~codec ~kind ~checked sc held =
                   Fmt.str "open %s.%sCheckProof\n" codec
                     (match kind with Stock -> "" | Ox -> "Ox")
                 else "")
-            :: List.map snd held) );
+            :: texts) );
       ]
 
 (* {1 Round trips}
@@ -1859,17 +1848,16 @@ let fold_outputs ~wide fold =
    holds an integer of more than 31 bits refuses to load on an [int] of 32
    bits or fewer, so its [int] is WireGen.OCaml's. *)
 let narrowed ~codec ~kind (m : Ir.modl) step =
+  let name n = codec ^ "." ^ n in
+  let wide = name (step_name kind) and narrow = name (narrow_name kind) in
   match step with
   | (file, text) :: proof when not m.wide ->
-      let name n = codec ^ "." ^ n in
-      (file, text)
-      :: ( name (narrow_name kind) ^ ".fst",
-           Narrow.of_step
-             ~step:(name (step_name kind))
-             ~m:(name (narrow_name kind))
-             text )
+      (file, Slots.at ~m:wide text)
+      :: ( narrow ^ ".fst",
+           Narrow.of_step ~step:wide ~m:narrow (Slots.at ~m:narrow text) )
       :: proof
-  | step -> step
+  | (file, text) :: proof -> (file, Slots.at ~m:wide text) :: proof
+  | [] -> []
 
 let files ~codec (s : Wire.Private.Types.struct_) modules =
   let modules = List.map (fun (t, m) -> (t, Submodules.flatten m)) modules in
@@ -1916,6 +1904,10 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
 type status = Proved of string list | Refused of string
 
 (* The modules that state theorems of [f]. *)
+(* Whether a theorem of [f] is in the module checked after the checks'. *)
+let late_proved ~kind sc (f : Ir.fn) =
+  List.mem f.name late || (kind = Stock && Slots.proved sc.sfns f)
+
 let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in
   let fold =
@@ -1956,7 +1948,7 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     then [ proof "RoundTrip" ]
     else []
   in
-  let late = if List.mem f.name late then [ fold_name kind ] else [] in
+  let late = if late_proved ~kind sc f then [ fold_name kind ] else [] in
   fold @ frame @ writes @ checks @ round_trips @ late
 
 let coverage (s : Wire.Private.Types.struct_) modules =

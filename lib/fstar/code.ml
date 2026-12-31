@@ -15,65 +15,7 @@ module Target = Wire_gen.Target
 exception Refused = Flat.Refused
 
 let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
-
-(* F*'s keywords, which an identifier of the tree may spell. *)
-let keywords =
-  [
-    "and";
-    "as";
-    "assert";
-    "assume";
-    "attributes";
-    "begin";
-    "by";
-    "calc";
-    "class";
-    "decreases";
-    "default";
-    "effect";
-    "else";
-    "end";
-    "ensures";
-    "exception";
-    "exists";
-    "false";
-    "forall";
-    "fun";
-    "function";
-    "if";
-    "in";
-    "include";
-    "inline";
-    "instance";
-    "introduce";
-    "irreducible";
-    "let";
-    "logic";
-    "match";
-    "module";
-    "new";
-    "noeq";
-    "of";
-    "open";
-    "opaque";
-    "private";
-    "rec";
-    "requires";
-    "returns";
-    "then";
-    "total";
-    "true";
-    "try";
-    "type";
-    "unfold";
-    "val";
-    "when";
-    "with";
-    "friend";
-    "eliminate";
-  ]
-
-let ident s = if List.mem s keywords then s ^ "_" else s
+let ident = Keywords.ident
 
 (* {2 Scope} *)
 
@@ -102,6 +44,7 @@ type env = {
       (** Each loop's measure, by a variable it steps. *)
   mutable kept : (Ir.req * Ir.var list) list;
       (** What each iteration of a loop of the function keeps. *)
+  mutable spec : string option;  (** What the function's loops answer. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
       (** The values a fact reads in place of their variables. *)
@@ -143,6 +86,7 @@ let env ~ox sc =
     ret = "_";
     measures = [];
     kept = [];
+    spec = None;
     fresh = 0;
     subst = Hashtbl.create 16;
     sub = None;
@@ -1021,7 +965,8 @@ and seq env ~tail es =
               seq env ~tail rest
           | _ -> seq env ~tail rest)
       | vs ->
-          let b = bind_state env vs (state env vs s) in
+          let after = after env vs s in
+          let b = bind_state ~after env vs (state env vs s) in
           b ^ seq env ~tail rest)
 
 and tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")"
@@ -1034,9 +979,10 @@ and var_ty env (v : Ir.var) =
 
 (* [let (vs) = st in], each variable typed, so that a branch's facts reach
    the code after it. *)
-and bind_state env vs st =
+and bind_state ?after env vs st =
   let names = List.map (name env) vs in
-  Fmt.str "let %s : %s = %s in\n" (tuple names) (state_ty env vs) (block st)
+  let ty = state_ty ?after env vs in
+  Fmt.str "let %s : %s = %s in\n" (tuple names) ty (block st)
 
 and plain_ty env (vs : Ir.var list) =
   match List.map (var_ty env) vs with
@@ -1045,16 +991,38 @@ and plain_ty env (vs : Ir.var list) =
 
 (* The type of the values of [vs] a loop answers, with what the function's
    loops keep that reads one of them. *)
-and state_ty env (vs : Ir.var list) =
-  let ty = plain_ty env vs in
-  match Entry.kept_by env.kept vs with
-  | [] -> ty
-  | rs ->
-      let r = fresh env "s" in
-      Fmt.str "(%s:%s{let %s = %s in %s})" r ty
-        (tuple (List.map (name env) vs))
-        r
-        (String.concat " /\\ " (List.map (kept_text env) rs))
+and state_ty ?(after = (None, None)) env (vs : Ir.var list) =
+  let ty = plain_ty env vs and names = List.map (name env) vs in
+  let kept = List.map (kept_text env) (Entry.kept_by env.kept vs) in
+  match Slots.kept env.spec ~names ~after kept with
+  | None -> ty
+  | Some refined -> refined ~r:(fresh env "s") ~ty ~names:(tuple names)
+
+(* What holds of the state after the statement [s] of a function whose loops
+   answer [env.spec]: the state a branch with no loop leaves, under its
+   test, and that the last loop has ended. *)
+and after env vs (s : Ir.t) =
+  let rec loops (e : Ir.t) =
+    match e with While _ -> true | e -> List.exists loops (children e)
+  in
+  let rec reads bound (e : Ir.t) =
+    match e with
+    | Var v -> List.exists (fun (b : Ir.var) -> b.id = v.id) bound
+    | e -> List.exists (reads bound) (children e)
+  in
+  let rec ended bound (e : Ir.t) =
+    match e with
+    | While (test, _) when not (reads bound test) ->
+        Some (term env ~tail:false test)
+    | Let (v, _, b) | Mut (v, _, b) -> ended (v :: bound) b
+    | Seq (_ :: _ as l) -> ended bound (List.nth l (List.length l - 1))
+    | _ -> None
+  in
+  match (env.spec, s) with
+  | None, _ -> (None, None)
+  | Some _, If (c, a, b) when not (loops a) ->
+      (Some (term env ~tail:false c, state env vs a), ended [] b)
+  | Some _, s -> (None, ended [] s)
 
 (* What a loop keeps, of the variables as they are named. *)
 and kept_text env : Ir.req -> string = function
@@ -1145,7 +1113,8 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
           Fmt.str "let _ = %s in\n%s" (block x) (st (Seq rest))
       | [] -> st (Seq rest)
       | ws ->
-          let b = bind_state env ws (state env ws s) in
+          let after = after env ws s in
+          let b = bind_state ~after env ws (state env ws s) in
           b ^ st (Seq rest))
   | If (c, a, b) ->
       let c = term env ~tail:false c in
@@ -1196,19 +1165,22 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       let test = term env ~tail:false test in
       let m = math env decreases in
       let step = state env ls body in
+      let params, unit_, out =
+        Slots.loop env.spec ~names:(tuple names) ~test ~params ~rty
+      in
       Fmt.str
         "let %s = (\n\
          let rec %s %s : Tot %s (decreases %s) =\n\
          if %s then (\n\
          let %s : %s = %s in\n\
-         %s %s\n\
+         %s %s%s\n\
          ) else %s in\n\
-         %s %s\n\
+         %s %s%s\n\
          ) in\n\
          %s"
-        (tuple names) loop params rty m test (tuple names) rty (block step) loop
-        (String.concat " " names) (tuple names) loop (String.concat " " names)
-        (now ())
+        (tuple names) loop params out m test (tuple names) rty (block step) loop
+        (String.concat " " names) unit_ (tuple names) loop
+        (String.concat " " names) unit_ (now ())
   | Join _ | Jump _ -> Refusal.refuse Join_assigns
   | _ -> (
       match assigned_in env s with
@@ -1932,6 +1904,9 @@ let callees (f : Ir.fn) =
   in
   List.rev (go [] f.body)
 
+(* The parameters of [g], bound apart from the function being printed. *)
+let binders_of ~ox sc g = binders (env ~ox sc) g
+
 let print_fn ~ox sc (f : Ir.fn) =
   (* A local named after a function the body calls would hide it. *)
   let env ~ox sc =
@@ -1963,6 +1938,8 @@ let print_fn ~ox sc (f : Ir.fn) =
   let env = env ~ox sc in
   env.measures <- measures f;
   env.kept <- Entry.kept f;
+  let spec = Slots.of_fn ~ox ~binders:(binders_of ~ox sc) sc.sfns f in
+  env.spec <- Option.map (fun (s : Slots.spec) -> s.inv) spec;
   let bs = binders env f in
   let root = root_view env f in
   let writes = writes env f in
@@ -1974,12 +1951,7 @@ let print_fn ~ox sc (f : Ir.fn) =
   in
   env.ret <- ret;
   let body = body env f in
-  let ret =
-    match pre with
-    | None -> ret
-    | Some (_, call) ->
-        Fmt.str "Pure %s (requires %s) (ensures fun _ -> True)" ret call
-  in
+  let ret = Slots.answer spec ~pre:(Option.map snd pre) ret in
   let pre_text = match pre with None -> "" | Some (t, _) -> t ^ "\n" in
   let text = Fmt.str "%s\n%s%s\n" (header_of f.name bs ret) root body in
   (* A writer's precondition is that the check it makes of what it wrote
@@ -1991,4 +1963,4 @@ let print_fn ~ox sc (f : Ir.fn) =
       Fmt.str "#push-options \"--z3rlimit 20\"\n%s#pop-options\n" text
     else text
   in
-  pre_text ^ text
+  Slots.text spec ~pre:pre_text text
