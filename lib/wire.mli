@@ -47,7 +47,7 @@ type bitfield = U8 | U16 | U16be | U32 | U32be
     Bit order is independent of byte order: the EverParse 3D projection reverses
     the declaration order within a base word where needed, so every pairing of
     base word and bit order projects to the same byte layout. *)
-type bit_order = Types.bit_order =
+type bit_order =
   | Msb_first
       (** The first declared field takes the most significant bits of the base
           word, as RFC, CCSDS and IETF bit diagrams draw it. *)
@@ -56,7 +56,7 @@ type bit_order = Types.bit_order =
           bit-fields. *)
 
 (** The type for the byte order of multi-byte integers. *)
-type endian = Types.endian = Little | Big
+type endian = Little | Big
 
 type 'a typ
 (** The type for wire types of values ['a]. *)
@@ -68,7 +68,7 @@ type consumption = [ `Prefix | `All ]
 (** The type for building a sequence ['seq] of elements ['elt]: a decoder adds
     each element to the empty accumulator and finishes it, and an encoder
     iterates over the sequence. *)
-type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
+type ('elt, 'seq) seq_map =
   | Seq_map : {
       empty : 'b;
       add : 'b -> 'elt -> 'b;

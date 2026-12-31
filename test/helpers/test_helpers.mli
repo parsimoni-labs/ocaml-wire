@@ -176,4 +176,7 @@ val raises_invalid : (unit -> 'a) -> bool
 val printable_byte : int expr -> bool expr
 (** [printable_byte b] holds when [b] is a printable ASCII byte. *)
 
+val seq_list : ('a, 'a list) seq_map
+(** [seq_list] builds the elements of a sequence into a list, in order. *)
+
 module Bs = Bytesrw.Bytes.Slice

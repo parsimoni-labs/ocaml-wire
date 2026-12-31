@@ -202,3 +202,12 @@ let enum_like ~typ ~value_gen ~random ~adversarial =
   }
 
 let pp ppf g = Wire.Ascii.pp ppf g.codec
+
+let seq_list =
+  Wire.Seq_map
+    {
+      empty = [];
+      add = (fun acc x -> x :: acc);
+      finish = List.rev;
+      iter = List.iter;
+    }
