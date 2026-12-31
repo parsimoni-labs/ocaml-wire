@@ -155,10 +155,10 @@ Gate OCaml
   fold_step: printed, StepProof
   step_index_o: printed
   fold_step_index_frame: printed, FramesProof
+  fold_step_index_ahead: printed
   fold_step_frames_short: printed
   fold_step_frames: printed
   fold_step_index_known: printed
-  fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
@@ -198,9 +198,9 @@ Gate OxCaml
   fold_step: printed, OxStepProof
   step_index_o: printed
   fold_step_index_frame: printed, OxFramesProof
+  fold_step_index_ahead: printed
   fold_step_frames: printed
   fold_step_index_known: printed
-  fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold
@@ -243,10 +243,10 @@ Region OCaml
   step_index_o_x: printed
   step_index_x: printed
   fold_step_index_frame: printed, FramesProof
+  fold_step_index_ahead: printed
   fold_step_frames_short: printed
   fold_step_frames: printed
   fold_step_index_known: printed
-  fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
@@ -288,9 +288,9 @@ Region OxCaml
   step_index_o_x: printed
   step_index_x: printed
   fold_step_index_frame: printed, OxFramesProof
+  fold_step_index_ahead: printed
   fold_step_frames: printed
   fold_step_index_known: printed
-  fold_step_index_ahead: printed
   fold_step_index: printed
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold

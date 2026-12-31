@@ -1374,14 +1374,14 @@ let index_plain (t : Target.t) c =
     ~requires:[ Nat (Var i); Nat left; Decreases (i, left) ]
     (Mut (i, int Int 0, loops))
 
-(* The walk of a frame, which the loop over slots calls too, then the loop
-   over an index. *)
+(* The walk of a frame and the loads of the fields read ahead for it, which
+   the loop over slots makes too, then the loop over an index. *)
 let index (t : Target.t) c =
   match index_of t c with
   | None -> ([], [ index_plain t c ])
   | Some l ->
-      ( [ index_frame t c l ],
-        (index_known t l :: index_ahead t l) @ [ index_main t c l ] )
+      ( index_frame t c l :: index_ahead t l,
+        [ index_known t l; index_main t c l ] )
 
 (* {1 The errors}
 
