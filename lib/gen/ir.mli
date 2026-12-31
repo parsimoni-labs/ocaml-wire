@@ -250,6 +250,10 @@ type req =
       (** The loop that steps the variable lowers the measure, at least [0],
           each iteration: a {!constructor-While} whose body sets it, or a
           {!constructor-Join} that takes it and jumps to itself. *)
+  | Nat of t
+      (** The sum is not negative. Over parameters, its caller establishes it,
+          as [stride - 1] of a stride; where it reads a variable a loop of the
+          function assigns, each iteration of that loop keeps it. *)
   | Ensures of t * t
       (** The integer of the [Ok] the function answers lies between the two
           terms over its parameters, as a held record's end lies in its buffer
