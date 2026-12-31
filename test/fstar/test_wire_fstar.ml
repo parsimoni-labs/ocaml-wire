@@ -1217,6 +1217,37 @@ let test_index_loop () =
        init)";
     ]
 
+(* The error of a refused window calls [validate]: where [validate] is not
+   modelled it is refused by that name, and the functions that call it
+   after it, so that no module names a function it does not hold. *)
+let test_window_unmodelled () =
+  let code =
+    Wire.enum "WideCode"
+      [ ("Zero", 0); ("One", 1); ("High", 0xBEEF) ]
+      Wire.uint16be
+  in
+  let c =
+    Wire.Codec.make "Codes" Fun.id
+      Wire.Codec.
+        [ Wire.Field.make "v" (Wire.array ~len:(Wire.int 2) code) $ Fun.id ]
+  in
+  let fs = codec_files "Codes" c [] in
+  let step = file "Codes.Step.fst" fs in
+  has ~what:"Codes.Step.fst" step
+    [
+      "- validate: Call of refused, which F* does not model";
+      "- window_error: Call of validate, which F* does not model";
+      "- slot_error: Call of window_error, which F* does not model";
+      "- frame_error: Call of window_error, which F* does not model";
+    ];
+  List.iter
+    (fun name ->
+      match List.assoc_opt name fs with
+      | Some text when contains ~sub:"validate" text ->
+          Alcotest.failf "%s names validate:\n%s" name text
+      | _ -> ())
+    [ "Codes.Fold.fst"; "Codes.OxFold.fst" ]
+
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)
 let test_lists () =
@@ -1459,6 +1490,7 @@ let suite =
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
       Alcotest.test_case "loop over an index" `Quick test_index_loop;
+      Alcotest.test_case "window of no validate" `Quick test_window_unmodelled;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;

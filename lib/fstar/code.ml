@@ -763,6 +763,8 @@ and term env ~tail (e : Ir.t) : string =
   | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
   | Rt ("Errors.window", [ (_, Lambda (_, Call (v, _))); m; _; o; n ]) ->
+      if not (Hashtbl.mem env.fns v) then
+        fail_unsupported "Call of %s, which F* does not model" v;
       Entry.window (rt env "window") (ident v)
         ~safe:(Hashtbl.mem env.fns (v ^ "_safe"))
         [ t (snd m); env.buf; t (snd o); t (snd n) ]
