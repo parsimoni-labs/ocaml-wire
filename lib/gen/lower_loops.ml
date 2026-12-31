@@ -1388,7 +1388,7 @@ let index (t : Target.t) c =
    The error of the first refused window, slot or frame, which [fold] finds
    off its hot path: [validate] on the window alone. *)
 
-let window_error ~codec ~min_size =
+let window_error ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let len = var "len" (Rep Int) in
   let b = var "b" Window and o = var "off" (Rep Int) in
@@ -1398,7 +1398,6 @@ let window_error ~codec ~min_size =
     (Rt
        ( "Errors.window",
          [
-           (Lab "name", Str codec);
            ( Lab "validate",
              Lambda
                ( [ (Pos, b); (Lab "off", o) ],
@@ -1828,7 +1827,7 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
             (fun f -> Fn f)
             (List.concat_map snd all
             @ [
-                window_error ~codec ~min_size:(Lower_records.min_size decl);
+                window_error ~min_size:(Lower_records.min_size decl);
                 window_ok ~size;
                 slot_error ~codec;
                 frame_error ~codec;

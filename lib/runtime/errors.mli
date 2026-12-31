@@ -90,7 +90,6 @@ val framed :
 (** {1:folds Folds} *)
 
 val window :
-  name:string ->
   validate:(bytes -> off:int -> (unit, Error.t) result) ->
   min_size:int ->
   bytes ->
@@ -98,12 +97,13 @@ val window :
   int ->
   int ->
   Error.t
-(** [window ~name ~validate ~min_size buf start off len] is the error [validate]
+(** [window ~validate ~min_size buf start off len] is the error [validate]
     answers on the [len] bytes at [off] of the bytes of [buf] from [start]
     alone, at its offset in them: the end of input, expecting [min_size] bytes,
     where [off] lies outside them, and the bytes up to their end where the
-    window passes it. Raises [Invalid_argument], naming the codec [name], where
-    [validate] accepts them. *)
+    window passes it. Where [validate] accepts them, it is the bytes from [off]
+    as trailing bytes, as [Wire.View.fold] names them: a window that passes the
+    end of [buf], or a record of no bytes. *)
 
 (** {1:encoding Encoding}
 

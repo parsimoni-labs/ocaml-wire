@@ -341,6 +341,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   compiles, and passes each parameter to the validator and the check function
   (#715, @samoht)
 
+- The `fold` of a module `Wire_ocaml` generates, called without `~invalid`,
+  answers the error `View.fold` answers on a frame that passes the end of the
+  buffer where the bytes the buffer holds of it are a record; it raised
+  `Invalid_argument` (#711, @samoht)
+
 - `Param.bind` raises `Invalid_argument` on a value outside the range of the
   parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D
   would read truncated (#712, @samoht)

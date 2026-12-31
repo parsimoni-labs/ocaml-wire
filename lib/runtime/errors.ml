@@ -79,7 +79,7 @@ let framed ~at ~expected ~got = function
         }
   | r -> r
 
-let[@inline never] window ~name ~validate ~min_size buf start off len =
+let[@inline never] window ~validate ~min_size buf start off len =
   let length = Bytes.length buf - start in
   if off < 0 || off > length then
     {
@@ -93,7 +93,10 @@ let[@inline never] window ~name ~validate ~min_size buf start off len =
     in
     match validate (Bytes.sub buf (start + off) (stop - off)) ~off:0 with
     | Error (e : Error.t) -> { e with at = e.at + off }
-    | Ok () -> invalid [ name; ": the generated code found no error to report" ]
+    | Ok () ->
+        (* The bytes of [buf] hold a record where the window leaves them, and
+           a record of no bytes is not followed by another. *)
+        { Error.at = off; field = []; kind = Trailing_bytes (length - off) }
 
 (* {1 Encoding} *)
 

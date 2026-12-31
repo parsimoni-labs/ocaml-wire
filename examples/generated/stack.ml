@@ -2184,7 +2184,7 @@ let[@inline always] fold_step_seq (type a) (buf : bytes)
 
 let[@inline never] window_error (buf : bytes) (off : int) (len : int) :
     Wire_runtime.Error.t =
-  Wire_runtime.Errors.window ~name:"EthernetStack"
+  Wire_runtime.Errors.window
     ~validate:(fun (b : bytes) ~off:(off_2 : int) -> validate b ~off:off_2)
     ~min_size:14 buf 0 off len
 

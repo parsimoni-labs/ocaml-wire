@@ -201,7 +201,25 @@ let test_stops () =
   let pair = Alcotest.(pair string (list string)) in
   Alcotest.check pair "classify and fold"
     (stopped (S_capture_step.fold buf ~stride ~init:[] ~f))
-    (stopped (S_capture_step.classify buf ~stride ~init:[] ~f))
+    (stopped (S_capture_step.classify buf ~stride ~init:[] ~f));
+  (* A frame the buffer does not hold is refused with the error [View.fold]
+     names, also where the bytes the buffer holds of it are a record. *)
+  let one = Bytes.sub buf 0 stride in
+  let interpreted ~offs ~lens =
+    let open Packet_stack in
+    View.fold ~offs ~lens capture
+      Codec.[ opt_layer capture_ipv4 / captured_ipv4_protocol ]
+      one ~init:[]
+      ~f:(fun acc _ -> acc)
+  in
+  List.iter
+    (fun (off, len) ->
+      let offs = [| off |] and lens = [| len |] in
+      Alcotest.check pair
+        (Fmt.str "frame %d %d" off len)
+        (stopped (interpreted ~offs ~lens))
+        (stopped (S_capture_step.fold one ~offs ~lens ~init:[] ~f)))
+    [ (0, stride + 1); (0, -1); (stride, 0); (stride + 1, 0); (-1, 4); (0, 10) ]
 
 (* A tag whose enum and where clause the cases of a union test: the check
    dispatches on the tag first, and each case tests the length its tag fixes
