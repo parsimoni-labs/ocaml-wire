@@ -78,7 +78,7 @@ that each one corresponds to.
 
 | `wire` | EverParse 3D and its C | LowParse |
 |---|---|---|
-| `View.check`, the generated `check` | the validator `<Name>Validate<T>`, called by the wrapper `<Base>Check<T>` | `validator` |
+| `View.check`, the generated `check` | the validator `<Name>Validate<T>`, called by Wire's check function `<Base>Check<T>` | `validator` |
 | `View.get`, the generated accessor `M.apid` | the visitor setter the validator calls with the field (`SpacePacketSetU16BE`) | `accessor`, then `leaf_reader` |
 | `Codec.size_at` | the position the validator answers past the record | `jumper`, which assumes bytes already validated |
 | `Codec.fixed_size`, `Codec.min_size` | the size of a type of constant size | the bounds `parser_kind_low` and `parser_kind_high` of a parser kind; a fixed size where they are equal |
@@ -361,6 +361,17 @@ well, that visitor writes a whole `SpacePacketFields` into the smaller
 function.
 
 ## Generated C
+
+The C EverParse writes for a module is left as `everparse-3d.exe` wrote
+it. Its wrapper, `<Name>Wrapper.c`, accepts a valid record followed by more
+bytes, so `wire.3d` writes its own check functions beside it, in
+`<Name>_Check.c` and `<Name>_Check.h`. Each takes the name and the
+arguments of EverParse's wrapper, `<Name>CheckWire<Codec>`, calls the
+validator with EverParse's error frame, and is `TRUE` only when the position
+the validator answers is the length of the buffer. A refused record is
+reported to the `<Name>EverParseError` the program defines, as EverParse's
+wrapper reports it. The archive and the installed headers carry the check
+functions and leave `<Name>Wrapper.c` out.
 
 The standalone archive (`lib<name>.a`, from the `dune.inc` of
 ``Wire_3d.main ~mode:`Standalone``) is linked into the target program, such

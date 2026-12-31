@@ -5,9 +5,9 @@ open Proc
 
 (* EverParse's identifier mangling, [pascal_case] in [src/3d/Target.fst]. A
    digit counts as uppercase ([uppercase '2' = '2']), so the characters after
-   one are lowercased too: [TPM2B] becomes [Tpm2b]. EverParse names the wrapper
-   [pascal_case (module ^ "_check_" ^ codec)], so [agree.c] links only if this
-   matches it exactly. *)
+   one are lowercased too: [TPM2B] becomes [Tpm2b]. EverParse names the
+   validator [pascal_case (module ^ "_validate_" ^ codec)], so a check function
+   links only if this matches it exactly. *)
 let pascal_case name =
   if not (String.contains name '_') then String.capitalize_ascii name
   else begin
@@ -42,6 +42,11 @@ let validator_of ~module_name name =
 
 let validator_name name =
   validator_of ~module_name:(String.capitalize_ascii name) name
+
+(* The check function of the struct [name] of the 3D module [module_name]
+   takes the name EverParse gives its own wrapper of that validator. *)
+let check_of ~module_name name =
+  pascal_case (module_name ^ "_check_" ^ Wire.Private.Types.struct_tag_name name)
 
 (* EverParse names its C files after the [.3d] file, which
    [Wire.Everparse.filename] capitalizes, so every file name goes through
@@ -317,10 +322,10 @@ let patch_everparse_endianness ~outdir =
   let patched = with_freestanding_endianness content in
   Out_channel.with_open_bin dst (fun oc -> Out_channel.output_string oc patched)
 
-(* The [_ExternalTypedefs.h] the validator and the wrapper include: [WIRECTX]
-   is the [<Name>Fields] struct of the default visitor. A custom visitor, such
-   as {!Wire_stubs}', replaces this file and leaves [<Name>_Fields.c] out of
-   its link. *)
+(* The [_ExternalTypedefs.h] the validator and the check functions include:
+   [WIRECTX] is the [<Name>Fields] struct of the default visitor. A custom
+   visitor, such as {!Wire_stubs}', replaces this file and leaves
+   [<Name>_Fields.c] out of its link. *)
 let write_external_typedefs ~outdir schemas =
   check_name_collisions schemas;
   List.iter
@@ -490,7 +495,7 @@ let write_fields ~outdir schemas =
     schemas
 
 (* The files of a schema whose validator takes a [WIRECTX]: its typedefs,
-   EverParse's extern API and wrapper, and the default visitor. *)
+   EverParse's extern API and the default visitor. *)
 let wire_ctx_files schemas =
   List.concat_map
     (fun s ->
@@ -498,12 +503,7 @@ let wire_ctx_files schemas =
         let base = file_base s in
         [ base ^ "_ExternalTypedefs.h" ]
         @ (if has_extern_api s then [ extern_api_file s ] else [])
-        @ [
-            base ^ "Wrapper.c";
-            base ^ "Wrapper.h";
-            base ^ "_Fields.h";
-            base ^ "_Fields.c";
-          ]
+        @ [ base ^ "_Fields.h"; base ^ "_Fields.c" ]
       else [])
     schemas
 
@@ -515,7 +515,47 @@ let fields_c_files schemas =
       else None)
     schemas
 
-include Check_wrapper
+(* The check function of the entrypoint of [s] in the 3D module
+   [module_name], with the parameters of its validator. The [WIRECTX] of a
+   schema that takes one is its output parameter [ctx]. *)
+let check_entry ~module_name s =
+  let ctx = Wire.Private.Everparse.uses_wire_ctx s in
+  let param p =
+    let c_type = Wire.Private.param_c_type p in
+    if not (Wire.Private.param_is_mutable p) then Check_wrapper.Input c_type
+    else if ctx && Wire.Private.param_name p = "ctx" then Ctx
+    else Output c_type
+  in
+  Option.map
+    (fun st ->
+      let name = Raw.struct_name st in
+      {
+        Check_wrapper.check = check_of ~module_name name;
+        validator = validator_of ~module_name name;
+        params = List.map param (Raw.struct_params st);
+      })
+    (Wire.Private.Everparse.entrypoint_struct s)
+
+(* [<Name>_Check.c] and [<Name>_Check.h] of each schema with an
+   entrypoint. *)
+let check_files schemas =
+  List.concat_map
+    (fun s ->
+      match Wire.Private.Everparse.entrypoint_struct s with
+      | Some _ ->
+          let base = file_base s in
+          [ Check_wrapper.source_file base; Check_wrapper.header_file base ]
+      | None -> [])
+    schemas
+
+let write_checks ~outdir schemas =
+  List.iter
+    (fun s ->
+      let base = file_base s in
+      Option.iter
+        (fun e -> Check_wrapper.write ~outdir ~base [ e ])
+        (check_entry ~module_name:base s))
+    schemas
 
 (* EverParse releases from v2026.10 extract the validators through Custard,
    whose default [--custard_norm_budget] fails on a flat record of 16 fields
@@ -623,7 +663,6 @@ let run_everparse_files ?quiet ~outdir files =
     copy_file ~src:(Filename.concat outdir f) ~dst:(Filename.concat dir three_d);
     run_3d ~fstar ~outdir:dir exe [ "--batch" ] three_d
     |> check_exit exe ~input:f;
-    harden_wrapper ~outdir:dir (Filename.remove_extension three_d);
     write_provenance ~outdir:dir ~version three_d;
     publish ~dir ~outdir three_d
   in
@@ -708,15 +747,28 @@ let emit_random_checks ppf ~validator ~ctx_arg wire_size =
   pr "      CHECK(\"random position correct\", r == %d);\n" wire_size;
   pr "    }\n"
 
+(* The check function accepts the zero record and refuses it followed by one
+   more byte. *)
+let emit_check_test ppf ~check ~ctx_arg wire_size =
+  let pr fmt = Fmt.pf ppf fmt in
+  pr "    {\n";
+  pr "      uint8_t tail[%d] = {0};\n" (wire_size + 1);
+  pr "      CHECK(\"check accepts the record\", %s(%stail, %d));\n" check
+    ctx_arg wire_size;
+  pr "      CHECK(\"check refuses a trailing byte\", !%s(%stail, %d));\n" check
+    ctx_arg (wire_size + 1);
+  pr "    }\n"
+
 let emit_schema_test ppf s wire_size =
   let pr fmt = Fmt.pf ppf fmt in
-  let validator =
-    match Wire.Private.Everparse.entrypoint_struct s with
-    | Some st -> validator_of ~module_name:(file_base s) (Raw.struct_name st)
+  let check =
+    match check_entry ~module_name:(file_base s) s with
+    | Some e -> e
     | None ->
         Fmt.failwith "%s: the schema has no entrypoint to test"
           (Wire.Everparse.name s)
   in
+  let validator = check.validator in
   let lower = String.lowercase_ascii (Wire.Everparse.name s) in
   let uses_ctx = Wire.Private.Everparse.uses_wire_ctx s in
   let ctx_arg = if uses_ctx then "(WIRECTX *) &ctx, " else "" in
@@ -732,6 +784,8 @@ let emit_schema_test ppf s wire_size =
     wire_size;
   pr "    CHECK(\"zero buffer validates\", EverParseIsSuccess(r));\n";
   pr "    CHECK(\"position advanced to %d\", r == %d);\n" wire_size wire_size;
+  pr "\n";
+  emit_check_test ppf ~check:check.check ~ctx_arg wire_size;
   pr "\n";
   emit_truncation_checks ppf ~validator ~ctx_arg wire_size;
   pr "\n";
@@ -752,6 +806,20 @@ let tested schemas =
       | _ -> None)
     schemas
 
+(* Every check function the test links reports a refused record to its
+   module's error sink. *)
+let emit_error_sinks ppf schemas =
+  let pr fmt = Fmt.pf ppf fmt in
+  List.iter
+    (fun s ->
+      if Option.is_some (Wire.Private.Everparse.entrypoint_struct s) then begin
+        let sink = file_base s ^ "EverParseError" in
+        pr "\nvoid %s(const char *s, const char *f, const char *r);\n" sink;
+        pr "void %s(const char *s, const char *f, const char *r)\n" sink;
+        pr "{ (void) s; (void) f; (void) r; }\n"
+      end)
+    schemas
+
 let generate_test ~outdir schemas =
   let oc = open_out (Filename.concat outdir "test.c") in
   let ppf = Format.formatter_of_out_channel oc in
@@ -766,9 +834,11 @@ let generate_test ~outdir schemas =
     (fun (s, _) ->
       let base = file_base s in
       pr "#include \"%s.h\"\n" base;
+      pr "#include \"%s\"\n" (Check_wrapper.header_file base);
       if Wire.Private.Everparse.uses_wire_ctx s then
         pr "#include \"%s_Fields.h\"\n" base)
     fixed_schemas;
+  emit_error_sinks ppf schemas;
   (* Only the per-schema tests call the handler, and an unused static
      function fails the strict flags. *)
   if fixed_schemas <> [] then begin
@@ -845,6 +915,7 @@ let generate_c ?(quiet = true) ~outdir schemas =
   run_everparse ~quiet ~outdir schemas;
   write_external_typedefs ~outdir schemas;
   write_fields ~outdir schemas;
+  write_checks ~outdir schemas;
   generate_test ~outdir schemas
 
 let run ?(quiet = true) ~outdir schemas =
@@ -862,13 +933,8 @@ let strict_cc_flags =
   "-std=c11 -D_DEFAULT_SOURCE -Wall -Werror -Wpedantic -Wstrict-prototypes \
    -Wmissing-prototypes -Wshadow -Wcast-qual"
 
-(* EverParse's wrapper types a validator's parameters with the 3D type name
-   ([UINT16BE max_len]) and defines none of those names. *)
-let everparse_type_defines =
-  "-DUINT8=uint8_t -DUINT16=uint16_t -DUINT16BE=uint16_t -DUINT32=uint32_t \
-   -DUINT32BE=uint32_t -DUINT64=uint64_t -DUINT64BE=uint64_t"
-
-let emit_gen_rules ppf three_d_files c_files ctx_files provenance_files =
+let emit_gen_rules ppf three_d_files c_files ctx_files check_files
+    provenance_files =
   Fmt.pf ppf
     "(rule\n\
     \ (alias 3d)\n\
@@ -886,7 +952,7 @@ let emit_gen_rules ppf three_d_files c_files ctx_files provenance_files =
     \ (action\n\
     \  (run %%{exe:gen.exe} c)))\n\n"
     (String.concat " " three_d_files)
-    (String.concat " " (c_files @ ctx_files))
+    (String.concat " " (c_files @ ctx_files @ check_files))
     (String.concat " " provenance_files)
     (String.concat " " three_d_files)
 
@@ -939,12 +1005,13 @@ let emit_runtest_rule ppf ~test_bin ~all_deps ~c_srcs =
     strict_cc_flags test_bin (String.concat " " c_srcs) test_bin test_bin
 
 let emit_install_stanza ppf ~package ~three_d_files ~c_files ~ctx_files
-    ~provenance_files =
+    ~check_files ~provenance_files =
   let pr fmt = Fmt.pf ppf fmt in
   pr "(install\n (package %s)\n (section lib)\n (files\n" package;
   List.iter (fun f -> pr "  (%s as c/%s)\n" f f) three_d_files;
   List.iter (fun f -> pr "  (%s as c/%s)\n" f f) c_files;
   List.iter (fun f -> pr "  (%s as c/%s)\n" f f) ctx_files;
+  List.iter (fun f -> pr "  (%s as c/%s)\n" f f) check_files;
   List.iter (fun f -> pr "  (%s as c/%s)\n" f f) provenance_files;
   pr "  (EverParse.h as c/EverParse.h)\n";
   pr "  (EverParseEndianness.h as c/EverParseEndianness.h)))\n"
@@ -956,6 +1023,7 @@ let generate_dune_file ~filename ~outdir ~package schemas =
   let names = List.map file_base schemas in
   let c_files = List.concat_map (fun n -> [ n ^ ".h"; n ^ ".c" ]) names in
   let ctx_files = wire_ctx_files schemas in
+  let check_files = check_files schemas in
   let fields_srcs = fields_c_files schemas in
   let three_d_files = List.map (fun n -> n ^ ".3d") names in
   let provenance_files = List.map provenance_file three_d_files in
@@ -963,15 +1031,21 @@ let generate_dune_file ~filename ~outdir ~package schemas =
     "test_" ^ String.map (fun c -> if c = '-' then '_' else c) package
   in
   let all_deps =
-    [ "test.c"; "EverParse.h"; "EverParseEndianness.h" ] @ c_files @ ctx_files
+    [ "test.c"; "EverParse.h"; "EverParseEndianness.h" ]
+    @ c_files @ ctx_files @ check_files
   in
-  let c_srcs = List.map (fun n -> n ^ ".c") names @ fields_srcs in
-  emit_gen_rules ppf three_d_files c_files ctx_files provenance_files;
+  let c_srcs =
+    List.map (fun n -> n ^ ".c") names
+    @ fields_srcs
+    @ List.filter (fun f -> Filename.check_suffix f ".c") check_files
+  in
+  emit_gen_rules ppf three_d_files c_files ctx_files check_files
+    provenance_files;
   emit_drift_check_rules ppf three_d_files;
   emit_provenance_check_rules ppf three_d_files;
   emit_runtest_rule ppf ~test_bin ~all_deps ~c_srcs;
   emit_install_stanza ppf ~package ~three_d_files ~c_files ~ctx_files
-    ~provenance_files;
+    ~check_files ~provenance_files;
   Format.pp_print_flush ppf ();
   close_out oc
 
@@ -1021,10 +1095,10 @@ let emit_agree_preamble ppf base ~has_params =
   pr "#include <string.h>";
   pr "#include <stdint.h>";
   pr "#include \"%s.h\"" base;
-  pr "#include \"%sWrapper.h\"" base;
+  pr "#include \"%s\"" (Check_wrapper.header_file base);
   pr "";
-  (* The wrapper declares this error sink only in its .c, so it is declared
-     here for -Wmissing-prototypes. *)
+  (* The check functions declare this error sink only in their .c, so it is
+     declared here for -Wmissing-prototypes. *)
   pr "void %sEverParseError(const char *s, const char *f, const char *r);" base;
   pr "void %sEverParseError(const char *s, const char *f, const char *r)" base;
   pr "{ (void) s; (void) f; (void) r; }";
@@ -1177,32 +1251,36 @@ let emit_agree_main ppf =
   pr "  return mismatch == 0 ? 0 : 1;";
   pr "}"
 
-(* The 3D struct tag EverParse mangles into the entrypoint name. *)
-let schema_entrypoint_name s =
-  match Wire.Private.Everparse.source s with
-  | Some source -> Wire.Private.Types.struct_tag_name (Raw.struct_name source)
-  | None ->
-      Fmt.failwith "%s: raw-module schema has no entrypoint struct tag"
-        (Wire.Everparse.name s)
+(* Each codec of the standalone module [base], with its check function. *)
+let standalone_checks base codecs =
+  List.map
+    (fun (Pack c) ->
+      let s = Wire.Everparse.project ~mode:`Standalone c in
+      match check_entry ~module_name:base s with
+      | Some e -> (Wire.Everparse.name s, e)
+      | None ->
+          Fmt.failwith "%s: the schema has no entrypoint"
+            (Wire.Everparse.name s))
+    codecs
 
-(* EverParse names each wrapper [<Base>CheckWire<Codec>] and passes its
-   parameters before [base, len], so [agree.c] follows from the codecs
-   alone. *)
+(* A check function takes its parameters before [base, len], so [agree.c]
+   follows from the codecs alone. *)
 let generate_agree ?name ~outdir ~package codecs =
   let base = standalone_base ?name ~package () in
   let triples =
     List.map
-      (fun (Pack c) ->
-        let s = Wire.Everparse.project ~mode:`Standalone c in
+      (fun (name, (e : Check_wrapper.entry)) ->
         let ptypes =
-          match Wire.Private.Everparse.source s with
-          | Some st -> Raw.param_c_types st
-          | None -> []
+          List.map
+            (function
+              | Check_wrapper.Input t -> `Input t
+              | Output t -> `Output t
+              | Ctx ->
+                  Fmt.failwith "%s: a standalone check takes no WIRECTX" name)
+            e.params
         in
-        ( Wire.Everparse.name s,
-          pascal_case (base ^ "_check_" ^ schema_entrypoint_name s),
-          ptypes ))
-      codecs
+        (name, e.check, ptypes))
+      (standalone_checks base codecs)
   in
   let has_params =
     List.exists
@@ -1238,14 +1316,16 @@ let generate_3d_standalone_check ?name ~outdir ~package codecs =
         ~src:(Filename.concat tmpdir file)
         ~dst:(Filename.concat outdir (file ^ ".gen")))
 
-let generate_c_standalone ?(quiet = true) ?name ~outdir ~package () =
+let generate_c_standalone ?(quiet = true) ?name ~outdir ~package codecs =
   ensure_dir outdir;
-  run_everparse_files ~quiet ~outdir
-    [ standalone_base ?name ~package () ^ ".3d" ]
+  let base = standalone_base ?name ~package () in
+  run_everparse_files ~quiet ~outdir [ base ^ ".3d" ];
+  Check_wrapper.write ~outdir ~base
+    (List.map snd (standalone_checks base codecs))
 
 let generate_standalone ?(quiet = true) ?name ~outdir ~package codecs =
   generate_3d_standalone ?name ~outdir ~package codecs;
-  generate_c_standalone ~quiet ?name ~outdir ~package ();
+  generate_c_standalone ~quiet ?name ~outdir ~package codecs;
   generate_agree ?name ~outdir ~package codecs
 
 (* The host context, the one called [default]: a cross context is named
@@ -1284,13 +1364,12 @@ let emit_standalone_gen_rules ppf ~three_d ~c_files ~provenance =
     (String.concat " " c_files)
     provenance three_d
 
-(* The C symbols a standalone archive exports: the wrapper of each codec. *)
+(* The C symbols a standalone archive exports: the check function of each
+   codec. *)
 let wrapper_symbols base codecs =
   List.map
-    (fun (Pack c) ->
-      let s = Wire.Everparse.project ~mode:`Standalone c in
-      pascal_case (base ^ "_check_" ^ schema_entrypoint_name s))
-    codecs
+    (fun (_, (e : Check_wrapper.entry)) -> e.check)
+    (standalone_checks base codecs)
 
 (* The commands that link the objects into one archive member exporting only
    [wrappers], so the raw [<Base>Validate*] entry points are not reachable.
@@ -1299,7 +1378,10 @@ let wrapper_symbols base codecs =
 let archive_link_steps ~macos ~pack_linker ~objcopy ~ar ~archive ~base ~wrappers
     =
   let libo = base ^ "_lib.o" in
-  let objs = Fmt.str "%s.o %sWrapper.o" base base in
+  let objs =
+    Fmt.str "%s.o %s.o" base
+      (Filename.remove_extension (Check_wrapper.source_file base))
+  in
   if macos then
     [
       Fmt.str "%s %s %s%s" pack_linker libo objs
@@ -1331,9 +1413,9 @@ let emit_standalone_check_rules ppf ~base ~archive =
     \ (enabled_if\n\
     \  %s)\n\
     \ (targets agree)\n\
-    \ (deps agree.c %s EverParse.h EverParseEndianness.h %s.h %sWrapper.h)\n\
+    \ (deps agree.c %s EverParse.h EverParseEndianness.h %s.h %s)\n\
     \ (action\n\
-    \  (run cc %s %s agree.c %s -o agree)))\n\n\
+    \  (run cc %s agree.c %s -o agree)))\n\n\
      (rule\n\
     \ (alias runtest)\n\
     \ (enabled_if\n\
@@ -1341,8 +1423,9 @@ let emit_standalone_check_rules ppf ~base ~archive =
     \ (deps corpus agree)\n\
     \ (action\n\
     \  (run %%{dep:agree} corpus)))\n\n"
-    host_context host_context archive base base strict_cc_flags
-    everparse_type_defines archive host_context
+    host_context host_context archive base
+    (Check_wrapper.header_file base)
+    strict_cc_flags archive host_context
 
 (* Build the validator into the installed archive with the context's own
    toolchain, so a cross build makes a target archive. The rule runs in a
@@ -1350,8 +1433,8 @@ let emit_standalone_check_rules ppf ~base ~archive =
    finds them with [-print-prog-name]. *)
 let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
   let compile cc =
-    Fmt.str "%s %s %s -c %s.c %sWrapper.c" cc strict_cc_flags
-      everparse_type_defines base base
+    Fmt.str "%s %s -c %s.c %s" cc strict_cc_flags base
+      (Check_wrapper.source_file base)
   in
   let emit_rule ~cond ~macos =
     let steps =
@@ -1382,10 +1465,10 @@ let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
   emit_rule ~cond:"(<> %{ocaml-config:system} macosx)" ~macos:false;
   emit_standalone_check_rules ppf ~base ~archive
 
-(* Install the wrapper header only. The raw [<Base>Validate*] entry points
-   bound a read by [InputLength - StartPosition] without checking
+(* Install the header of the check functions only. The raw [<Base>Validate*]
+   entry points bound a read by [InputLength - StartPosition] without checking
    [StartPosition <= InputLength], so a caller passing a larger position reads
-   out of bounds; the wrapper always starts at 0. *)
+   out of bounds; a check function always starts at 0. *)
 let emit_standalone_install ppf ~package ~three_d ~archive ~public_header
     ~provenance =
   (* Unconditional, as dune adds the files of a disabled install stanza to the
@@ -1402,7 +1485,12 @@ let generate_dune_standalone_file ~filename ?name ~outdir ~package codecs =
   let base = standalone_base ?name ~package () in
   let three_d = base ^ ".3d" in
   let c_files =
-    [ base ^ ".c"; base ^ ".h"; base ^ "Wrapper.c"; base ^ "Wrapper.h" ]
+    [
+      base ^ ".c";
+      base ^ ".h";
+      Check_wrapper.source_file base;
+      Check_wrapper.header_file base;
+    ]
   in
   let archive = "lib" ^ String.lowercase_ascii base ^ ".a" in
   let wrappers = wrapper_symbols base codecs in
@@ -1414,7 +1502,8 @@ let generate_dune_standalone_file ~filename ?name ~outdir ~package codecs =
   emit_provenance_check_rules ppf [ three_d ];
   emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers;
   emit_standalone_install ppf ~package ~three_d ~archive
-    ~public_header:(base ^ "Wrapper.h") ~provenance;
+    ~public_header:(Check_wrapper.header_file base)
+    ~provenance;
   Format.pp_print_flush ppf ();
   close_out oc
 
@@ -1451,7 +1540,7 @@ let main ?name ~mode ~package codecs =
       | [ _; "3d" ] -> generate_3d_standalone ?name ~outdir:"." ~package codecs
       | [ _; "3d-gen" ] ->
           generate_3d_standalone_check ?name ~outdir:"." ~package codecs
-      | [ _; "c" ] -> generate_c_standalone ?name ~outdir:"." ~package ()
+      | [ _; "c" ] -> generate_c_standalone ?name ~outdir:"." ~package codecs
       | [ _; "agree" ] -> generate_agree ?name ~outdir:"." ~package codecs
       | [ _; "dune" ] ->
           generate_dune_standalone ?name ~outdir:"." ~package codecs
@@ -1484,7 +1573,6 @@ module Private = struct
   let check_visitor_names = check_visitor_names
   let write_fields = write_fields
   let generate_c = generate_c
-  let harden_wrapper_source = harden_wrapper_source
   let generate_standalone = generate_standalone
   let generate_dune_standalone = generate_dune_standalone
   let wrapper_symbols = wrapper_symbols
@@ -1501,7 +1589,6 @@ module Private = struct
   let verify = verify
   let ensure_dir = ensure_dir
   let strict_cc_flags = strict_cc_flags
-  let everparse_type_defines = everparse_type_defines
   let pool_in_process = pool_in_process
   let has_custard = has_custard
 end

@@ -829,7 +829,7 @@ let test_no_setter_e2e () =
                  Wire_3d.Private.strict_cc_flags (Filename.quote dir)
                  (Filename.quote (Filename.concat dir file))
                  Filename.null))
-          [ name ^ ".c"; name ^ "_Fields.c"; name ^ "Wrapper.c"; "test.c" ])
+          [ name ^ ".c"; name ^ "_Fields.c"; name ^ "_Check.c"; "test.c" ])
   in
   check "NoSetterOpt"
     Codec.

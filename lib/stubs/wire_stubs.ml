@@ -168,13 +168,15 @@ let to_c_stubs (structs : Wire.Private.Everparse.Raw.struct_ list) =
 (* Compile each validator and [_Fields] visitor in [schema_dir] as its own
    translation unit, so the types two codecs both define (an [enum], a
    [_RefByte_*] struct) never meet, and archive them into [archive]. [test.c]
-   has a [main], and [<Name>Wrapper.c] needs an [<Name>EverParseError] the
-   stubs do not define. *)
+   has a [main], and the check functions of [<Name>_Check.c] and EverParse's
+   [<Name>Wrapper.c] need an [<Name>EverParseError] the stubs do not
+   define. *)
 let build_codec_archive ?(cflags = []) ~schema_dir ~archive () =
   let is_codec_unit f =
     Filename.check_suffix f ".c"
     && f <> "test.c"
-    && not (Filename.check_suffix f "Wrapper.c")
+    && (not (Filename.check_suffix f "Wrapper.c"))
+    && not (Filename.check_suffix f "_Check.c")
   in
   let units =
     Sys.readdir schema_dir |> Array.to_list |> List.filter is_codec_unit

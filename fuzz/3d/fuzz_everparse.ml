@@ -106,10 +106,10 @@ let extract_cases = List.filter_map verdict_case sweeps
 
 (* {1 The generated C compiles}
 
-   [Wire_3d.Private.generate_c] splices a full-consumption test naming a
-   variable EverParse chose into the [<Base>CheckWire<Codec>] wrapper, so a
-   verified schema can still give C that does not compile. A few shapes, which
-   cover the wrapper kinds (plain, parameterised, variable-size,
+   [Wire_3d.Private.generate_standalone] writes a check function that calls
+   each validator EverParse writes with the parameters it reads from the
+   codec, so a verified schema can still give C that does not compile. A few
+   shapes, which cover the kinds of check (plain, parameterised, variable-size,
    tag-dispatched), go through EverParse and the strict flags of the dune
    rule. *)
 
@@ -146,9 +146,8 @@ let c_compiles (Fuzz_gen.Pack g) =
       | [ file ] -> (
           let base = Filename.remove_extension file in
           let out, status =
-            Fmt.kstr shell "cd %s && cc %s %s -c %s.c %sWrapper.c"
-              (Filename.quote outdir) Wire_3d.Private.strict_cc_flags
-              Wire_3d.Private.everparse_type_defines base base
+            Fmt.kstr shell "cd %s && cc %s -c %s.c %s_Check.c"
+              (Filename.quote outdir) Wire_3d.Private.strict_cc_flags base base
           in
           match status with Unix.WEXITED 0 -> Ok () | _ -> Error out)
       | files ->

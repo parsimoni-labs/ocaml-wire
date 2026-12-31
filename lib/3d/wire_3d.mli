@@ -13,16 +13,20 @@
       [<Name>_ExternalTypedefs.h], which types [WIRECTX], and
       [<Name>_ExternalAPI.h], which declares the setters (itself or through a
       header it includes) and is written only where a field has one;
-    - EverParse's wrapper, [<Name>Wrapper.h] and [<Name>Wrapper.c], which
-      accepts a buffer only when the record spans all of it and reports an error
-      through a [<Name>EverParseError] the caller defines;
+    - the check function [<Name>CheckWire<Codec>], [<Name>_Check.h] and
+      [<Name>_Check.c], which runs the validator, accepts a buffer only when the
+      record spans all of it, and reports a refused record to a
+      [<Name>EverParseError] the caller defines;
     - the schema [<Name>.3d] and a [<Name>.provenance] stamp of its hash and of
       the EverParse version that wrote the C;
     - a [test.c] that runs each fixed-size validator on zeroed, truncated and
-      random input.
+      random input, and its check function on the zeroed record alone and
+      followed by one more byte.
 
-    EverParse also leaves its F* and JSON intermediates there; none of the files
-    above needs them.
+    EverParse also leaves its F* and JSON intermediates there, and its own
+    wrapper [<Name>Wrapper.c], which accepts a record followed by more bytes;
+    none of the files above needs them. The C EverParse writes for the module is
+    left as it wrote it.
 
     {b Typical usage} ([gen.ml]):
     {[
@@ -267,29 +271,18 @@ module Private : sig
 
   val generate_c : ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> unit
   (** [generate_c ?quiet ~outdir schemas] invokes EverParse on existing [.3d]
-      files to produce C parsers and generates [test.c].
+      files to produce C parsers, and writes the check functions and [test.c].
 
-      The EverParse-emitted [<Name>CheckWire<Codec>] wrapper is hardened after
-      generation: it returns [FALSE] unless the validator consumed the whole
-      buffer, so a valid record followed by trailing bytes is rejected. The raw
-      [<Name>ValidateWire<Codec>] function keeps EverParse's prefix semantics
-      and returns the consumed position.
+      The check function [<Name>CheckWire<Codec>] of [<Name>_Check.c] calls the
+      validator EverParse writes and returns [FALSE] unless it consumed the
+      whole buffer, so a valid record followed by trailing bytes is rejected.
+      The validator [<Name>ValidateWire<Codec>] accepts a prefix and returns the
+      position after it.
 
       If [quiet] is [true] (the default), EverParse output is suppressed. If
       [quiet] is [false], EverParse stdout/stderr are left visible.
 
       Requires EverParse in PATH. *)
-
-  val harden_wrapper_source : string -> string
-  (** [harden_wrapper_source src] is the EverParse wrapper [src] with its
-      success tail rewritten to also require that the validator consumed the
-      whole buffer, which is the rewrite {!generate_c} applies to each emitted
-      wrapper. The validator's status variable is read out of [src], as its name
-      varies between EverParse releases.
-
-      Raises [Failure] if [src] is neither a wrapper shape this recognizes nor
-      one already carrying its own consumption check, rather than returning a
-      prefix recognizer. *)
 
   val generate_standalone :
     ?quiet:bool ->
@@ -304,12 +297,12 @@ module Private : sig
       compile it to a single validator-only [<Name>.c] (no [_Fields] visitor, no
       FFI). The file base is [name] when given, else [package], normalised to a
       CamelCase identifier (["my-pkg"] becomes [MyPkg]); [package] always names
-      the opam package. The generated [<Name>CheckWire<Codec>] wrappers validate
-      the whole buffer, rejecting trailing bytes (see {!generate_c}). Only the
-      checked wrapper header [<Name>Wrapper.h] is installed as the public C API;
-      the raw [<Name>Validate*] entrypoints (which take an unguarded
-      [StartPosition]) stay build-internal, linked into the archive but not
-      shipped as a header. *)
+      the opam package. The check functions [<Name>CheckWire<Codec>] of
+      [<Name>_Check.c] validate the whole buffer, rejecting trailing bytes (see
+      {!generate_c}). Only their header [<Name>_Check.h] is installed as the
+      public C API; the raw [<Name>Validate*] entrypoints (which take an
+      unguarded [StartPosition]) stay build-internal, linked into the archive
+      but not shipped as a header. *)
 
   val generate_dune_standalone :
     ?name:string -> outdir:string -> package:string -> packed list -> unit
@@ -335,10 +328,10 @@ module Private : sig
       machine. *)
 
   val wrapper_symbols : string -> packed list -> string list
-  (** [wrapper_symbols base codecs] is the [<Base>CheckWire<Codec>] wrapper C
-      symbol for each codec, computed exactly as EverParse names them. These are
-      the only symbols a standalone archive exports; the raw [<Base>Validate*]
-      validators are localized (see {!archive_link_steps}). *)
+  (** [wrapper_symbols base codecs] is the C symbol of the check function
+      [<Base>CheckWire<Codec>] of each codec, the name EverParse gives its own
+      wrapper. These are the only symbols a standalone archive exports; the raw
+      [<Base>Validate*] validators are localized (see {!archive_link_steps}). *)
 
   val archive_link_steps :
     macos:bool ->
@@ -351,7 +344,7 @@ module Private : sig
     string list
   (** [archive_link_steps ~macos ~pack_linker ~objcopy ~ar ~archive ~base
        ~wrappers] is the post-compile shell commands that fold [<base>.o] and
-      [<base>Wrapper.o] into [archive] exporting only [wrappers] and localizing
+      [<base>_Check.o] into [archive] exporting only [wrappers] and localizing
       the raw validators. Platform specific ([macos] localizes during the
       partial link with [pack_linker], elsewhere [objcopy] does it after). The
       tool commands are parameters so the emitted dune rule can pass the build
@@ -363,7 +356,7 @@ module Private : sig
   (** [generate_corpus ?count ppf codecs] prints, for each codec, [count] inputs
       as [<codec> <params> <hex> <verdict>] lines, where [verdict] is [1] when
       the OCaml codec accepts the bytes (decodes, validates, and the record
-      spans the whole input, as the [Check] wrapper requires) and [0] otherwise,
+      spans the whole input, as the check function requires) and [0] otherwise,
       [<params>] is the comma-separated input parameter values ([-] when the
       codec takes none), and [<hex>] is [-] for the empty input. [count] must be
       at least two. This is the oracle half of the doc pipeline's differential
@@ -393,10 +386,9 @@ module Private : sig
       EverParse-generated validators and exits nonzero on any input where the
       validator's accept/reject decision differs from the recorded verdict. A
       [<hex>] that is not an even number of hex digits, in either case, stops it
-      with ["bad hex"] and exit code 2. It names each [<Name>CheckWire<Codec>]
-      helper the way EverParse does and includes the generated
-      [<Name>Wrapper.h], so {!generate_standalone} (or [everparse-3d.exe]) must
-      have run before [agree.c] is compiled. *)
+      with ["bad hex"] and exit code 2. It calls each check function
+      [<Name>CheckWire<Codec>] and includes [<Name>_Check.h], so
+      {!generate_standalone} must have run before [agree.c] is compiled. *)
 
   val tool :
     ?win32:bool ->
@@ -465,12 +457,6 @@ module Private : sig
   val strict_cc_flags : string
   (** [strict_cc_flags] are the strict C11 [cc] flags the generated dune rule
       and the end-to-end test compile the EverParse C with. *)
-
-  val everparse_type_defines : string
-  (** [everparse_type_defines] are the preprocessor [-D] flags mapping each 3D
-      integer type ([UINT16BE], ...) to its host-order C type, needed to compile
-      the wrapper of a parameterized validator, whose parameters EverParse types
-      with the 3D names. *)
 
   val pool_in_process :
     (string * (string -> unit)) list -> (string list, string) result

@@ -106,6 +106,12 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `has_3d_exe`), and `Wire_stubs` is `generate` and `build_codec_archive`:
   write `Wire_3d.pack c` for `Wire_stubs.C c` (#570, #574, #575, #591, @samoht)
 
+- The check function `<Name>CheckWire<Codec>` that `Wire_3d` writes is in
+  `<Name>_Check.c` and `<Name>_Check.h`, and the C EverParse writes is left as
+  it wrote it: include `<Name>_Check.h` for `<Name>Wrapper.h`, and link
+  `<Name>_Check.c`, not `<Name>Wrapper.c`, which accepts trailing bytes
+  (#NNN, @samoht)
+
 - `Everparse.project` takes a required `~mode`, so a projection names whether
   it is for the stubs: write ``Everparse.project ~mode:`Standalone c`` for
   `Everparse.project c` (#NNN, @samoht)
