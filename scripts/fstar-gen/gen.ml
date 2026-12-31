@@ -247,6 +247,31 @@ let frame_mutants =
     };
   ]
 
+(* A loop that runs while its index is at most a bound, ended one
+   iteration early. *)
+let early : Ir.t -> Ir.t option = function
+  | While (Cmp (r, sign, Le, i, n), body) ->
+      Some (While (Cmp (r, sign, Lt, i, n), body))
+  | _ -> None
+
+(* Mutants of what a loop answers. *)
+let loop_mutants =
+  [
+    (* Tiny's loop over an index, which walks the frame before its index,
+       ended before it walks the last frame: it stays in the buffer and in
+       its arrays, and ends, so it types but for what it answers, the fold
+       of every frame. *)
+    {
+      name = "TinyIndexMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_index" ];
+      calls = false;
+      site = early;
+      refused = "Step.fst";
+    };
+  ]
+
 let emit_mutant dir m =
   let (Proved.Codec (_, codec)) =
     List.find (fun (Proved.Codec (n, _)) -> n = m.of_) Proved.all
@@ -274,4 +299,5 @@ let () =
     (fun (Proved.Codec (name, c)) ->
       emit dir name c (Wire_fstar.files ~codec:name (declared name c)))
     Proved.all;
-  List.iter (emit_mutant dir) (step_mutants @ narrow_mutants @ frame_mutants)
+  List.iter (emit_mutant dir)
+    (step_mutants @ narrow_mutants @ frame_mutants @ loop_mutants)

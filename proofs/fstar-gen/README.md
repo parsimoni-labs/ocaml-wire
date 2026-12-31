@@ -511,6 +511,10 @@ frame knows: its `OxStep` does not verify, as the load's type refuses it
 at that line. `RegionSwapMutant` is Region's OCaml `step_index_x`, the
 step the frame's walk calls, handing the visitor `tag` and `len` in each
 other's place: it type-checks and its `FramesProof` fails.
+`TinyIndexMutant` is Tiny's loop over an index ended one iteration early,
+before it walks the last frame: it reads nothing outside the buffer or its
+arrays and ends, and its `Step` does not verify, as what it answers is not
+the fold of every frame.
 
 ## Cost
 
