@@ -1153,9 +1153,9 @@ type slot = {
 (* The function [idx] of an index: [Invalid_argument] where [offs] and
    [lens] differ in length, else [loops] from [init] with [length] the
    length of [buf], and the accumulator [acc]. *)
-let index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc loops =
+let index_fn ?(requires = []) idx ~buf ~offs ~lens ~n cs ~length ~acc loops =
   let init, _, _ = cs in
-  fn idx ~attrs:[ Inline_always ]
+  fn idx ~attrs:[ Inline_always ] ~requires
     ([ (Ir.Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ] @ params cs)
     (Poly "a")
     (Let
@@ -1248,6 +1248,34 @@ let index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried =
   in
   Ir.While (icmp Lt (Var i) (iop Sub (Var n) (int Int (k - 1))), go 0 carried ps)
 
+(* What the pipelined loop keeps and how it ends: [i] from 1 to past the
+   last frame, the frame it carries in the buffer with its [l.need] bytes
+   where its test said so, and each field read ahead in the range of its
+   load. *)
+let index_requires (t : Target.t) l ~n ~i ~length_p carried : Ir.req list =
+  let one = int Int 1 in
+  let left = iop Sub (iop Add (Var n) one) (Var i) in
+  [
+    Ir.Nat (iop Sub (Var i) one);
+    Nat left;
+    Decreases (i, left);
+    Under
+      ( carried.known,
+        [
+          Var carried.base;
+          pop t Sub (Var carried.stop) (pint t l.need);
+          pop t Sub
+            (pop t Sub (Var length_p) (Var carried.base))
+            (Var carried.stop);
+        ] );
+  ]
+  @ List.filter_map
+      (fun ((_, load), x) ->
+        Option.map
+          (fun (lo, hi) -> Ir.Bounded (x, lo, hi))
+          (Ir.range (fun _ -> None) (load (var "g" Window))))
+      (List.combine l.ahead carried.fields)
+
 let index_main (t : Target.t) c l =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
@@ -1290,7 +1318,8 @@ let index_main (t : Target.t) c l =
          (List.combine (vars carried) (vars s0))
          (Mut (i, one, loops)))
   in
-  index_fn l.idx ~buf ~offs ~lens ~n cs ~length ~acc
+  let requires = index_requires t l ~n ~i ~length_p carried in
+  index_fn ~requires l.idx ~buf ~offs ~lens ~n cs ~length ~acc
     (Let
        ( length_p,
          of_int t (Var length),
@@ -1340,7 +1369,10 @@ let index_plain (t : Target.t) c =
         ]
     else one
   in
-  index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc (Mut (i, int Int 0, loops))
+  let left = iop Sub (Var n) (Var i) in
+  index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc
+    ~requires:[ Nat (Var i); Nat left; Decreases (i, left) ]
+    (Mut (i, int Int 0, loops))
 
 (* The walk of a frame, which the loop over slots calls too, then the loop
    over an index. *)
