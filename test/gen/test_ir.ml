@@ -888,6 +888,67 @@ let test_ensures () =
     ~why:"answers: ensures a range over y/"
     [ Fn (answers (fun _ _ -> [ Ensures (Int (Int, 0L), Var y) ])) ]
 
+(* [left x n] is the [n - x] it requires not to be negative. *)
+let left : Ir.item =
+  let x = Ir.var "x" (Rep Int) and n = Ir.var "n" (Rep Int) in
+  let rest : Ir.t = Op (Int, Sub, Var n, Var x) in
+  fn "left" [ (Pos, x); (Pos, n) ] ~requires:[ Nat rest ] rest
+
+(* [takes x n] calls [left] as [call x n] does, [x] and [n] in [0, 1000]. *)
+let takes call : Ir.item =
+  let x = Ir.var "x" (Rep Int) and n = Ir.var "n" (Rep Int) in
+  fn "takes"
+    [ (Pos, x); (Pos, n) ]
+    ~requires:[ Bounded (x, 0, 1000); Bounded (n, 0, 1000) ]
+    (call x n)
+
+(* [within buf off] calls [answers] on the record at [off], in [0, 10], and
+   passes [left] its end and [stop off]. *)
+let within stop : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let q = Ir.var "q" (Rep Int) and x = Ir.var "x" Err in
+  fn "within"
+    [ (Pos, buf); (Pos, off) ]
+    ~requires:[ Bounded (off, 0, 10) ]
+    (Match
+       ( Call ("answers", [ (Pos, Var buf); (Pos, Var off) ]),
+         [
+           ("Ok", [ q ], Call ("left", [ (Pos, Var q); (Pos, stop off) ]));
+           ("Error", [ x ], Int (Int, -1L));
+         ] ))
+
+(* A sum a function requires not to be negative is one its caller's test,
+   the raise of Invalid_argument it passed, or a rounding down shows so. *)
+let test_nat () =
+  let call x n : Ir.t = Call ("left", [ (Pos, x); (Pos, Var n) ]) in
+  let past x n : Ir.t = Cmp (Int, Signed, Gt, Var x, Var n) in
+  let why = "takes: the call of left may make" in
+  wf "a sum the caller's test shows not negative"
+    [ left; takes (fun x n -> If (past x n, Int (Int, -1L), call (Var x) n)) ];
+  wf "a sum no test bounds" ~why [ left; takes (fun x n -> call (Var x) n) ];
+  wf "a sum past the raise of Invalid_argument that tests it"
+    [
+      left;
+      takes (fun x n ->
+          Seq [ If (past x n, Invalid_arg "takes", Seq []); call (Var x) n ]);
+    ];
+  let w = Ir.var "w" (Rep Int) in
+  let round (n : Ir.var) k : Ir.t =
+    Op (Int, Mul, Op (Int, Div, Var n, Int (Int, 4L)), Int (Int, k))
+  in
+  wf "a sum of a value rounded down to a multiple"
+    [ left; takes (fun _ n -> Let (w, round n 4L, call (Var w) n)) ];
+  let next (off : Ir.var) : Ir.t = Op (Int, Add, Var off, Int (Int, 1L)) in
+  let to_next _ off = [ Ir.Ensures (Var off, next off) ] in
+  wf "a sum of the end a callee ensures"
+    [ Fn (answers to_next); left; within next ];
+  wf "a sum past the end a callee ensures"
+    ~why:"within: the call of left may make"
+    [ Fn (answers to_next); left; within (fun off -> Var off) ];
+  let w = Ir.var "w" (Rep Int) in
+  wf "a sum of a value scaled past it" ~why
+    [ left; takes (fun _ n -> Let (w, round n 5L, call (Var w) n)) ]
+
 (* [M.refused buf off room] walks the window of the [room] bytes at [off] of
    [buf], whose extent its requires state. *)
 let sub_refused : Ir.item =
@@ -986,6 +1047,7 @@ let suite =
         test_guarded;
       Alcotest.test_case "wf: the values a variable takes" `Quick test_values;
       Alcotest.test_case "wf: the range a function ensures" `Quick test_ensures;
+      Alcotest.test_case "wf: a sum that is not negative" `Quick test_nat;
       Alcotest.test_case "wf: a call of a function of a submodule" `Quick
         test_submodule;
     ] )
