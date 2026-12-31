@@ -197,6 +197,17 @@ let stepping (t : Target.t) ~cursor ~last ~by body =
     ( pcmp t Le (Var cursor) last,
       Seq (body @ [ Set (cursor, pop t Add (Var cursor) by) ]) )
 
+(* What a loop that moves [cursor] from [first] to [stop] keeps and how it
+   ends: the cursor between the two, and the bytes left before [stop] fewer
+   each iteration. *)
+let within_region (t : Target.t) ~cursor ~first ~stop : Ir.req list =
+  let left = pop t Sub (of_int t stop) (Var cursor) in
+  [
+    Nat (pop t Sub (Var cursor) (of_int t first));
+    Nat left;
+    Decreases (cursor, left);
+  ]
+
 (* {1 The bytes a frame needs} *)
 
 (* The bytes a frame needs before its first variable offset: the leading
@@ -611,6 +622,13 @@ let frames_short (t : Target.t) c =
   let ((init, f, invalid) as cs) = consumer c in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
   fn (c.step ^ "_frames_short") ~attrs:[ Inline_never ]
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (iop Sub (Length buf) (Var last)) (Var stride));
+        Decreases
+          (cursor, iop Add (iop Sub (Var last) (Var cursor)) (Var stride));
+      ]
     ([
        (Ir.Pos, buf);
        (Lab "stride", stride);
@@ -698,6 +716,9 @@ let frames (t : Target.t) c =
     if t.pos = Int then body else Ir.Let (stride_w, of_int t (Var stride), body)
   in
   fn name ~attrs:[ Inline_always ]
+    ~requires:
+      (within_region t ~cursor ~first:(Var off)
+         ~stop:(iop Add (Var off) (Var len)))
     ([ (Ir.Pos, buf); (Pos, off); (Pos, len); (Lab "stride", stride) ]
     @ params cs)
     (Poly "a")
@@ -746,6 +767,10 @@ let back (t : Target.t) c ~size =
   let stop = if c.fold then Ir.Var whole else iop Add start (Var whole) in
   let past n = of_int t (iop Sub stop (int Int n)) in
   fn (c.step ^ "_back") ~attrs:[ Inline_always ]
+    ~requires:
+      ((if c.fold then [] else [ Ir.Nat start ])
+      @ [ Nat (Var whole); Nat (iop Sub (Length buf) stop) ]
+      @ within_region t ~cursor ~first:start ~stop)
     (((Ir.Pos, buf) :: off) @ [ (Lab "whole", whole) ] @ params cs)
     (Poly "a")
     (Mut
