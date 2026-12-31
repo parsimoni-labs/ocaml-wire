@@ -31,20 +31,47 @@ let read (e : Ir.t) : Ir.var list =
 
 let over_params (f : Ir.fn) e = List.for_all (fun x -> index f x >= 0) (read e)
 
-let kept (f : Ir.fn) =
-  List.filter
-    (function
-      | Ir.Nat e -> not (over_params f e)
-      | Bounded (x, _, _) -> index f x < 0
-      | Under _ -> true
-      | _ -> false)
-    f.requires
-
 let kept_reads : Ir.req -> Ir.var list = function
   | Nat e -> read e
   | Under (k, es) -> k :: List.concat_map read es
   | Bounded (x, _, _) -> [ x ]
   | _ -> []
+
+(* The variables [e] assigns, in the order it first assigns them. *)
+let sets (e : Ir.t) : Ir.var list =
+  let found = ref [] in
+  let mem (x : Ir.var) = List.exists (fun (y : Ir.var) -> y.id = x.id) in
+  let rec go (e : Ir.t) =
+    (match e with
+    | Set (x, _) when not (mem x !found) -> found := x :: !found
+    | _ -> ());
+    ignore
+      (Ir.map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  List.rev !found
+
+let kept (f : Ir.fn) =
+  let set = sets f.body in
+  List.filter_map
+    (fun (r : Ir.req) ->
+      let keep =
+        match r with
+        | Nat e -> not (over_params f e)
+        | Bounded (x, _, _) -> index f x < 0
+        | Under _ -> true
+        | _ -> false
+      in
+      let reads = kept_reads r in
+      let read (x : Ir.var) =
+        List.exists (fun (y : Ir.var) -> y.id = x.id) reads
+      in
+      if keep then Some (r, List.filter read set) else None)
+    f.requires
 
 let holds reqs (v : Ir.var) =
   List.find_map
@@ -137,7 +164,13 @@ let kept_on rs (ls : Ir.var list) =
     in
     go 0 ls
   in
-  let last r =
-    List.fold_left (fun a x -> max a (index x)) (-1) (kept_reads r)
-  in
-  List.mapi (fun i v -> (v, List.filter (fun r -> last r = i) rs)) ls
+  let last (_, ws) = List.fold_left (fun a x -> max a (index x)) (-1) ws in
+  let on i r = if last r = i then Some (fst r) else None in
+  List.mapi (fun i v -> (v, List.filter_map (on i) rs)) ls
+
+let kept_by rs (vs : Ir.var list) =
+  let mem (x : Ir.var) = List.exists (fun (y : Ir.var) -> y.id = x.id) vs in
+  List.filter_map
+    (fun (r, ws) ->
+      match List.rev ws with w :: _ when mem w -> Some r | _ -> None)
+    rs

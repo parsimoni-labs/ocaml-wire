@@ -100,7 +100,7 @@ type env = {
   mutable ret : string;
   mutable measures : (Ir.var * Ir.t) list;
       (** Each loop's measure, by a variable it steps. *)
-  mutable kept : Ir.req list;
+  mutable kept : (Ir.req * Ir.var list) list;
       (** What each iteration of a loop of the function keeps. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
@@ -1031,7 +1031,7 @@ and var_ty env (v : Ir.var) =
    the code after it. *)
 and bind_state env vs st =
   let names = List.map (name env) vs in
-  Fmt.str "let %s : %s = %s in\n" (tuple names) (plain_ty env vs) (block st)
+  Fmt.str "let %s : %s = %s in\n" (tuple names) (state_ty env vs) (block st)
 
 and plain_ty env (vs : Ir.var list) =
   match List.map (var_ty env) vs with
@@ -1042,11 +1042,7 @@ and plain_ty env (vs : Ir.var list) =
    loops keep that reads one of them. *)
 and state_ty env (vs : Ir.var list) =
   let ty = plain_ty env vs in
-  match
-    List.filter
-      (fun r -> List.exists (fun x -> mem x vs) (Entry.kept_reads r))
-      env.kept
-  with
+  match Entry.kept_by env.kept vs with
   | [] -> ty
   | rs ->
       let r = fresh env "s" in
@@ -1199,13 +1195,13 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
         "let %s = (\n\
          let rec %s %s : Tot %s (decreases %s) =\n\
          if %s then (\n\
-         let %s = %s in\n\
+         let %s : %s = %s in\n\
          %s %s\n\
          ) else %s in\n\
          %s %s\n\
          ) in\n\
          %s"
-        (tuple names) loop params rty m test (tuple names) (block step) loop
+        (tuple names) loop params rty m test (tuple names) rty (block step) loop
         (String.concat " " names) (tuple names) loop (String.concat " " names)
         (now ())
   | Join _ | Jump _ -> Refusal.refuse Join_assigns

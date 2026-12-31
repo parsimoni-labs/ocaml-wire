@@ -34,17 +34,21 @@ val read : Wire_gen.Ir.t -> Wire_gen.Ir.var list
 val over_params : Wire_gen.Ir.fn -> Wire_gen.Ir.t -> bool
 (** [over_params f e] is whether [e] reads parameters of [f] alone. *)
 
-val kept : Wire_gen.Ir.fn -> Wire_gen.Ir.req list
+val kept : Wire_gen.Ir.fn -> (Wire_gen.Ir.req * Wire_gen.Ir.var list) list
 (** [kept f] is what a loop of [f] keeps: each {!Wire_gen.Ir.Nat} it requires
     that reads a variable it binds, each {!Wire_gen.Ir.Bounded} of one and each
-    {!Wire_gen.Ir.Under}. *)
-
-val kept_reads : Wire_gen.Ir.req -> Wire_gen.Ir.var list
-(** [kept_reads r] is the variables a requirement of {!kept} reads. *)
+    {!Wire_gen.Ir.Under}, with the variables it reads that [f] assigns. *)
 
 val kept_on :
-  Wire_gen.Ir.req list ->
+  (Wire_gen.Ir.req * Wire_gen.Ir.var list) list ->
   Wire_gen.Ir.var list ->
   (Wire_gen.Ir.var * Wire_gen.Ir.req list) list
-(** [kept_on rs ls] is each variable of [ls] with the requirements of [rs] that
-    read it and none of the variables after it. *)
+(** [kept_on rs ls] is each variable of [ls] with the requirements of [rs] whose
+    last assigned variable, in the order of [ls], it is. *)
+
+val kept_by :
+  (Wire_gen.Ir.req * Wire_gen.Ir.var list) list ->
+  Wire_gen.Ir.var list ->
+  Wire_gen.Ir.req list
+(** [kept_by rs vs] is the requirements of [rs] each assigned variable of which
+    is among [vs]: those a binding of [vs] alone can state. *)

@@ -319,7 +319,7 @@ let (c, i) : (P.int & P.int) = (
 let (c, i) = (
 let rec loop_1 (c:P.int) (i:P.int) : Tot (P.int & P.int) (decreases (n - i)) =
 if (P.lt i n) then (
-let (c, i) = (
+let (c, i) : (P.int & P.int) = (
 let c : P.int = (if P.ge c i then c else i) in
 let i : P.int = (P.add i 1) in
 (c, i)
@@ -488,7 +488,7 @@ let (c, i) : (N.int & N.int) = (
 let (c, i) = (
 let rec loop_1 (c:N.int) (i:N.int) : Tot (N.int & N.int) (decreases (n - i)) =
 if (N.lt i n) then (
-let (c, i) = (
+let (c, i) : (N.int & N.int) = (
 let c : N.int = (if N.ge c i then c else i) in
 let i : N.int = (N.add i 1) in
 (c, i)

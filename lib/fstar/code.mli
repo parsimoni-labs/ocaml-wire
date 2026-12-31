@@ -40,7 +40,7 @@ type env = {
   mutable buf0 : string;
   mutable ret : string;
   mutable measures : (Ir.var * Ir.t) list;
-  mutable kept : Ir.req list;
+  mutable kept : (Ir.req * Ir.var list) list;
       (** What each iteration of a loop of the function keeps. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
