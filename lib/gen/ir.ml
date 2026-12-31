@@ -1516,12 +1516,26 @@ let rounded cx (x : var) (a : t) =
       [ Var x; Op (Int, Sub, e, Var x) ]
   | _ -> []
 
+(* Whether the sum [e] reads no variable but [x]. *)
+let rec only (x : var) (e : t) =
+  match e with
+  | Var y -> y.id = x.id
+  | Int _ -> true
+  | Op (_, (Add | Sub), a, b) -> only x a && only x b
+  | _ -> false
+
 (* The sums not negative past the statement [e]: what the test of a raise
-   of Invalid_argument compares, where it did not raise. *)
-let passed (e : t) =
+   of Invalid_argument compares, where it did not raise. An arm of a match
+   that tests what it binds states it of that variable alone, which a later
+   match on the same option binds again. *)
+let rec passed (e : t) =
   match e with
   | If (c, Invalid_arg _, _) -> sums_of ~holds:false c
   | If (c, _, Invalid_arg _) -> sums_of ~holds:true c
+  | Match (Var _, arms) ->
+      List.concat_map
+        (function _, [ x ], b -> List.filter (only x) (passed b) | _ -> [])
+        arms
   | _ -> []
 
 (* The call whose [Ok] the arm [c] of a match on [a] binds [xs] to. *)
@@ -1540,6 +1554,17 @@ let arm cx answer xs go b =
       Hashtbl.replace cx.answers q.id (f, args);
       under ~sums:(ensured_sums f args q) cx [] (fun () -> go b)
   | None -> go b
+
+(* The variable [x] an arm of a match on the variable [a] binds is the one an
+   earlier match on [a] bound. *)
+let again cx (a : t) (xs : var list) =
+  match (a, xs) with
+  | Var o, [ x ] -> (
+      match Hashtbl.find_opt cx.is o.id with
+      | Some (Var y) when y.id <> x.id -> Hashtbl.replace cx.is x.id (Var y)
+      | Some _ -> ()
+      | None -> Hashtbl.replace cx.is o.id (Var x))
+  | _ -> ()
 
 (* The jump to [name] with [es], recorded with the sums known at it. *)
 let jumps_with_sums cx name es =
@@ -1631,7 +1656,11 @@ let rec check cx known e =
       go d
   | Match (a, arms) ->
       go a;
-      List.iter (fun (c, xs, b) -> arm cx (answered cx a c xs) xs go b) arms
+      List.iter
+        (fun (c, xs, b) ->
+          again cx a xs;
+          arm cx (answered cx a c xs) xs go b)
+        arms
   | Each { vars; over; body; _ } ->
       forget cx (assigned body);
       (match over with Chunks (_, n) -> go n | Pairs _ | Items _ -> ());
@@ -1857,8 +1886,8 @@ let required_sums (f : fn) =
    [Ok] it answers, over its parameters alone. *)
 let ensures cx (f : fn) lo hi =
   (match f.ret with
-  | Result (Rep _, _) -> ()
-  | _ -> fail_wf cx "ensures the range of an answer that is no Ok of an integer");
+  | Rep _ | Result (Rep _, _) -> ()
+  | _ -> fail_wf cx "ensures the range of an answer that is no integer");
   let rec go (e : t) =
     match e with
     | Var x | Length x ->

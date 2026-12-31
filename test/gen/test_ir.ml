@@ -887,9 +887,11 @@ let test_ensures () =
       adds ~bound:(-10, max) ();
       ends "answers";
     ];
-  wf "an ensures of an answer that is no Ok"
-    ~why:"answers: ensures the range of an answer that is no Ok"
+  wf "an ensures of an answer that is an integer"
     [ Fn (answers ~ret:(Rep Int) in_buf) ];
+  wf "an ensures of an answer that is no integer"
+    ~why:"answers: ensures the range of an answer that is no integer"
+    [ Fn (answers ~ret:Bool in_buf) ];
   let y = Ir.var "y" (Rep Int) in
   wf "an ensures over a variable that is not a parameter"
     ~why:"answers: ensures a range over y/"
@@ -954,7 +956,28 @@ let test_nat () =
     [ Fn (answers to_next); left; within (fun off -> Var off) ];
   let w = Ir.var "w" (Rep Int) in
   wf "a sum of a value scaled past it" ~why
-    [ left; takes (fun _ n -> Let (w, round n 5L, call (Var w) n)) ]
+    [ left; takes (fun _ n -> Let (w, round n 5L, call (Var w) n)) ];
+  (* An option tested where it is matched, then matched again. *)
+  let o = Ir.var "o" (Option (Rep Int)) in
+  let twice ~tested : Ir.item =
+    let x = Ir.var "x" (Rep Int) and y = Ir.var "y" (Rep Int) in
+    let zero : Ir.t = Int (Int, 0L) and one : Ir.t = Int (Int, 1L) in
+    let test : Ir.t =
+      if tested then
+        If (Cmp (Int, Signed, Le, Var x, zero), Invalid_arg "takes", Seq [])
+      else Seq []
+    in
+    fn "takes"
+      [ (Pos, o) ]
+      (Seq
+         [
+           Match (Var o, [ ("Some", [ x ], test); ("None", [], Seq []) ]);
+           Match (Var o, [ ("Some", [ y ], call one y); ("None", [], zero) ]);
+         ])
+  in
+  wf "a sum of an option tested in an earlier match"
+    [ left; twice ~tested:true ];
+  wf "a sum of an option no match tests" ~why [ left; twice ~tested:false ]
 
 (* [M.refused buf off room] walks the window of the [room] bytes at [off] of
    [buf], whose extent its requires state. *)

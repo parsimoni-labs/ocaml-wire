@@ -260,9 +260,9 @@ type req =
           sum is negative: each iteration of that loop keeps it, as the frame a
           loop carries lies in the buffer where its test said so. *)
   | Ensures of t * t
-      (** The integer of the [Ok] the function answers lies between the two
-          terms over its parameters, as a held record's end lies in its buffer
-          ({!ensured}). *)
+      (** The integer the function answers, or the integer of the [Ok] it
+          answers, lies between the two terms over its parameters, as a held
+          record's end lies in its buffer ({!ensured}). *)
 
 type fn = {
   name : string;
