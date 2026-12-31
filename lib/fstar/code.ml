@@ -44,7 +44,7 @@ type env = {
       (** Each loop's measure, by a variable it steps. *)
   mutable kept : (Ir.req * Ir.var list) list;
       (** What each iteration of a loop of the function keeps. *)
-  mutable spec : string option;  (** What the function's loops answer. *)
+  mutable spec : Slots.spec option;  (** What the function's loops answer. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
       (** The values a fact reads in place of their variables. *)
@@ -610,6 +610,10 @@ let rec raises env (e : Ir.t) =
 let range_stated (v : Ir.var) lo =
   match v.ty with Rep Int -> true | Rep (I64 | U64) -> lo >= 0 | _ -> false
 
+(* Whether [e] holds a loop. *)
+let rec loops (e : Ir.t) =
+  match e with While _ -> true | e -> List.exists loops (children e)
+
 let rec math env (e : Ir.t) =
   match e with
   | Var v -> (
@@ -971,8 +975,8 @@ and seq env ~tail es =
               seq env ~tail rest
           | _ -> seq env ~tail rest)
       | vs ->
-          let after = after env vs s in
-          let b = bind_state ~after env vs (state env vs s) in
+          let after = after env vs s and loops = loops s in
+          let b = bind_state ~after ~loops env vs (state env vs s) in
           b ^ seq env ~tail rest)
 
 and tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")"
@@ -985,9 +989,9 @@ and var_ty env (v : Ir.var) =
 
 (* [let (vs) = st in], each variable typed, so that a branch's facts reach
    the code after it. *)
-and bind_state ?after env vs st =
+and bind_state ?after ?loops env vs st =
   let names = List.map (name env) vs in
-  let ty = state_ty ?after env vs in
+  let ty = state_ty ?after ?loops env vs in
   Fmt.str "let %s : %s = %s in\n" (tuple names) ty (block st)
 
 and plain_ty env (vs : Ir.var list) =
@@ -997,10 +1001,10 @@ and plain_ty env (vs : Ir.var list) =
 
 (* The type of the values of [vs] a loop answers, with what the function's
    loops keep that reads one of them. *)
-and state_ty ?(after = (None, None)) env (vs : Ir.var list) =
+and state_ty ?(after = (None, None)) ?(loops = false) env (vs : Ir.var list) =
   let ty = plain_ty env vs and names = List.map (name env) vs in
   let kept = List.map (kept_text env) (Entry.kept_by env.kept vs) in
-  match Slots.kept env.spec ~names ~after kept with
+  match Slots.kept env.spec ~names ~after ~loops kept with
   | None -> ty
   | Some refined -> refined ~r:(fresh env "s") ~ty ~names:(tuple names)
 
@@ -1008,9 +1012,6 @@ and state_ty ?(after = (None, None)) env (vs : Ir.var list) =
    answer [env.spec]: the state a branch with no loop leaves, under its
    test, and that the last loop has ended. *)
 and after env vs (s : Ir.t) =
-  let rec loops (e : Ir.t) =
-    match e with While _ -> true | e -> List.exists loops (children e)
-  in
   let rec reads bound (e : Ir.t) =
     match e with
     | Var v -> List.exists (fun (b : Ir.var) -> b.id = v.id) bound
@@ -1937,7 +1938,7 @@ let print_fn ~ox sc (f : Ir.fn) =
   env.measures <- measures f;
   env.kept <- Entry.kept f;
   let spec = Slots.of_fn ~ox ~binders:(binders_of ~ox sc) sc.sfns f in
-  env.spec <- Option.map (fun (s : Slots.spec) -> s.inv) spec;
+  env.spec <- spec;
   let bs = binders env f in
   let root = root_view env f in
   let writes = writes env f in

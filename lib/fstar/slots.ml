@@ -6,7 +6,9 @@ open Wire_gen
 
 type spec = {
   before : string;
+  state : string list;
   inv : string;
+  final : string option;
   post : string;
   hidden : string option;
 }
@@ -128,6 +130,7 @@ let need (f : Ir.fn) =
   | _ -> None
 
 let frame_params = [ "buf"; "length"; "known"; "base"; "stop"; "current" ]
+let frame_known = [ "length"; "base"; "stop" ]
 
 (* That the fields [xs] read ahead are what [load] answers, each field a
    component of it: a tuple of the fields, whose types state their ranges, is
@@ -183,6 +186,8 @@ let of_short fns (f : Ir.fn) =
       Some
         {
           before = short step;
+          state = [ "acc"; "cursor" ];
+          final = None;
           inv = Fmt.str "%s buf stride last cursor acc == %s" s whole;
           post = Fmt.str "r == %s" whole;
           hidden = None;
@@ -217,6 +222,8 @@ let of_long ~binders fns (f : Ir.fn) =
       Some
         {
           before = long step ~need ~ahead ~binders:(binders frame);
+          state = [ "acc"; "cursor" ];
+          final = None;
           inv =
             Fmt.str
               "(%d <= stride ==> %s buf stride (off + len) cursor acc == %s)"
@@ -226,20 +233,177 @@ let of_long ~binders fns (f : Ir.fn) =
         }
   | None -> None
 
+(* {1 The loop over an index} *)
+
+let index_name step = step ^ "_indexed"
+
+(* The loop over an index [f] is, where it has the shape stated here: its
+   walk and, where it walks each frame with [<step>_index_frame], the fields
+   read ahead. *)
+let index_shape fns (f : Ir.fn) =
+  match chop ~suffix:"_index" f.name with
+  | Some step
+    when names f = [ "buf"; "offs"; "lens"; "init" ]
+         && takes fns (step ^ "_within")
+              [ "buf"; "length"; "off"; "len"; "init" ] -> (
+      if not (Hashtbl.mem fns (step ^ "_index_frame")) then Some (step, None)
+      else
+        match ahead fns step with
+        | Some ahead when takes fns (f.name ^ "_known") frame_known ->
+            Some (step, Some ahead)
+        | _ -> None)
+  | _ -> None
+
+let count = "(P.array_length offs)"
+
+(* The frame [i] of the index as its loop walks it: the walk of its window,
+   or the walk of a frame given whether its loop knows it and the fields
+   read ahead. *)
+let walked step = function
+  | None ->
+      Fmt.str
+        "(%s_within buf (P.length buf) (P.unsafe_get offs i) (P.unsafe_get \
+         lens i) acc)"
+        step
+  | Some ahead ->
+      let loads =
+        String.concat ""
+          (List.map (fun (_, g) -> Fmt.str " (%s buf known base)" g) ahead)
+      in
+      Fmt.str
+        "(let base = P.unsafe_get offs i in\n\
+        \             let stop = P.unsafe_get lens i in\n\
+        \             let known = %s_index_known (P.length buf) base stop in\n\
+        \             %s_index_frame buf (P.length buf) known base stop acc%s)"
+        step step loads
+
+(* The frame [i] as the lemma of a step of the fold names it: the parameters
+   it adds, what it requires of them and the walk of the frame. *)
+let stepped step ~ahead ~binders =
+  match ahead with
+  | None ->
+      ( "",
+        "True",
+        Fmt.str
+          "%s_within buf (P.length buf) (P.unsafe_get offs i) (P.unsafe_get \
+           lens i) acc"
+          step )
+  | Some ahead ->
+      let binder x =
+        List.find (String.starts_with ~prefix:("(" ^ x ^ ":")) binders
+      in
+      let xs = List.map fst ahead in
+      ( String.concat ""
+          (List.map
+             (fun x -> " " ^ binder x)
+             ("known" :: "base" :: "stop" :: xs)),
+        String.concat " /\\ "
+          ([
+             "base == P.unsafe_get offs i";
+             "stop == P.unsafe_get lens i";
+             Fmt.str "known == %s_index_known (P.length buf) base stop" step;
+           ]
+          @ List.map (fun (x, g) -> Fmt.str "%s == %s buf known base" x g) ahead
+          ),
+        Fmt.str "%s_index_frame buf (P.length buf) known base stop acc%s" step
+          (String.concat "" (List.map (fun x -> " " ^ x) xs)) )
+
+(* The walk folded over the frames of the index from [i], the [n] frames
+   both arrays hold. *)
+let indexed step ~ahead ~binders =
+  let s = index_name step in
+  let params, premise, call = stepped step ~ahead ~binders in
+  Fmt.str
+    "let rec %s (buf:P.buf) (offs lens:P.array) (n i:int) (acc:S.t)\n\
+    \  : Tot S.t (decreases ((if 0 <= i && i < n then n - i else 0) <: nat)) =\n\
+    \  if 0 <= i && i < n && n <= P.array_length offs && n <= P.array_length \
+     lens\n\
+    \  then %s buf offs lens n (i + 1)\n\
+    \    %s\n\
+    \  else acc\n\n\
+     #push-options \"--fuel 1 --ifuel 1\"\n\
+     let %s_step (buf:P.buf) (offs lens:P.array)\n\
+    \    (n:int{n <= P.array_length offs /\\ n <= P.array_length lens}) \
+     (i:int{0 <= i /\\ i < n}) (acc:S.t)%s\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s buf offs lens n i acc ==\n\
+    \                   %s buf offs lens n (i + 1) (%s))\n\
+    \          [SMTPat (%s buf offs lens n i acc); SMTPat (%s)]\n\
+    \  = ()\n\n\
+     let %s_end (buf:P.buf) (offs lens:P.array) (n i:int) (acc:S.t)\n\
+    \  : Lemma (requires ~(0 <= i /\\ i < n /\\ n <= P.array_length offs /\\ n \
+     <= P.array_length lens))\n\
+    \          (ensures %s buf offs lens n i acc == acc)\n\
+    \          [SMTPat (%s buf offs lens n i acc)]\n\
+    \  = ()\n\
+     #pop-options\n\n"
+    s s (walked step ahead) s params premise s s call s call s s s
+
+(* What the loop over an index keeps and answers. Where it walks each frame
+   with [<step>_index_frame], it carries the frame before [i] from one
+   iteration to the next, with whether it knows it and its fields read
+   ahead. *)
+let of_index ~binders fns (f : Ir.fn) =
+  match index_shape fns f with
+  | None -> None
+  | Some (step, ahead) ->
+      let s = index_name step in
+      let whole = Fmt.str "%s buf offs lens %s 0 init" s count in
+      let inv, binders, hidden =
+        match ahead with
+        | None ->
+            ( Fmt.str "%s buf offs lens %s i acc == %s" s count whole,
+              [],
+              step ^ "_within" )
+        | Some ahead ->
+            let carried =
+              [
+                "base_c == P.unsafe_get offs (i - 1)";
+                "stop_c == P.unsafe_get lens (i - 1)";
+                Fmt.str "known_c == %s_index_known (P.length buf) base_c stop_c"
+                  step;
+              ]
+              @ List.map
+                  (fun (x, g) -> Fmt.str "%s_c == %s buf known_c base_c" x g)
+                  ahead
+            in
+            ( Fmt.str
+                "%s buf offs lens %s (i - 1) acc == %s /\\ (i <= %s ==> (%s))" s
+                count whole count
+                (String.concat " /\\ " carried),
+              binders (Hashtbl.find fns (step ^ "_index_frame")),
+              step ^ "_index_frame" )
+      in
+      Some
+        {
+          before = indexed step ~ahead ~binders;
+          state = [ "acc"; "i" ];
+          inv;
+          final = Some ("acc == " ^ whole);
+          post = "r == " ^ whole;
+          hidden = Some hidden;
+        }
+
 let of_fn ~ox ~binders fns (f : Ir.fn) =
   if ox then None
   else
     match of_short fns f with
     | Some s -> Some s
-    | None -> of_long ~binders fns f
+    | None -> (
+        match of_long ~binders fns f with
+        | Some s -> Some s
+        | None -> of_index ~binders fns f)
 
-let proved fns f = Option.is_some (shape fns f)
+let proved fns f =
+  Option.is_some (shape fns f) || Option.is_some (index_shape fns f)
 
 (* [inv] where it is of a state that holds [acc] and [cursor]. *)
-let kept spec ~names ~after kept =
+let kept spec ~names ~after ~loops kept =
   let inv =
     match spec with
-    | Some inv when List.mem "acc" names && List.mem "cursor" names -> [ inv ]
+    | Some s when List.for_all (fun x -> List.mem x names) s.state -> [ s.inv ]
+    | Some { final = Some final; _ } when loops && names = [ "acc" ] ->
+        [ final ]
     | _ -> []
   in
   let before, ended = if inv = [] then (None, None) else after in
@@ -263,7 +427,7 @@ let kept spec ~names ~after kept =
 let loop spec ~names ~test ~params ~rty =
   match spec with
   | None -> (params, "", rty)
-  | Some inv ->
+  | Some { inv; _ } ->
       ( Fmt.str "%s (_:squash (%s))" params inv,
         " ()",
         Fmt.str "(r:%s{let %s = r in %s /\\ not %s})" rty names inv test )
@@ -309,18 +473,23 @@ let answer spec ~pre ret =
 
 (* {1 The theorem} *)
 
-let spec_text ~codec ~step =
+let spec_text ~codec ~step ~framed =
   Fmt.str
     {|module S = %s.Visitor
 module SP = %s.StepProof
-module FP = %s.FramesProof
-
+%s
 (* The walk of the [len] bytes at [off], which %s.StepProof proves is what
    the parser 3d.exe writes answers on them, handed to the visitor. *)
 let frame (buf:P.buf) (acc:S.t) (off len:P.int) : S.t =
   %s_within buf (P.length buf) off len acc
 
-(* [frame] folded over the slots of [stride] bytes from [cursor] that end
+|}
+    codec codec
+    (if framed then Fmt.str "module FP = %s.FramesProof\n" codec else "")
+    codec step
+
+let stride_fold =
+  {|(* [frame] folded over the slots of [stride] bytes from [cursor] that end
    by [stop], in order. *)
 let rec slots (buf:P.buf) (stride:pos) (stop cursor:int) (acc:S.t)
   : Tot S.t (decreases ((if cursor + stride <= stop then stop - cursor else 0) <: nat)) =
@@ -329,7 +498,69 @@ let rec slots (buf:P.buf) (stride:pos) (stop cursor:int) (acc:S.t)
   else acc
 
 |}
-    codec codec codec codec step
+
+let index_fold =
+  {|(* [frame] folded over the frames of the index from [i], in order: frame
+   [k] is the [lens.(k)] bytes at [offs.(k)]. *)
+let rec frames (buf:P.buf) (offs lens:P.array) (i:int) (acc:S.t)
+  : Tot S.t (decreases ((if 0 <= i && i < P.array_length offs then P.array_length offs - i else 0) <: nat)) =
+  if 0 <= i && i < P.array_length offs && P.array_length offs <= P.array_length lens
+  then frames buf offs lens (i + 1) (frame buf acc (P.unsafe_get offs i) (P.unsafe_get lens i))
+  else acc
+
+|}
+
+(* That the fold stated beside the loop over an index is [frames]: the walk
+   of a frame is the walk of its window ([frame_is_within]). *)
+let index_lemma step ~ahead =
+  let s = index_name step in
+  let walk =
+    match ahead with
+    | None -> ""
+    | Some ahead ->
+        let loads =
+          String.concat ""
+            (List.map (fun (_, g) -> Fmt.str " (%s buf known base)" g) ahead)
+        in
+        Fmt.str
+          {|      let base = P.unsafe_get offs i in
+      let stop = P.unsafe_get lens i in
+      let known = %s_index_known (P.length buf) base stop in
+      FP.frame_is_within buf (P.length buf) known base stop acc%s;
+|}
+          step loads
+  in
+  Fmt.str
+    {|let rec frames_is (buf:P.buf) (offs lens:P.array) (i:int) (acc:S.t)
+  : Lemma (ensures %s buf offs lens (P.array_length offs) i acc == frames buf offs lens i acc)
+          (decreases ((if 0 <= i && i < P.array_length offs then P.array_length offs - i else 0) <: nat))
+  = if 0 <= i && i < P.array_length offs && P.array_length offs <= P.array_length lens then begin
+%s      let next = frame buf acc (P.unsafe_get offs i) (P.unsafe_get lens i) in
+      frames_is buf offs lens (i + 1) next;
+      assert (%s buf offs lens (P.array_length offs) i acc ==
+              %s buf offs lens (P.array_length offs) (i + 1) next);
+      assert (frames buf offs lens i acc == frames buf offs lens (i + 1) next)
+    end
+    else begin
+      assert (%s buf offs lens (P.array_length offs) i acc == acc);
+      assert (frames buf offs lens i acc == acc)
+    end
+
+|}
+    s walk s s s
+
+let index_theorem step ~ahead =
+  Fmt.str
+    "%s#push-options \"--fuel 2 --ifuel 1\"\n\
+     %s#pop-options\n\n\
+     (* The loop over an index answers the parse of each frame in order, \
+     folded. *)\n\
+     let %s_index_is_3d (buf:P.buf) (offs lens:P.array) (init:S.t)\n\
+    \  : Lemma (requires %s_index_pre buf offs lens init)\n\
+    \          (ensures %s_index buf offs lens init == frames buf offs lens 0 \
+     init)\n\
+    \  = frames_is buf offs lens 0 init\n"
+    index_fold (index_lemma step ~ahead) step step step
 
 let long_lemma step ~need ~ahead =
   let sl = long_name step and loads = loads ahead in
@@ -378,7 +609,7 @@ let short_lemma step =
 |}
     ss step ss ss ss
 
-let theorem ~codec fns =
+let stride_theorem fns =
   match
     List.filter_map (shape fns) (List.of_seq (Hashtbl.to_seq_values fns))
   with
@@ -392,7 +623,8 @@ let theorem ~codec fns =
             \    else slots_long_is buf stride (off + len) off init"
             need
       in
-      Fmt.kstr Option.some
+      Fmt.kstr
+        (fun text -> Some (step, text))
         "%s#push-options \"--fuel 2 --ifuel 1\"\n\
          %s%s#pop-options\n\n\
          (* The loop over slots answers the parse of each slot in order, \
@@ -402,8 +634,34 @@ let theorem ~codec fns =
         \          (ensures %s_frames buf off len stride init ==\n\
         \                   slots buf stride (off + len) off init)\n\
         \  = %s\n"
-        (spec_text ~codec ~step)
+        stride_fold
         (long_lemma step ~need ~ahead)
         (if need = 0 then "" else short_lemma step)
         step step step proof
   | _ -> None
+
+let theorem ~codec fns =
+  let index =
+    match
+      List.filter_map (index_shape fns)
+        (List.of_seq (Hashtbl.to_seq_values fns))
+    with
+    | [ (step, ahead) ] -> Some (step, ahead)
+    | _ -> None
+  in
+  let slots = stride_theorem fns in
+  let step =
+    match (slots, index) with
+    | Some (step, _), _ | None, Some (step, _) -> Some step
+    | None, None -> None
+  in
+  Option.map
+    (fun step ->
+      let framed = Hashtbl.mem fns (step ^ "_index_frame") in
+      String.concat "\n"
+        (spec_text ~codec ~step ~framed
+         :: Option.to_list (Option.map snd slots)
+        @ Option.to_list
+            (Option.map (fun (step, ahead) -> index_theorem step ~ahead) index)
+        ))
+    step

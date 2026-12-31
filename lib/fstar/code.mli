@@ -42,7 +42,7 @@ type env = {
   mutable measures : (Ir.var * Ir.t) list;
   mutable kept : (Ir.req * Ir.var list) list;
       (** What each iteration of a loop of the function keeps. *)
-  mutable spec : string option;  (** What the function's loops answer. *)
+  mutable spec : Slots.spec option;  (** What the function's loops answer. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
   mutable sub : string option;

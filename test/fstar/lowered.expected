@@ -19,7 +19,7 @@ Tiny OCaml
   fold_step_frames_short: printed
   fold_step_frames: printed, Fold
   fold_step_index_known: printed
-  fold_step_index: printed
+  fold_step_index: printed, Fold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
@@ -83,7 +83,7 @@ Ethernet OCaml
   fold_step_frames_short: printed
   fold_step_frames: printed, Fold
   fold_step_index_known: printed
-  fold_step_index: printed
+  fold_step_index: printed, Fold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
@@ -159,7 +159,7 @@ Gate OCaml
   fold_step_frames_short: printed
   fold_step_frames: printed, Fold
   fold_step_index_known: printed
-  fold_step_index: printed
+  fold_step_index: printed, Fold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
   window_ok: printed, CheckProof
@@ -247,7 +247,7 @@ Region OCaml
   fold_step_frames_short: printed
   fold_step_frames: printed, Fold
   fold_step_index_known: printed
-  fold_step_index: printed
+  fold_step_index: printed, Fold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
   window_ok: printed, CheckProof
@@ -323,7 +323,7 @@ Folded OCaml
   fold_step_frames_short: printed
   fold_step_frames: printed, Fold
   fold_step_index_known: printed
-  fold_step_index: printed
+  fold_step_index: printed, Fold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold

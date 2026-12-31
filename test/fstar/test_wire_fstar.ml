@@ -1156,7 +1156,7 @@ let test_casetype () =
    selects each case by the bit pattern of its label, as 3D's switch does.
    The loop over an index carries the tag as an [int64], a 64-bit pattern,
    of which no range from below 0 is stated. *)
-let test_signed_casetype () =
+let signed_codec =
   let typ =
     Wire.casetype "Sig" Wire.int8
       [
@@ -1168,16 +1168,41 @@ let test_signed_casetype () =
           ~project:(function `B v -> Some v | _ -> None);
       ]
   in
-  let c =
-    Wire.Codec.make "Sig" Fun.id Wire.Codec.[ Wire.Field.make "v" typ $ Fun.id ]
-  in
-  let fs = codec_files "Sig" c [ "v.case_m1"; "v.case_m2" ] in
+  Wire.Codec.make "Sig" Fun.id Wire.Codec.[ Wire.Field.make "v" typ $ Fun.id ]
+
+let test_signed_casetype () =
+  let fs = codec_files "Sig" signed_codec [ "v.case_m1"; "v.case_m2" ] in
   has ~what:"Sig.Flat.fsti" (file "Sig.Flat.fsti" fs)
     [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ];
   let step = file "Sig.Step.fst" fs in
   has ~what:"Sig.Step.fst" step [ "(f1_anon_c:P.int64{True})" ];
   if contains ~sub:"(-128) <= f1_anon_c" step then
     Alcotest.failf "Sig.Step.fst states a signed range of a pattern:\n%s" step
+
+(* The loop over an index is typed against the walk folded over its frames,
+   which its loop keeps of the frames left, the frame it carries the one
+   before [i]; the theorem states that fold as the walk of each window. *)
+let test_index_loop () =
+  let fs = codec_files "Sig" signed_codec [ "v.case_m1"; "v.case_m2" ] in
+  let step = file "Sig.Step.fst" fs in
+  has ~what:"Sig.Step.fst" step
+    [
+      "let rec fold_step_indexed (buf:P.buf) (offs lens:P.array) (n i:int) \
+       (acc:S.t)";
+      "(ensures fun r -> r == fold_step_indexed buf offs lens (P.array_length \
+       offs) 0 init)";
+      "fold_step_indexed buf offs lens (P.array_length offs) (i - 1) acc == \
+       fold_step_indexed buf offs lens (P.array_length offs) 0 init /\\ (i <= \
+       (P.array_length offs) ==> (base_c == P.unsafe_get offs (i - 1)";
+      "loop_1 acc base_c stop_c known_c f1_anon_c i ()";
+    ];
+  has ~what:"Sig.Fold.fst" (file "Sig.Fold.fst" fs)
+    [
+      "FP.frame_is_within buf (P.length buf) known base stop acc \
+       (fold_step_index_ahead buf known base);";
+      "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \
+       init)";
+    ]
 
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)
@@ -1420,6 +1445,7 @@ let suite =
       Alcotest.test_case "tail reaches" `Quick test_tail_reaches;
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
+      Alcotest.test_case "loop over an index" `Quick test_index_loop;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;

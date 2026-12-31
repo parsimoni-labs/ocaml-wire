@@ -171,11 +171,28 @@ ends with none left. `M.NarrowStep` types the same loops against the same
 folds on an `int` of 31 and 32 bits; the theorem of `M.Fold` is of 63
 bits. The queries of the frame loops leave out the body of
 `fold_step_index_frame` (`--using_facts_from`), which they do not read.
-The theorem is of a visitor whose `invalid` returns. A fold with no
+
+The loop over an index answers the walk of each of its frames, folded in
+order (`fold_step_index_is_3d` in `M.Fold`, for the OCaml module on an
+`int` of 63 bits): `frames buf offs lens 0 init`, the walk
+`fold_step_within` of the `lens.(i)` bytes at `offs.(i)` for each `i` from
+the first frame to the last. `M.Step` states the fold beside the loop,
+`fold_step_indexed`, of the walk the loop calls: `fold_step_within`, or
+`fold_step_index_frame` of the frame, of whether `fold_step_index_known`
+knows it and of the fields `fold_step_index_ahead` reads ahead for it. The
+loop keeps the fold of the frames left equal to the fold of all of them;
+where it carries a frame from one iteration to the next, it keeps that
+the frame it carries is the one before its index, as its offset, its
+length, whether it is known and each field read ahead. `M.Fold` then
+replaces the walk of a frame by the walk of its window
+(`frame_is_within`). `M.NarrowStep` types the loop against the same fold
+on an `int` of 31 and 32 bits.
+
+The two theorems are of a visitor whose `invalid` returns. A fold with no
 `~invalid` passes a closure that raises, which leaves the loop at its
 first call: that exit has no model yet, so nothing is proved of `fold`
-and `iter` themselves. The loops over an index and over records back to
-back, and the OxCaml loops, have no such theorem yet.
+and `iter` themselves. The loop over records back to back and the OxCaml
+loops have no such theorem yet.
 
 The loop over records of variable size, `fold_step_seq`, and `fold` and
 `iter` are not rendered yet: F* has no model here of a reference a callee
@@ -205,7 +222,7 @@ those it reads, which `prove.sh` checks in that order:
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
 | `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
-| `M.Fold.fst` | `fold_step_frames_is_3d`, that the loop over slots answers the walk of each slot, folded in order; `window_error`, `slot_error` and `frame_error`, the errors of a window, a slot and a frame a fold refuses, which call `validate` on any bytes and so are checked after `M.CheckProof` |
+| `M.Fold.fst` | `fold_step_frames_is_3d` and `fold_step_index_is_3d`, that the loop over slots and the loop over an index answer the walk of each slot, or frame, folded in order; `window_error`, `slot_error` and `frame_error`, the errors of a window, a slot and a frame a fold refuses, which call `validate` on any bytes and so are checked after `M.CheckProof` |
 | `M.Ox...` | the same of the OxCaml module |
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
@@ -401,7 +418,8 @@ allocates nothing.
 | the accessors of a view | all | all | open | open | | | all | all | open | | open | | open | open |
 | the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
 | `fold_step_frames`, `fold_step_frames_short`: the loops over slots | all | all | 63 | open | | open | all | all | open | | | 63 | open | open |
-| `fold_step_back`, `fold_step_index`: the loops over records of a constant size and over an index | all | all | open | open | | open | all | all | open | | | open | open | open |
+| `fold_step_index`: the loop over an index | all | all | 63 | open | | open | all | all | open | | | 63 | open | open |
+| `fold_step_back`: the loop over records of a constant size | all | all | open | open | | open | all | all | open | | | open | open | open |
 | `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
 | `window_ok`: whether a fold accepts a window | all | all | 63 | open | | | all | all | open | | | | open | open |
@@ -447,8 +465,8 @@ no `int`, float or `bool` holds. A member of the module whose code F* has
 no model of (a string, a slice, a closure but the visitor, checked
 arithmetic, a `Join` that assigns a mutable local) is refused alone, with
 the reason `test/fstar/lowered.expected` lists.
-Of the loops, only the one over slots has a theorem of
-what it answers (above). Outside the rendering stay
+Of the loops, those over slots and over an index have a
+theorem of what they answer (above). Outside the rendering stay
 the views, the record module, and the Rust Wire_rust writes, which has a
 walk of its own and stays under `make fuzz-rust`.
 
