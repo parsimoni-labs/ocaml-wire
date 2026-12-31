@@ -245,7 +245,8 @@ type req =
           its function requires to be it. *)
   | Bounded of var * int * int
       (** The integer lies in that range, as a field's value lies in what its
-          width holds ({!range}). *)
+          width holds ({!range}): a parameter, or a variable a loop of the
+          function assigns, which each iteration of that loop keeps there. *)
   | Decreases of var * t
       (** The loop that steps the variable lowers the measure, at least [0],
           each iteration: a {!constructor-While} whose body sets it, or a
@@ -254,6 +255,10 @@ type req =
       (** The sum is not negative. Over parameters, its caller establishes it,
           as [stride - 1] of a stride; where it reads a variable a loop of the
           function assigns, each iteration of that loop keeps it. *)
+  | Under of var * t list
+      (** Where the variable, a [bool] a loop of the function assigns, holds, no
+          sum is negative: each iteration of that loop keeps it, as the frame a
+          loop carries lies in the buffer where its test said so. *)
   | Ensures of t * t
       (** The integer of the [Ok] the function answers lies between the two
           terms over its parameters, as a held record's end lies in its buffer

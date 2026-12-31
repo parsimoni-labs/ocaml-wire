@@ -647,8 +647,15 @@ let test_bounds () =
   wf "an empty range" ~why:"bounded by an empty range"
     [ adds ~bound:(10, 0) () ];
   let x = Ir.var "x" (Rep Int) in
-  wf "a bound on no parameter" ~why:"which is not a parameter"
+  wf "a bound on a variable it does not bind" ~why:"which it does not bind"
     [ fn "f" [] ~requires:[ Bounded (x, 0, 1) ] (Int (Int, 0L)) ];
+  let k = Ir.var "k" Bool in
+  wf "what a loop keeps of the variables it assigns"
+    [
+      fn "f" []
+        ~requires:[ Bounded (x, 0, 1); Under (k, [ Var x ]) ]
+        (Mut (x, Int (Int, 0L), Mut (k, Bool true, Var x)));
+    ];
   (* A [U64] read as an [int] in a sum, the difference a test bounds. *)
   let wide bound =
     let x = Ir.var "x" (Rep U64) and y = Ir.var "y" (Rep Int) in

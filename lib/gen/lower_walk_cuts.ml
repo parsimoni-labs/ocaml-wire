@@ -1093,7 +1093,7 @@ let key ~formals ~ret ~requires body =
               List.find_index (fun (_, (v : Ir.var)) -> v.id = x.id) formals
             in
             Some (Reach (List.map index xs, k))
-        | Is _ | Bounded _ | Decreases _ | Ensures _ | Nat _ -> None)
+        | Is _ | Bounded _ | Decreases _ | Ensures _ | Nat _ | Under _ -> None)
       requires )
 
 (* The cut [name] called again where its parameters [formals] take the

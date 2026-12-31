@@ -154,6 +154,7 @@ type req =
   | Bounded of var * int * int
   | Decreases of var * t
   | Nat of t
+  | Under of var * t list
   | Ensures of t * t
 
 type fn = {
@@ -978,7 +979,7 @@ let ensured env (f : fn) args =
           | Some (l, _), Some (_, h) -> meet r (Some (l, h))
           | _ -> r)
       | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
-        ->
+      | Under _ ->
           r)
     None f.requires
 
@@ -995,7 +996,7 @@ let ensured_sums (f : fn) args (q : var) =
             Op (Int, Sub, subst arg hi, Var q);
           ]
       | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
-        ->
+      | Under _ ->
           [])
     f.requires
 
@@ -1381,7 +1382,8 @@ let meets cx known name args =
           | Nat e when over_params callee e ->
               if not (natural cx (subst arg e)) then
                 fail_wf cx "the call of %s may make %a negative" name pp e
-          | Nat _ -> ()
+          | Nat _ | Under _ -> ()
+          | Bounded (p, _, _) when not (over_params callee (Var p)) -> ()
           | Is (p, e) -> (
               let e = subst arg e in
               match arg p with
@@ -1802,6 +1804,7 @@ let bounded_params cx (f : fn) =
       (function
         | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> [ x.id ]
         | Nat e -> read e
+        | Under _ -> []
         | Holds _ | Reaches _ | Decreases _ | Ensures _ -> [])
       f.requires
   in
@@ -1825,9 +1828,11 @@ let required_facts cx (f : fn) =
     (function
       | Bounded (x, lo, hi) ->
           if lo > hi then fail_wf cx "%a bounded by an empty range" pp_var x;
-          [ (x.id, (lo, hi)) ]
+          if Hashtbl.mem cx.params x.id then [ (x.id, (lo, hi)) ] else []
       | Spans (_, n) -> [ (n.id, (0, max_length)) ]
-      | Holds _ | Reaches _ | Is _ | Decreases _ | Ensures _ | Nat _ -> [])
+      | Holds _ | Reaches _ | Is _ | Decreases _ | Ensures _ | Nat _ | Under _
+        ->
+          [])
     f.requires
 
 (* The sums [f] knows are not negative: the extent of a window less each
@@ -1875,15 +1880,17 @@ let ensures cx (f : fn) lo hi =
 let stated cx (f : fn) = function
   | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
       fail_wf cx "decreases %a, which it does not bind" pp_var x
-  | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
-      fail_wf cx "bounds %a, which is not a parameter" pp_var x
+  | Bounded (x, _, _) when not (Hashtbl.mem cx.bound x.id) ->
+      fail_wf cx "bounds %a, which it does not bind" pp_var x
   | Ensures (lo, hi) -> ensures cx f lo hi
   | Reaches (w, _, _) when Option.is_none (extent_of f w) ->
       fail_wf cx "requires %a holds a position, but no extent of it" pp_var w
   | Reaches (_, xs, _)
     when not (List.for_all (fun (x : var) -> Hashtbl.mem cx.params x.id) xs) ->
       fail_wf cx "requires a window holds a position of no parameter"
-  | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _ -> ()
+  | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
+  | Under _ ->
+      ()
 
 let check_fn cx (path, (f : fn)) =
   cx.fn <- path ^ f.name;
@@ -1920,7 +1927,7 @@ let check_fn cx (path, (f : fn)) =
         | Is (x, e) ->
             Hashtbl.replace cx.is x.id e;
             k
-        | Reaches _ | Bounded _ | Decreases _ | Ensures _ | Nat _ -> k)
+        | Reaches _ | Bounded _ | Decreases _ | Ensures _ | Nat _ | Under _ -> k)
       Imap.empty f.requires
   in
   Hashtbl.reset cx.assigned;

@@ -323,6 +323,7 @@ let narrow_fn ~cmp (f : Ir.fn) =
     | Is (x, e) -> Is (x, narrow ~cmp e)
     | Decreases (x, e) -> Decreases (x, narrow ~cmp e)
     | Nat e -> Nat (narrow ~cmp e)
+    | Under (k, es) -> Under (k, List.map (narrow ~cmp) es)
     | Ensures (lo, hi) -> Ensures (narrow ~cmp lo, narrow ~cmp hi)
     | r -> r
   in
