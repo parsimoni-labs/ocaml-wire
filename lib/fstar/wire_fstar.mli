@@ -1,5 +1,9 @@
 (** The F* proof that a generated module is the codec's 3D parser, in bounds and
-    total. *)
+    total.
+
+    [proofs/fstar-gen/README.md] states the theorem and
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/proofs/fstar-gen/README.md#what-is-trusted}what
+     the proof trusts}. *)
 
 val files : ?codec:string -> Wire_gen.t -> (string * string) list
 (** [files ~codec m] is each F* file of the proof of [m]'s first fold for the
