@@ -1012,7 +1012,8 @@ and state_ty ?(after = (None, None)) ?(loops = false) env (vs : Ir.var list) =
 
 (* What holds of the state after the statement [s] of a function whose loops
    answer [env.spec]: the state a branch with no loop leaves, under its
-   test, and that the last loop has ended. *)
+   test, and that the last loop has ended, the last of either branch where
+   both end with one. *)
 and after env vs (s : Ir.t) =
   let rec reads bound (e : Ir.t) =
     match e with
@@ -1025,6 +1026,13 @@ and after env vs (s : Ir.t) =
         Some (term env ~tail:false test)
     | Let (v, _, b) | Mut (v, _, b) -> ended (v :: bound) b
     | Seq (_ :: _ as l) -> ended bound (List.nth l (List.length l - 1))
+    | If (c, a, b) when not (reads bound c) -> (
+        match (ended bound a, ended bound b) with
+        | Some a, Some b ->
+            Fmt.kstr
+              (fun s -> Some s)
+              "(if %s then %s else %s)" (term env ~tail:false c) a b
+        | _ -> None)
     | _ -> None
   in
   match (env.spec, s) with

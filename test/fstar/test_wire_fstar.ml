@@ -1209,8 +1209,21 @@ let test_index_loop () =
       "known_c == fold_step_index_known (P.int64_of_int (P.length buf)) base_c \
        stop_c";
     ];
+  has ~what:"Sig.OxStep.fst" (file "Sig.OxStep.fst" fs)
+    [
+      "(p:int{p == cursor}) (acc:S.t)\n  : Lemma (fold_step_slots_short buf";
+      "fold_step_index_frame buf (P.length buf) true cursor (P.int64_of_int \
+       stride) acc";
+      "(stride < 3 ==> fold_step_slots_short buf stride (off + len - stride) \
+       cursor acc == fold_step_slots_short buf stride (off + len - stride) off \
+       init)";
+      "/\\ not (if (P.lt stride 3) then (P.int64_le cursor last) else \
+       (P.int64_le cursor last))";
+    ];
   has ~what:"Sig.OxFold.fst" (file "Sig.OxFold.fst" fs)
     [
+      "assert (P.offset (P.int64_of_int stride) == stride);";
+      "(ensures fold_step_frames buf off len stride init ==";
       "module FP = Sig.OxFramesProof";
       "assert (P.offset base == P.unsafe_get offs i);";
       "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \

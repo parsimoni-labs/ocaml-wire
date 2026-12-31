@@ -33,8 +33,11 @@ let long_name step = step ^ "_slots"
 
 (* The walk [step] folded over the slots of [stride] bytes from [cursor] to
    [last], the start of the last one. *)
-let short step =
+let short ~ox step =
   let s = short_name step in
+  let binder, p =
+    if ox then (" (p:int{p == cursor})", "p") else ("", "cursor")
+  in
   Fmt.str
     "let rec %s (buf:P.buf) (stride:P.int) (last cursor:int) (acc:S.t)\n\
     \  : Tot S.t (decreases ((if stride >= 1 && cursor <= last then last - \
@@ -45,10 +48,10 @@ let short step =
     \  else acc\n\n\
      #push-options \"--fuel 1 --ifuel 1\"\n\
      let %s_step (buf:P.buf) (stride:P.int{1 <= stride}) (last:int)\n\
-    \    (cursor:P.int{cursor <= last /\\ P.fits (cursor + stride)}) (acc:S.t)\n\
-    \  : Lemma (%s buf stride last cursor acc ==\n\
+    \    (cursor:P.int{cursor <= last /\\ P.fits (cursor + stride)})%s (acc:S.t)\n\
+    \  : Lemma (%s buf stride last %s acc ==\n\
     \           %s buf stride last (cursor + stride) (%s buf cursor stride acc))\n\
-    \          [SMTPat (%s buf stride last cursor acc); SMTPat (%s buf cursor \
+    \          [SMTPat (%s buf stride last %s acc); SMTPat (%s buf cursor \
      stride acc)]\n\
     \  = ()\n\n\
      let %s_end (buf:P.buf) (stride:P.int) (last cursor:int) (acc:S.t)\n\
@@ -58,7 +61,10 @@ let short step =
     \          [SMTPat (%s buf stride last cursor acc)]\n\
     \  = ()\n\
      #pop-options\n\n"
-    s s step s s s step s step s s s
+    s s step s binder s p s step s p step s s s
+
+(* The stride as the walk of a frame takes it: an [int64_u] on OxCaml. *)
+let stride ~ox = if ox then "(P.int64_of_int stride)" else "stride"
 
 (* The fields read ahead for the frame at [cursor], each by its load. *)
 let loads ahead =
@@ -67,8 +73,9 @@ let loads ahead =
 
 (* The walk of a frame of [stride] bytes, at least [need], folded over the
    slots from [cursor] that end by [stop]. *)
-let long step ~need ~ahead ~binders =
+let long ~ox step ~need ~ahead ~binders =
   let s = long_name step and frame = step ^ "_index_frame" in
+  let stride = stride ~ox in
   let loads = loads ahead and need = max 1 need in
   let xs = String.concat "" (List.map (fun (x, _) -> " " ^ x) ahead) in
   let typed =
@@ -94,7 +101,7 @@ let long step ~need ~ahead ~binders =
     \  if stride >= %d && 0 <= cursor && cursor + stride <= stop && stop <= \
      P.length buf\n\
     \  then %s buf stride stop (cursor + stride) (%s buf (P.length buf) true \
-     cursor stride acc%s)\n\
+     cursor %s acc%s)\n\
     \  else acc\n\n\
      #push-options \"--fuel 1 --ifuel 1\"\n\
      let %s_step (buf:P.buf) (stride:P.int{%d <= stride}) (stop:int{stop <= \
@@ -104,9 +111,9 @@ let long step ~need ~ahead ~binders =
     \  : Lemma (requires %s)\n\
     \          (ensures %s buf stride stop p acc ==\n\
     \                   %s buf stride stop (cursor + stride) (%s buf (P.length \
-     buf) true cursor stride acc%s))\n\
+     buf) true cursor %s acc%s))\n\
     \          [SMTPat (%s buf stride stop p acc); SMTPat (%s buf (P.length \
-     buf) true cursor stride acc%s)]\n\
+     buf) true cursor %s acc%s)]\n\
     \  = ()\n\n\
      let %s_end (buf:P.buf) (stride:P.int) (stop cursor:int) (acc:S.t)\n\
     \  : Lemma (requires ~(%d <= stride /\\ 0 <= cursor /\\ cursor + stride <= \
@@ -115,12 +122,19 @@ let long step ~need ~ahead ~binders =
     \          [SMTPat (%s buf stride stop cursor acc)]\n\
     \  = ()\n\
      #pop-options\n\n"
-    s need s frame loads s need typed loaded s s frame xs s frame xs s need s s
+    s need s frame stride loads s need typed loaded s s frame stride xs s frame
+    stride xs s need s s
 
 (* The stride below which [<step>_frames] leaves its slots to the loop over
    short frames, [0] where it has none. *)
 let need (f : Ir.fn) =
-  match f.body with
+  let body =
+    match f.body with
+    | Seq [ test; Let (w, _, body) ] when w.name = "stride_word" ->
+        Ir.Seq [ test; body ]
+    | body -> body
+  in
+  match body with
   | Seq [ _; Mut (_, _, Mut (_, _, Let (_, _, Seq [ loops; _ ]))) ] -> (
       match loops with
       | If (Cmp (Int, Signed, Lt, Var s, Int (Int, k)), _, _)
@@ -185,7 +199,7 @@ let of_short fns (f : Ir.fn) =
       let whole = Fmt.str "%s buf stride last off init" s in
       Some
         {
-          before = short step;
+          before = short ~ox:false step;
           state = [ "acc"; "cursor" ];
           final = None;
           inv = Fmt.str "%s buf stride last cursor acc == %s" s whole;
@@ -196,21 +210,35 @@ let of_short fns (f : Ir.fn) =
 
 (* The loop over slots [f] is, where it has the shape stated here: its walk,
    the stride its frame loops need and the fields read ahead. *)
-let shape fns (f : Ir.fn) =
+let shape ~ox fns (f : Ir.fn) =
   let step = chop ~suffix:"_frames" f.name in
   match (step, need f, Option.bind step (ahead fns)) with
   | Some step, Some need, Some ahead
     when names f = [ "buf"; "off"; "len"; "stride"; "init" ]
-         && (need = 0 || Hashtbl.mem fns (step ^ "_frames_short")) ->
+         && (need = 0 || ox || Hashtbl.mem fns (step ^ "_frames_short")) ->
       Some (step, need, ahead)
   | _ -> None
 
-let of_long ~binders fns (f : Ir.fn) =
-  match shape fns f with
+(* What the loop over short frames keeps where it is a loop of
+   [<step>_frames] itself, as on OxCaml: the fold stated before it and its
+   invariant. *)
+let inline_short ~ox step ~need =
+  if ox && need > 0 then
+    let s = short_name step in
+    ( short ~ox step,
+      Fmt.str
+        " /\\ (stride < %d ==> %s buf stride (off + len - stride) cursor acc \
+         == %s buf stride (off + len - stride) off init)"
+        need s s )
+  else ("", "")
+
+let of_long ~ox ~binders fns (f : Ir.fn) =
+  match shape ~ox fns f with
   | Some (step, need, ahead) ->
       let frame = Hashtbl.find fns (step ^ "_index_frame") in
       let s = long_name step in
       let whole = Fmt.str "%s buf stride (off + len) off init" s in
+      let short, short_inv = inline_short ~ox step ~need in
       let post =
         if need = 0 then Fmt.str "r == %s" whole
         else
@@ -221,13 +249,13 @@ let of_long ~binders fns (f : Ir.fn) =
       in
       Some
         {
-          before = long step ~need ~ahead ~binders:(binders frame);
+          before = short ^ long ~ox step ~need ~ahead ~binders:(binders frame);
           state = [ "acc"; "cursor" ];
           final = None;
           inv =
             Fmt.str
-              "(%d <= stride ==> %s buf stride (off + len) cursor acc == %s)"
-              (max 1 need) s whole;
+              "(%d <= stride ==> %s buf stride (off + len) cursor acc == %s)%s"
+              (max 1 need) s whole short_inv;
           post;
           hidden = Some (step ^ "_index_frame");
         }
@@ -394,17 +422,14 @@ let of_index ~ox ~binders fns (f : Ir.fn) =
 
 let of_fn ~ox ~binders fns (f : Ir.fn) =
   let slots =
-    if ox then None
-    else
-      match of_short fns f with
-      | Some s -> Some s
-      | None -> of_long ~binders fns f
+    match if ox then None else of_short fns f with
+    | Some s -> Some s
+    | None -> of_long ~ox ~binders fns f
   in
   match slots with Some s -> Some s | None -> of_index ~ox ~binders fns f
 
 let proved ~ox fns f =
-  ((not ox) && Option.is_some (shape fns f))
-  || Option.is_some (index_shape fns f)
+  Option.is_some (shape ~ox fns f) || Option.is_some (index_shape fns f)
 
 (* [inv] where it is of a state that holds [acc] and [cursor]. *)
 let kept spec ~names ~after ~loops kept =
@@ -580,16 +605,23 @@ let index_theorem ~ox step ~ahead =
     (index_lemma ~ox step ~ahead)
     step step step
 
-let long_lemma step ~need ~ahead =
+let long_lemma ~ox step ~need ~ahead =
   let sl = long_name step and loads = loads ahead in
+  let stride = stride ~ox in
+  let offsets =
+    if ox then
+      "      assert (P.offset cursor == cursor);\n\
+      \      assert (P.offset (P.int64_of_int stride) == stride);\n"
+    else ""
+  in
   Fmt.str
     {|let rec slots_long_is (buf:P.buf) (stride:P.int{stride >= %d}) (stop cursor:int) (acc:S.t)
   : Lemma (ensures %s buf stride stop cursor acc == slots buf stride stop cursor acc)
           (decreases ((if cursor + stride <= stop then stop - cursor else 0) <: nat))
   = if 0 <= cursor && cursor + stride <= stop && stop <= P.length buf then begin
-      let next = %s_index_frame buf (P.length buf) true cursor stride acc%s in
-      FP.frame_is_within buf (P.length buf) true cursor stride acc%s;
-      assert (next == frame buf acc cursor stride);
+      let next = %s_index_frame buf (P.length buf) true cursor %s acc%s in
+      FP.frame_is_within buf (P.length buf) true cursor %s acc%s;
+%s      assert (next == frame buf acc cursor stride);
       slots_long_is buf stride stop (cursor + stride) next;
       assert (%s buf stride stop cursor acc == %s buf stride stop (cursor + stride) next);
       assert (slots buf stride stop cursor acc ==
@@ -601,7 +633,7 @@ let long_lemma step ~need ~ahead =
     end
 
 |}
-    (max 1 need) sl step loads loads sl sl sl
+    (max 1 need) sl step stride loads stride loads offsets sl sl sl
 
 let short_lemma step =
   let ss = short_name step in
@@ -627,9 +659,9 @@ let short_lemma step =
 |}
     ss step ss ss ss
 
-let stride_theorem fns =
+let stride_theorem ~ox fns =
   match
-    List.filter_map (shape fns) (List.of_seq (Hashtbl.to_seq_values fns))
+    List.filter_map (shape ~ox fns) (List.of_seq (Hashtbl.to_seq_values fns))
   with
   | [ (step, need, ahead) ] ->
       let proof =
@@ -653,7 +685,7 @@ let stride_theorem fns =
         \                   slots buf stride (off + len) off init)\n\
         \  = %s\n"
         stride_fold
-        (long_lemma step ~need ~ahead)
+        (long_lemma ~ox step ~need ~ahead)
         (if need = 0 then "" else short_lemma step)
         step step step proof
   | _ -> None
@@ -667,7 +699,7 @@ let theorem ~ox ~codec fns =
     | [ (step, ahead) ] -> Some (step, ahead)
     | _ -> None
   in
-  let slots = if ox then None else stride_theorem fns in
+  let slots = stride_theorem ~ox fns in
   let step =
     match (slots, index) with
     | Some (step, _), _ | None, Some (step, _) -> Some step

@@ -171,6 +171,10 @@ ends with none left. `M.NarrowStep` types the same loops against the same
 folds on an `int` of 31 and 32 bits; the theorem of `M.Fold` is of 63
 bits. The queries of the frame loops leave out the body of
 `fold_step_index_frame` (`--using_facts_from`), which they do not read.
+The OxCaml loop over slots is one function, the loop over short frames
+inside it: `M.OxStep` types it against the same two folds, the stride the
+`int64_u` of its `int` where the walk of a frame takes it, and `M.OxFold`
+states `fold_step_frames_is_3d` of it.
 
 The loop over an index answers the walk of each of its frames, folded in
 order (`fold_step_index_is_3d` in `M.Fold`, for the OCaml module on an
@@ -195,11 +199,10 @@ in `M.OxStep`, each position the `int64_u` of its `int`
 The two theorems are of a visitor whose `invalid` returns. A fold with no
 `~invalid` passes a closure that raises, which leaves the loop at its
 first call: that exit has no model yet, so nothing is proved of `fold`
-and `iter` themselves. The loop over records back to back, the loop
+and `iter` themselves. The loop over records back to back and the loop
 over slots of a codec with no `fold_step_index_frame`, which walks each
-slot in place, and the OxCaml loop over slots have no such theorem yet:
-the first two hold the walk of a record in the loop's body, where no
-function names it for the fold to be stated of.
+slot in place, have no such theorem yet: both hold the walk of a record in
+the loop's body, where no function names it for the fold to be stated of.
 
 The loop over records of variable size, `fold_step_seq`, and `fold` and
 `iter` are not rendered yet: F* has no model here of a reference a callee
@@ -230,7 +233,7 @@ those it reads, which `prove.sh` checks in that order:
 | `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
 | `M.Fold.fst` | `fold_step_frames_is_3d` and `fold_step_index_is_3d`, that the loop over slots and the loop over an index answer the walk of each slot, or frame, folded in order; `window_error`, `slot_error` and `frame_error`, the errors of a window, a slot and a frame a fold refuses, which call `validate` on any bytes and so are checked after `M.CheckProof` |
-| `M.Ox...` | the same of the OxCaml module, `M.OxFold` with `fold_step_index_is_3d` alone |
+| `M.Ox...` | the same of the OxCaml module |
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
 those whose meaning is more than linear arithmetic opaque to Z3, so that

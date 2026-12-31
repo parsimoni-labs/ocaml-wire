@@ -48,7 +48,7 @@ Tiny OxCaml
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
   fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed
+  fold_step_frames: printed, OxFold
   fold_step_index_known: printed
   fold_step_index: printed, OxFold
   step_back_record: printed
@@ -112,7 +112,7 @@ Ethernet OxCaml
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
   fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed
+  fold_step_frames: printed, OxFold
   fold_step_index_known: printed
   fold_step_index: printed, OxFold
   step_back_record: printed
@@ -199,7 +199,7 @@ Gate OxCaml
   step_index_o: printed
   fold_step_index_frame: printed, OxFramesProof
   fold_step_index_ahead: printed
-  fold_step_frames: printed
+  fold_step_frames: printed, OxFold
   fold_step_index_known: printed
   fold_step_index: printed, OxFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
@@ -289,7 +289,7 @@ Region OxCaml
   step_index_x: printed
   fold_step_index_frame: printed, OxFramesProof
   fold_step_index_ahead: printed
-  fold_step_frames: printed
+  fold_step_frames: printed, OxFold
   fold_step_index_known: printed
   fold_step_index: printed, OxFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
@@ -352,7 +352,7 @@ Folded OxCaml
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
   fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed
+  fold_step_frames: printed, OxFold
   fold_step_index_known: printed
   fold_step_index: printed, OxFold
   step_back_record: printed
