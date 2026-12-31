@@ -842,6 +842,41 @@ let test_no_setter_e2e () =
         $ fun () -> UInt8.zero );
       ]
 
+(* A fixed-size codec with input and output parameters: test.c passes each
+   validator and check function its parameters, and runs. *)
+let test_params_e2e () =
+  Gate.needs_3d_exe ();
+  let limit = Param.input "limit" uint8 in
+  let seen = Param.output "seen" uint8 in
+  let f_v = Field.make "v" uint8 in
+  let v =
+    Field.make "v" uint8
+      ~action:
+        (Action.on_success
+           [
+             Action.assign seen (Field.ref f_v);
+             Action.return_bool Expr.(Param.expr limit >= int 0);
+           ])
+  in
+  let codec = Codec.make "ParamFixed" Fun.id Codec.[ v $ Fun.id ] in
+  let schema = Everparse.project ~mode:`Ffi codec in
+  let dir = Filename.temp_dir "wire_3d_params" "" in
+  Fun.protect
+    ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+    (fun () ->
+      ok (Wire_3d.run ~outdir:dir [ schema ]);
+      let cmd =
+        Fmt.str
+          "cd %s && cc %s -o test_bin test.c ParamFixed.c ParamFixed_Fields.c \
+           ParamFixed_Check.c 2>&1 && ./test_bin"
+          (Filename.quote dir) Wire_3d.Private.strict_cc_flags
+      in
+      let ic = Unix.open_process_in cmd in
+      let output = In_channel.input_all ic in
+      match Unix.close_process_in ic with
+      | Unix.WEXITED 0 -> ()
+      | _ -> Alcotest.failf "test.c does not build and pass:\n%s" output)
+
 let suite =
   ( "wire_3d_shapes",
     [
@@ -889,4 +924,5 @@ let suite =
       Alcotest.test_case "keyword field names (needs 3d.exe)" `Quick
         test_keyword_fields_e2e;
       Alcotest.test_case "no setter (needs 3d.exe)" `Quick test_no_setter_e2e;
+      Alcotest.test_case "parameters (needs 3d.exe)" `Quick test_params_e2e;
     ] )
