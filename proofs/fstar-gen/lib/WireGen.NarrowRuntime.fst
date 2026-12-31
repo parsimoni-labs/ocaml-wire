@@ -18,6 +18,15 @@ let sub (a b:N.int) : r:N.int{N.fits (a - b) ==> r == a - b} =
   if N.fits (a - b) then N.wrap_exact (a - b);
   N.wrap (a - b)
 
+(* [/] of a dividend that is not negative by a positive divisor: at most
+   the dividend, so it fits. *)
+let div (a b:N.int)
+  : Pure N.int (requires a >= 0 /\ b > 0)
+               (ensures fun r -> r == R.tdiv a b /\ 0 <= r /\ r <= a)
+  = M.euclidean_division_definition a b;
+    M.lemma_mult_le_left (a / b) 1 b;
+    R.tdiv a b
+
 (* [mod] of a dividend that is not negative by a positive divisor. *)
 let rem (a b:N.int)
   : Pure N.int (requires a >= 0 /\ b > 0)
