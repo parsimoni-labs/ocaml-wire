@@ -29,7 +29,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   ``~layout:`Separate`` or ``~layout:(`Merged name)`` for `~mode`, and
   `Wire_3d.run`, `Wire_asn1.run`, `Wire_cbor.run` and
   `Wire_stubs.build_codec_archive` answer a `(unit, string) result` where they
-  raised `Failure` (#712, #NNN, @samoht)
+  raised `Failure` (#712, #714, @samoht)
 
 - `Codec.v` and `Field.v` are `Codec.make` and `Field.make`, as `Array.make`
   builds an array: write `Codec.make "Header" (fun a b -> ...) [ ... ]`
@@ -111,15 +111,15 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `<Name>_Check.c` and `<Name>_Check.h`, and the C EverParse writes is left as
   it wrote it: include `<Name>_Check.h` for `<Name>Wrapper.h`, and link
   `<Name>_Check.c`, not `<Name>Wrapper.c`, which accepts trailing bytes
-  (#NNN, @samoht)
+  (#714, @samoht)
 
 - `Everparse.project` takes a required `~mode`, so a projection names whether
   it is for the stubs: write ``Everparse.project ~mode:`Standalone c`` for
-  `Everparse.project c` (#NNN, @samoht)
+  `Everparse.project c` (#714, @samoht)
 
 - `Wire.bit_order`, `endian` and `seq_map` are types of `Wire`, and
   `Wire_gen.fold` and `reduce` are abstract. Build them with `Wire` and
-  `Wire_gen`, which a value of `Wire.Private` no longer stands in for (#NNN,
+  `Wire_gen`, which a value of `Wire.Private` no longer stands in for (#714,
   @samoht)
 
 - `Wire_3d.run` and `main` verify up to `WIRE_3D_JOBS` modules at once (4 by
