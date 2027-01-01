@@ -157,7 +157,8 @@ let apply c ~f ~init w =
    of the walk read no mutable variable on OxCaml. A frame of a variable
    [limit] is the guard of its bytes, which the loop's bound measured to
    fit, so that a cut of its walk requires them. *)
-let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
+let frame ?(named = false) (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f
+    ~invalid =
   let g = var "g" Window and cur = var "current" (Poly "a") in
   let base = var "base" (Rep t.pos) in
   let invalid = Ir.Apply (Var invalid, [ (Pos, Var cur) ]) in
@@ -166,6 +167,9 @@ let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
       ~origin:(buf, to_int t (Var base))
       t c ~win:g ~limit ~known ~fail:invalid
       ~accept:(fun w _ -> apply c ~f ~init:(Var cur) w)
+  in
+  let body =
+    if named then Lower_walk_cuts.mark ~record:true "" body else body
   in
   let within of_ at = Ir.Within { win = g; of_; at; known; in_ = body } in
   let frame =
@@ -762,7 +766,8 @@ let back (t : Target.t) c ~size =
     if j = 0 then Ir.Var cursor else pop t Add (Var cursor) (pint t (j * size))
   in
   let one j =
-    frame t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc ~f ~invalid
+    frame ~named:true t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc
+      ~f ~invalid
   in
   let stop = if c.fold then Ir.Var whole else iop Add start (Var whole) in
   let past n = of_int t (iop Sub stop (int Int n)) in
