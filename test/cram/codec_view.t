@@ -2,7 +2,7 @@ A checked view of a codec: [View.check] answers a view or the error of the
 bytes, without raising on the buffer, the offset or the window. The probes
 grep the compiler's messages, so the build prints them without colour codes:
 
-  $ unset CLICOLOR_FORCE
+  $ unset CLICOLOR_FORCE FORCE_COLOR OCAML_COLOR
 
   $ cat > dune-project << 'EOF'
   > (lang dune 3.0)
