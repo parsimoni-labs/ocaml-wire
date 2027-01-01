@@ -420,13 +420,91 @@ let of_index ~ox ~binders fns (f : Ir.fn) =
           hidden = Some hidden;
         }
 
-let of_fn ~ox ~binders fns (f : Ir.fn) =
-  let slots =
-    match if ox then None else of_short fns f with
-    | Some s -> Some s
-    | None -> of_long ~ox ~binders fns f
+(* {1 The loop over records back to back} *)
+
+let back_name step = step ^ "_records"
+
+(* The loop over records back to back [f] is, where it has the shape stated
+   here: the walk of a record every one of its iterations calls, and the
+   bytes of a record, by which its last loop moves. *)
+let back_shape fns (f : Ir.fn) =
+  let calls = ref [] and moves = ref [] in
+  let rec go (e : Ir.t) =
+    (match e with
+    | Call (n, _) -> calls := n :: !calls
+    | Set (x, Op (_, Add, Var y, Int (_, k))) when x.id = y.id ->
+        moves := Int64.to_int k :: !moves
+    | _ -> ());
+    ignore
+      (Ir.map
+         (fun c ->
+           go c;
+           c)
+         e)
   in
-  match slots with Some s -> Some s | None -> of_index ~ox ~binders fns f
+  match chop ~suffix:"_back" f.name with
+  | Some _ when names f = [ "buf"; "whole"; "init" ] -> (
+      go f.body;
+      match (List.sort_uniq compare !calls, List.sort compare !moves) with
+      | [ walk ], size :: _
+        when size > 0 && takes fns walk [ "buf"; "base"; "current" ] ->
+          Some (walk, size)
+      | _ -> None)
+  | _ -> None
+
+(* The walk of a record folded over the records of [size] bytes from
+   [cursor] that end by [whole]. *)
+let back step ~walk ~size =
+  let s = back_name step in
+  Fmt.str
+    "let rec %s (buf:P.buf) (whole cursor:int) (acc:S.t)\n\
+    \  : Tot S.t (decreases ((if cursor + %d <= whole then whole - cursor else \
+     0) <: nat)) =\n\
+    \  if 0 <= cursor && cursor + %d <= whole && whole <= P.length buf\n\
+    \  then %s buf whole (cursor + %d) (%s buf cursor acc)\n\
+    \  else acc\n\n\
+     #push-options \"--fuel 1 --ifuel 1\"\n\
+     let %s_step (buf:P.buf) (whole:int{whole <= P.length buf})\n\
+    \    (cursor:int{0 <= cursor /\\ cursor + %d <= whole}) (p:int{p == \
+     cursor}) (acc:S.t)\n\
+    \  : Lemma (%s buf whole p acc ==\n\
+    \           %s buf whole (cursor + %d) (%s buf cursor acc))\n\
+    \          [SMTPat (%s buf whole p acc); SMTPat (%s buf cursor acc)]\n\
+    \  = ()\n\n\
+     let %s_end (buf:P.buf) (whole cursor:int) (acc:S.t)\n\
+    \  : Lemma (requires ~(0 <= cursor /\\ cursor + %d <= whole /\\ whole <= \
+     P.length buf))\n\
+    \          (ensures %s buf whole cursor acc == acc)\n\
+    \          [SMTPat (%s buf whole cursor acc)]\n\
+    \  = ()\n\
+     #pop-options\n\n"
+    s size size s size walk s size s s size walk s walk s size s s
+
+let of_back fns (f : Ir.fn) =
+  match back_shape fns f with
+  | None -> None
+  | Some (walk, size) ->
+      let s = back_name f.name in
+      let whole = Fmt.str "%s buf whole 0 init" s in
+      Some
+        {
+          before = back f.name ~walk ~size;
+          state = [ "acc"; "cursor" ];
+          final = None;
+          inv = Fmt.str "%s buf whole cursor acc == %s" s whole;
+          post = Fmt.str "r == %s" whole;
+          hidden = Some walk;
+        }
+
+let of_fn ~ox ~binders fns (f : Ir.fn) =
+  let first = List.find_map (fun spec -> spec ()) in
+  first
+    [
+      (fun () -> if ox then None else of_short fns f);
+      (fun () -> of_long ~ox ~binders fns f);
+      (fun () -> of_index ~ox ~binders fns f);
+      (fun () -> of_back fns f);
+    ]
 
 let proved ~ox fns f =
   Option.is_some (shape ~ox fns f) || Option.is_some (index_shape fns f)
