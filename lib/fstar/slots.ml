@@ -507,7 +507,9 @@ let of_fn ~ox ~binders fns (f : Ir.fn) =
     ]
 
 let proved ~ox fns f =
-  Option.is_some (shape ~ox fns f) || Option.is_some (index_shape fns f)
+  Option.is_some (shape ~ox fns f)
+  || Option.is_some (index_shape fns f)
+  || Option.is_some (back_shape fns f)
 
 (* [inv] where it is of a state that holds [acc] and [cursor]. *)
 let kept spec ~names ~after ~loops kept =
@@ -585,7 +587,7 @@ let answer spec ~pre ret =
 
 (* {1 The theorem} *)
 
-let spec_text ~ox ~codec ~step ~framed =
+let spec_text ~ox ~codec ~step ~framed ~back =
   let ox = if ox then "Ox" else "" in
   Fmt.str
     {|module S = %s.Visitor
@@ -598,7 +600,8 @@ let frame (buf:P.buf) (acc:S.t) (off len:P.int) : S.t =
 
 |}
     codec codec ox
-    (if framed then Fmt.str "module FP = %s.%sFramesProof\n" codec ox else "")
+    ((if framed then Fmt.str "module FP = %s.%sFramesProof\n" codec ox else "")
+    ^ if back then Fmt.str "module BP = %s.%sBackProof\n" codec ox else "")
     codec ox step
 
 let stride_fold =
@@ -753,7 +756,7 @@ let stride_theorem ~ox fns =
       in
       Fmt.kstr
         (fun text -> Some (step, text))
-        "%s#push-options \"--fuel 2 --ifuel 1\"\n\
+        "#push-options \"--fuel 2 --ifuel 1\"\n\
          %s%s#pop-options\n\n\
          (* The loop over slots answers the parse of each slot in order, \
          folded. *)\n\
@@ -762,10 +765,48 @@ let stride_theorem ~ox fns =
         \          (ensures %s_frames buf off len stride init ==\n\
         \                   slots buf stride (off + len) off init)\n\
         \  = %s\n"
-        stride_fold
         (long_lemma ~ox step ~need ~ahead)
         (if need = 0 then "" else short_lemma step)
         step step step proof
+  | _ -> None
+
+(* The theorem of the loop over records back to back [f]: its records are
+   the slots of [size] bytes of the first [whole] bytes. *)
+let back_theorem ~ox (f : Ir.fn) ~walk ~size =
+  let s = back_name f.name in
+  Fmt.str
+    "#push-options \"--fuel 2 --ifuel 1\"\n\
+     let rec records_is (buf:P.buf) (whole cursor:int) (acc:S.t)\n\
+    \  : Lemma (ensures %s buf whole cursor acc == slots buf %d whole cursor \
+     acc)\n\
+    \          (decreases ((if cursor + %d <= whole then whole - cursor else \
+     0) <: nat))\n\
+    \  = if 0 <= cursor && cursor + %d <= whole && whole <= P.length buf then \
+     begin\n\
+     %s      BP.record_is_within buf cursor acc;\n\
+    \      assert (%s buf cursor acc == frame buf acc cursor %d);\n\
+    \      records_is buf whole (cursor + %d) (frame buf acc cursor %d)\n\
+    \    end\n\
+    \    else ()\n\
+     #pop-options\n\n\
+     (* The loop over records back to back answers the parse of each record in \
+     order,\n\
+    \   folded. *)\n\
+     let %s_is_3d (buf:P.buf) (whole:P.int{0 <= whole /\\ whole <= P.length \
+     buf}) (init:S.t)\n\
+    \  : Lemma (%s buf whole init == slots buf %d whole 0 init)\n\
+    \  = records_is buf whole 0 init\n"
+    s size size size
+    (if ox then "      assert (P.offset cursor == cursor);\n" else "")
+    walk size size size f.name f.name size
+
+let back_of fns =
+  match
+    List.filter_map
+      (fun f -> Option.map (fun b -> (f, b)) (back_shape fns f))
+      (List.of_seq (Hashtbl.to_seq_values fns))
+  with
+  | [ (f, (walk, size)) ] -> Some (f, walk, size)
   | _ -> None
 
 let theorem ~ox ~codec fns =
@@ -777,20 +818,26 @@ let theorem ~ox ~codec fns =
     | [ (step, ahead) ] -> Some (step, ahead)
     | _ -> None
   in
-  let slots = stride_theorem ~ox fns in
+  let slots = stride_theorem ~ox fns and back = back_of fns in
   let step =
-    match (slots, index) with
-    | Some (step, _), _ | None, Some (step, _) -> Some step
-    | None, None -> None
+    match (slots, index, back) with
+    | Some (step, _), _, _ | None, Some (step, _), _ -> Some step
+    | None, None, Some (f, _, _) -> chop ~suffix:"_back" f.name
+    | None, None, None -> None
   in
   Option.map
     (fun step ->
       let framed = Hashtbl.mem fns (step ^ "_index_frame") in
       String.concat "\n"
-        (spec_text ~ox ~codec ~step ~framed
-         :: Option.to_list (Option.map snd slots)
+        (spec_text ~ox ~codec ~step ~framed ~back:(back <> None)
+         :: (if slots <> None || back <> None then [ stride_fold ] else [])
+        @ Option.to_list (Option.map snd slots)
         @ Option.to_list
             (Option.map
                (fun (step, ahead) -> index_theorem ~ox step ~ahead)
-               index)))
+               index)
+        @ Option.to_list
+            (Option.map
+               (fun (f, walk, size) -> back_theorem ~ox f ~walk ~size)
+               back)))
     step

@@ -266,3 +266,140 @@ let files ~codec ~kind sc (m : Ir.modl) =
   | Some fr ->
       let file ext = Fmt.str "%s.%s.%s" codec (frame_name kind) ext in
       [ (file "fsti", frame_iface fr); (file "fst", frame_impl fr) ]
+
+(* {1 The walk of a record back to back}
+
+   The loop over records of a constant size back to back walks each with one
+   function, [<step>_back_record buf base current], of a record its loop
+   measured to lie in the buffer, which it reads without a test. Its theorem
+   is that it answers what [<step>_within] answers on the record's bytes. *)
+
+let record sc (m : Ir.modl) =
+  let back =
+    List.find_map
+      (fun (f : Ir.fn) ->
+        if Hashtbl.mem sc.sfns f.name then Slots.back_shape sc.sfns f else None)
+      (fns_of m)
+  in
+  match (back, fold_of m) with
+  | Some (walk, size), Some (_, within) -> Some (walk, size, within)
+  | _ -> None
+
+type record = {
+  rcodec : string;
+  rkind : kind;
+  rbinders : string;
+  rargs : string;
+  rcall : string;  (** The walk of the record, applied. *)
+  rlemma : string;  (** The walk of its window, applied. *)
+  rcurrent : string;
+  rslice : string;
+  runfold : string list;
+  rfacts : fact list;
+  rruntime : bool;
+}
+
+let record_of ~codec ~kind sc (m : Ir.modl) =
+  let ox = kind = Ox in
+  match record sc m with
+  | None -> None
+  | Some (walk, size, within) -> (
+      let g = Hashtbl.find sc.sfns walk in
+      let rfacts, rruntime = frame_facts ~ox sc g [] in
+      match param_names g with
+      | [ buf; base; current ] as names ->
+          Some
+            {
+              rcodec = codec;
+              rkind = kind;
+              rbinders = String.concat " " (binders (env ~ox sc) g);
+              rargs = String.concat " " names;
+              rcall = Fmt.str "%s %s" walk (String.concat " " names);
+              rlemma =
+                Fmt.str "%s %s (P.length %s) %s %d %s" within.name buf buf
+                  (if ox then Fmt.str "(P.offset %s)" base else base)
+                  size current;
+              rcurrent = current;
+              rslice = Fmt.str "(Seq.slice %s %s (%s + %d))" buf base base size;
+              runfold =
+                List.map (fun (f : Ir.fn) -> f.name) (called sc g @ [ g ]);
+              rfacts;
+              rruntime;
+            }
+      | _ -> None)
+
+let record_header ppf r =
+  header ppf ~codec:r.rcodec
+    ~m:(r.rcodec ^ "." ^ back_name r.rkind)
+    (Fmt.str
+       "that the walk of a record of the loop over records back to back of its \
+        %s answers what its walk of a window answers"
+       (scanner_name r.rkind))
+
+let record_opens r =
+  Fmt.str "open %s.%s\n%s" r.rcodec (step_proof_name r.rkind)
+    (opens ~codec:r.rcodec ~runtime:r.rruntime (step_name r.rkind))
+
+let record_iface r =
+  Fmt.str "%a"
+    (fun ppf () ->
+      record_header ppf r;
+      Fmt.pf ppf
+        "%s(* The walk of a record answers what the walk of its window \
+         answers: what@\n\
+        \   3d.exe's parser answers on its bytes. *)@\n\
+         val record_is_within %s@\n\
+        \  : Lemma (%s ==@\n\
+        \           %s)@\n"
+        (record_opens r) r.rbinders r.rcall r.rlemma)
+    ()
+
+let record_impl r =
+  let flat =
+    Fmt.str "Flat.flat (fun () -> S.invalid %s) (visit %s)\n             %s"
+      r.rcurrent r.rcurrent r.rslice
+  in
+  let lemma =
+    match String.index_opt r.rlemma ' ' with
+    | Some i ->
+        String.sub r.rlemma 0 i ^ "_is_3d"
+        ^ String.sub r.rlemma i (String.length r.rlemma - i)
+    | None -> r.rlemma
+  in
+  Fmt.str "%a"
+    (fun ppf () ->
+      record_header ppf r;
+      Fmt.pf ppf "open WireGen.Lib\nopen WireGen.Defs\n%s" (record_opens r);
+      pp_facts ppf r.rfacts;
+      Fmt.pf ppf
+        "#push-options \"--z3rlimit 200 --fuel 1 --ifuel 1\"@\n\
+         let record_is_flat %s@\n\
+        \  : Lemma (%s ==@\n\
+        \           %s)@\n\
+        \  = assert (%s ==@\n\
+        \           %s)@\n\
+        \      by (WireGen.Tac.unfold_step@\n\
+        \            [%s`%%%s.Flat.flat; `%%visit])@\n\
+         #pop-options@\n\
+         @\n\
+         let record_is_within %s =@\n\
+        \  %s%s;@\n\
+        \  record_is_flat %s;@\n\
+        \  Flat.flat_is_3d (fun () -> S.invalid %s) (visit %s)@\n\
+        \    %s@\n"
+        r.rbinders r.rcall flat r.rcall flat
+        (String.concat ""
+           (List.map
+              (fun n -> Fmt.str "`%%%s.%s.%s; " r.rcodec (step_name r.rkind) n)
+              r.runfold))
+        r.rcodec r.rargs
+        (if r.rkind = Ox then "P.pow2_64 ();\n  " else "")
+        lemma r.rargs r.rcurrent r.rcurrent r.rslice)
+    ()
+
+let record_files ~codec ~kind sc (m : Ir.modl) =
+  match record_of ~codec ~kind sc m with
+  | None -> []
+  | Some r ->
+      let name = codec ^ "." ^ back_name kind in
+      [ (name ^ ".fsti", record_iface r); (name ^ ".fst", record_impl r) ]

@@ -266,6 +266,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `int` has 31 or 32 bits too, for a module that loads under js_of_ocaml and
   wasm_of_ocaml (#711, @samoht)
 
+- `make prove` proves that the loop of a generated fold over records of a
+  constant size back to back answers what EverParse's parser answers on each
+  record, folded in order, of the OCaml and of the OxCaml module, at each
+  width of `int` (#711, @samoht)
+
 - `make prove` proves that `window_error`, which finds the error a generated
   fold answers for a window it refuses, raises nothing (#711, @samoht)
 

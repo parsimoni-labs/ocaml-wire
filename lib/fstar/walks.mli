@@ -19,6 +19,10 @@ val scanner_name : kind -> string
 val frame_name : kind -> string
 (** [frame_name k] is the module of the theorem of the walk of a frame. *)
 
+val back_name : kind -> string
+(** [back_name k] is the module of the theorem of the walk of a record back to
+    back. *)
+
 val fold_name : kind -> string
 (** [fold_name k] is the module checked after the checks' theorems. *)
 

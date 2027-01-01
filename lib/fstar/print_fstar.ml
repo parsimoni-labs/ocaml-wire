@@ -1521,6 +1521,7 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
             @ at_widths proof
         | [] -> [])
       @ at_widths (Frames.files ~codec ~kind sc m)
+      @ at_widths (Frames.record_files ~codec ~kind sc m)
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
       @ checks @ Option.to_list wide_fold
       @ (if m.wide then []
@@ -1545,6 +1546,21 @@ let late_theorems ~kind ~wide sc (f : Ir.fn) =
   else if List.mem f.name late then [ fold_name kind ]
   else []
 
+(* The module that states the theorem of [f] where it is the walk of a
+   frame or of a record a loop calls. *)
+let walk_theorems ~kind (m : Ir.modl) sc (f : Ir.fn) =
+  let frame =
+    match frame_walk m with
+    | Some g
+      when g.name = f.name
+           && Option.is_some (Frames.theorem ~codec:"" ~kind sc m) ->
+        [ frame_name kind ]
+    | _ -> []
+  in
+  match Frames.record sc m with
+  | Some (walk, _, _) when walk = f.name -> frame @ [ back_name kind ]
+  | _ -> frame
+
 (* The modules that state theorems of [f]. *)
 let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in
@@ -1558,14 +1574,7 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
         [ proof "StepProof" ]
     | _ -> []
   in
-  let frame =
-    match frame_walk m with
-    | Some g
-      when g.name = f.name
-           && Option.is_some (Frames.theorem ~codec:"" ~kind sc m) ->
-        [ frame_name kind ]
-    | _ -> []
-  in
+  let frame = walk_theorems ~kind m sc f in
   let writes =
     if List.exists (fun w -> w.wfn.name = f.name) (writers m outs) then
       [ proof "WriteProof" ]

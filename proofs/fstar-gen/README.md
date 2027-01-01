@@ -210,13 +210,28 @@ in `M.OxStep`, each position the `int64_u` of its `int`
 as `M.OxNarrowFold` does at each width: `Target.offset` of the `int64_u` of
 an `int` is that `int`.
 
-The two theorems are of a visitor whose `invalid` returns. A fold with no
+The loop over records of a constant size back to back answers the walk of
+each record, folded in order (`fold_step_back_is_3d` in `M.Fold`):
+`slots buf size whole 0 init`, the walk `fold_step_within` of the `size`
+bytes of each record of the first `whole` bytes. Every copy of the walk in
+the loop, unrolled or not, is a call of one function,
+`step_back_record buf base current`, which the loop inlines: it reads the
+record its loop measured without a test. `M.Step` states the fold of that
+function beside the loop, `fold_step_back_records`, and types the loop
+against it; `M.BackProof` proves `record_is_within`, that the walk of a
+record answers what `fold_step_within` answers on its bytes, by unfolding
+it against `Flat.flat` as the walk of a frame is; `M.Fold` then replaces
+one by the other. `M.NarrowBackProof` and `M.NarrowFold` state both at an
+`int` of 31 and 32 bits, and `M.OxBackProof` and `M.OxFold` of the OxCaml
+module.
+
+The three theorems are of a visitor whose `invalid` returns. A fold with no
 `~invalid` passes a closure that raises, which leaves the loop at its
 first call: that exit has no model yet, so nothing is proved of `fold`
-and `iter` themselves. The loop over records back to back and the loop
-over slots of a codec with no `fold_step_index_frame`, which walks each
-slot in place, have no such theorem yet: both hold the walk of a record in
-the loop's body, where no function names it for the fold to be stated of.
+and `iter` themselves. The loop over slots of a codec with no
+`fold_step_index_frame`, which walks each slot in place, has no such
+theorem yet: it holds the walk of a slot in the loop's body, where no
+function names it for the fold to be stated of.
 
 The loop over records of variable size, `fold_step_seq`, and `fold` and
 `iter` are not rendered yet: F* has no model here of a reference a callee
@@ -444,7 +459,8 @@ allocates nothing.
 | the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
 | `fold_step_frames`, `fold_step_frames_short`: the loops over slots | all | all | all | open | | open | all | all | open | | | all | open | open |
 | `fold_step_index`: the loop over an index | all | all | all | open | | open | all | all | open | | | all | open | open |
-| `fold_step_back`: the loop over records of a constant size | all | all | open | open | | open | all | all | open | | | open | open | open |
+| `step_back_record`, the walk of a record a loop measured | all | all | all | open | | open | all | all | open | | | | open | open |
+| `fold_step_back`: the loop over records of a constant size | all | all | all | open | | open | all | all | open | | | all | open | open |
 | `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
 | `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
 | `window_ok`: whether a fold accepts a window | all | all | 63 | open | | | all | all | open | | | | open | open |
@@ -492,8 +508,8 @@ no `int`, float or `bool` holds. A member of the module whose code F* has
 no model of (a string, a slice, a closure but the visitor, checked
 arithmetic, a `Join` that assigns a mutable local) is refused alone, with
 the reason `test/fstar/lowered.expected` lists.
-Of the loops, those over slots and over an index have a
-theorem of what they answer (above). Outside the rendering stay
+Of the loops, those over slots, over an index and over records back to
+back have a theorem of what they answer (above). Outside the rendering stay
 the views, the record module, and the Rust Wire_rust writes, which has a
 walk of its own and stays under `make fuzz-rust`.
 
@@ -535,6 +551,11 @@ other's place: it type-checks and its `FramesProof` fails.
 before it walks the last frame: it reads nothing outside the buffer or its
 arrays and ends, and its `Step` does not verify, as what it answers is not
 the fold of every frame.
+`TinyBackMutant` is Tiny's loop over records back to back with each of its
+loops ended one record early: its `Step` does not verify, as what it
+answers is not the fold of every record. `TinyRecordMutant` is the walk of
+a record of that loop handing the visitor `a` and `b` in each other's
+place: it type-checks and its `BackProof` fails.
 
 ## Cost
 

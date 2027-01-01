@@ -35,6 +35,11 @@ val need : Ir.fn -> int option
 (** [need f] is the stride below which the [<step>_frames] function [f] leaves
     its slots to [<step>_frames_short], [0] where it has no such loop. *)
 
+val back_shape : (string, Ir.fn) Hashtbl.t -> Ir.fn -> (string * int) option
+(** [back_shape fns f] is, where [f] is a fold over records of a constant size
+    back to back, the walk of a record its iterations call, a function of [fns],
+    and the bytes of a record. *)
+
 val of_fn :
   ox:bool ->
   binders:(Ir.fn -> string list) ->

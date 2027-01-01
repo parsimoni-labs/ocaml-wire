@@ -9,6 +9,7 @@ let step_name = function Stock -> "Step" | Ox -> "OxStep"
 let step_proof_name k = step_name k ^ "Proof"
 let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
 let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
+let back_name = function Stock -> "BackProof" | Ox -> "OxBackProof"
 let fold_name = function Stock -> "Fold" | Ox -> "OxFold"
 let header = Flat.header
 

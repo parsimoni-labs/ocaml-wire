@@ -115,7 +115,7 @@ let names ~wide ms =
   if wide then ms else List.concat_map (fun m -> [ m; name m ]) ms
 
 (* The modules of a codec that are stated again at the width. *)
-let stated = [ "Step"; "StepProof"; "FramesProof"; "Fold" ]
+let stated = [ "Step"; "StepProof"; "FramesProof"; "BackProof"; "Fold" ]
 
 (* A name of a module of [codec] stated again at the width, or under one, as
    that module's; any other word through {!word}. *)

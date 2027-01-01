@@ -270,6 +270,30 @@ let loop_mutants =
       site = early;
       refused = "Step.fst";
     };
+    (* Tiny's loop over records back to back, each of its loops ended one
+       record early: it types but for what it answers, the fold of every
+       record. *)
+    {
+      name = "TinyBackMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_back" ];
+      calls = false;
+      site = early;
+      refused = "Step.fst";
+    };
+    (* The walk of a record of that loop, handing the visitor a as b and b
+       as a: the walk and its loop type, and the record's proof must
+       fail. *)
+    {
+      name = "TinyRecordMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "step_back_record" ];
+      calls = false;
+      site = swap "a" "b";
+      refused = "BackProof.fst";
+    };
   ]
 
 let emit_mutant dir m =
