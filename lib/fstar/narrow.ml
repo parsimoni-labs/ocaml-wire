@@ -93,8 +93,53 @@ let word w =
   in
   Option.value ~default:w found
 
-(* [text] with each of its words through {!word}. *)
-let words text =
+(* [s] with the first [sub] it holds as [by]. *)
+let replace ~sub ~by s =
+  let n = String.length sub in
+  let rec find i =
+    if i + n > String.length s then None
+    else if String.sub s i n = sub then Some i
+    else find (i + 1)
+  in
+  match find 0 with
+  | None -> s
+  | Some i ->
+      String.sub s 0 i ^ by ^ String.sub s (i + n) (String.length s - i - n)
+
+let name m =
+  if String.starts_with ~prefix:"Ox" m then
+    "OxNarrow" ^ String.sub m 2 (String.length m - 2)
+  else "Narrow" ^ m
+
+let names ~wide ms =
+  if wide then ms else List.concat_map (fun m -> [ m; name m ]) ms
+
+(* The modules of a codec that are stated again at the width. *)
+let stated = [ "Step"; "StepProof"; "FramesProof"; "Fold" ]
+
+(* A name of a module of [codec] stated again at the width, or under one, as
+   that module's; any other word through {!word}. *)
+let proof_word ~codec w =
+  let prefix = codec ^ "." in
+  let n = String.length prefix in
+  if String.starts_with ~prefix w then
+    let rest = String.sub w n (String.length w - n) in
+    let m, under =
+      match String.index_opt rest '.' with
+      | None -> (rest, "")
+      | Some i ->
+          (String.sub rest 0 i, String.sub rest i (String.length rest - i))
+    in
+    let base =
+      if String.starts_with ~prefix:"Ox" m then
+        String.sub m 2 (String.length m - 2)
+      else m
+    in
+    if List.mem base stated then prefix ^ name m ^ under else w
+  else word w
+
+(* [text] with each of its words through [f]. *)
+let map_words f text =
   let b = Buffer.create (String.length text) in
   let n = String.length text in
   let rec go i =
@@ -104,7 +149,7 @@ let words text =
         while !j < n && is_ident text.[!j] do
           incr j
         done;
-        Buffer.add_string b (word (String.sub text i (!j - i)));
+        Buffer.add_string b (f (String.sub text i (!j - i)));
         go !j
       end
       else begin
@@ -124,22 +169,47 @@ let note =
    load\n\
   \   leaves the buffer at any of the three. *)\n\n"
 
+let proof_note =
+  ", an [int] one of the width of the host that loads the module, 31, 32 or 63 \
+   bits. Do not edit:"
+
+(* The proof [text] of a module of [codec], of its narrow step module: each
+   module of the codec it names as the one stated at the width, and each
+   name the width decides as its narrow one. [visit] stays as it is: the
+   visitor and the reading take the [int] of WireGen.OCaml, which an [int]
+   of any width is. *)
+let of_proof ~codec text =
+  let line l =
+    if String.starts_with ~prefix:"let visit " l then l
+    else map_words (proof_word ~codec) l
+  in
+  let text =
+    String.concat "\n" (List.map line (String.split_on_char '\n' text))
+  in
+  let text = replace ~sub:". Do not edit:" ~by:proof_note text in
+  let text =
+    replace ~sub:"module P = WireGen.OCaml\n"
+      ~by:"module P = WireGen.OCaml\nmodule N = WireGen.Narrow\n" text
+  in
+  replace ~sub:"module R = WireGen.Runtime\n"
+    ~by:"module R = WireGen.Runtime\nmodule NR = WireGen.NarrowRuntime\n" text
+
+let file ~codec (file, text) =
+  let ext = Filename.extension file in
+  let base = Filename.remove_extension file in
+  let n = String.length codec + 1 in
+  ( Fmt.str "%s.%s%s" codec
+      (name (String.sub base n (String.length base - n)))
+      ext,
+    of_proof ~codec text )
+
+let proofs ~codec ~wide files =
+  if wide then files else files @ List.map (file ~codec) files
+
 (* The narrow module [m] of the step module [step], whose text is [text]. *)
 let of_step ~step ~m text =
-  let replace ~sub ~by s =
-    let n = String.length sub in
-    let rec find i =
-      if i + n > String.length s then None
-      else if String.sub s i n = sub then Some i
-      else find (i + 1)
-    in
-    match find 0 with
-    | None -> s
-    | Some i ->
-        String.sub s 0 i ^ by ^ String.sub s (i + n) (String.length s - i - n)
-  in
   let text = replace ~sub:("module " ^ step) ~by:("module " ^ m) text in
-  let text = words text in
+  let text = map_words word text in
   let text =
     replace ~sub:"module P = WireGen.OCaml\n"
       ~by:"module P = WireGen.OCaml\nmodule N = WireGen.Narrow\n" text
@@ -151,3 +221,10 @@ let of_step ~step ~m text =
   replace ~sub:"#set-options \"--z3refresh\"\n\n"
     ~by:("#set-options \"--z3refresh\"\n\n" ^ note)
     text
+
+let steps ~codec ~wide ~step (file, text) =
+  let m = codec ^ "." ^ step and narrow = codec ^ "." ^ name step in
+  (file, text ~m)
+  ::
+  (if wide then []
+   else [ (narrow ^ ".fst", of_step ~step:m ~m:narrow (text ~m:narrow)) ])

@@ -13,13 +13,13 @@ Tiny OCaml
   encode: printed, WriteProof, RoundTrip
   size: printed
   validate: printed, CheckProof, RoundTrip
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
-  fold_step_index_frame: printed, FramesProof
+  fold_step_within: printed, StepProof, NarrowStepProof
+  fold_step: printed, StepProof, NarrowStepProof
+  fold_step_index_frame: printed, FramesProof, NarrowFramesProof
   fold_step_frames_short: printed
-  fold_step_frames: printed, Fold
+  fold_step_frames: printed, Fold, NarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, Fold
+  fold_step_index: printed, Fold, NarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
@@ -45,12 +45,12 @@ Tiny OxCaml
   encode: printed, OxWriteProof, OxRoundTrip
   size: printed
   validate: printed, OxCheckProof, OxRoundTrip
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
-  fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed, OxFold
+  fold_step_within: printed, OxStepProof, OxNarrowStepProof
+  fold_step: printed, OxStepProof, OxNarrowStepProof
+  fold_step_index_frame: printed, OxFramesProof, OxNarrowFramesProof
+  fold_step_frames: printed, OxFold, OxNarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, OxFold
+  fold_step_index: printed, OxFold, OxNarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
@@ -61,7 +61,7 @@ Tiny OxCaml
   frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.NarrowStep.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.Fold.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxNarrowStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxFold.fst Tiny.OxRoundTrip.fst
+Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.NarrowStep.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.NarrowStepProof.fsti Tiny.NarrowStepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.NarrowFramesProof.fsti Tiny.NarrowFramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.Fold.fst Tiny.NarrowFold.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxNarrowStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxNarrowStepProof.fsti Tiny.OxNarrowStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxNarrowFramesProof.fsti Tiny.OxNarrowFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxFold.fst Tiny.OxNarrowFold.fst Tiny.OxRoundTrip.fst
 Ethernet OCaml
   fixed_size: printed
   check': printed
@@ -77,13 +77,13 @@ Ethernet OCaml
   encode: refused, Call of write, which F* does not model
   size: printed
   validate: printed, CheckProof
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
-  fold_step_index_frame: printed, FramesProof
+  fold_step_within: printed, StepProof, NarrowStepProof
+  fold_step: printed, StepProof, NarrowStepProof
+  fold_step_index_frame: printed, FramesProof, NarrowFramesProof
   fold_step_frames_short: printed
-  fold_step_frames: printed, Fold
+  fold_step_frames: printed, Fold, NarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, Fold
+  fold_step_index: printed, Fold, NarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
@@ -109,12 +109,12 @@ Ethernet OxCaml
   encode: refused, Call of write, which F* does not model
   size: printed
   validate: printed, OxCheckProof
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
-  fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed, OxFold
+  fold_step_within: printed, OxStepProof, OxNarrowStepProof
+  fold_step: printed, OxStepProof, OxNarrowStepProof
+  fold_step_index_frame: printed, OxFramesProof, OxNarrowFramesProof
+  fold_step_frames: printed, OxFold, OxNarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, OxFold
+  fold_step_index: printed, OxFold, OxNarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
@@ -125,7 +125,7 @@ Ethernet OxCaml
   frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.NarrowStep.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.Fold.fst Ethernet.OxStep.fst Ethernet.OxNarrowStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst Ethernet.OxFold.fst
+Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.NarrowStep.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.NarrowStepProof.fsti Ethernet.NarrowStepProof.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.NarrowFramesProof.fsti Ethernet.NarrowFramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.Fold.fst Ethernet.NarrowFold.fst Ethernet.OxStep.fst Ethernet.OxNarrowStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxNarrowStepProof.fsti Ethernet.OxNarrowStepProof.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxNarrowFramesProof.fsti Ethernet.OxNarrowFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst Ethernet.OxFold.fst Ethernet.OxNarrowFold.fst
 Gate OCaml
   min_size: printed
   check_o_a: printed
@@ -151,15 +151,15 @@ Gate OCaml
   step_o_x: printed
   step_o: printed
   step_x: printed
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
+  fold_step_within: printed, StepProof, NarrowStepProof
+  fold_step: printed, StepProof, NarrowStepProof
   step_index_o: printed
-  fold_step_index_frame: printed, FramesProof
+  fold_step_index_frame: printed, FramesProof, NarrowFramesProof
   fold_step_index_ahead: printed
   fold_step_frames_short: printed
-  fold_step_frames: printed, Fold
+  fold_step_frames: printed, Fold, NarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, Fold
+  fold_step_index: printed, Fold, NarrowFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
   window_ok: printed, CheckProof
@@ -194,14 +194,14 @@ Gate OxCaml
   step_o_x: printed
   step_o: printed
   step_x: printed
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
+  fold_step_within: printed, OxStepProof, OxNarrowStepProof
+  fold_step: printed, OxStepProof, OxNarrowStepProof
   step_index_o: printed
-  fold_step_index_frame: printed, OxFramesProof
+  fold_step_index_frame: printed, OxFramesProof, OxNarrowFramesProof
   fold_step_index_ahead: printed
-  fold_step_frames: printed, OxFold
+  fold_step_frames: printed, OxFold, OxNarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, OxFold
+  fold_step_index: printed, OxFold, OxNarrowFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold
   window_ok: printed, OxCheckProof
@@ -211,7 +211,7 @@ Gate OxCaml
   frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.NarrowStep.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.CheckProof.fst Gate.Fold.fst Gate.OxStep.fst Gate.OxNarrowStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxCheckProof.fst Gate.OxFold.fst
+Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.NarrowStep.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.NarrowStepProof.fsti Gate.NarrowStepProof.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.NarrowFramesProof.fsti Gate.NarrowFramesProof.fst Gate.CheckProof.fst Gate.Fold.fst Gate.NarrowFold.fst Gate.OxStep.fst Gate.OxNarrowStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxNarrowStepProof.fsti Gate.OxNarrowStepProof.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxNarrowFramesProof.fsti Gate.OxNarrowFramesProof.fst Gate.OxCheckProof.fst Gate.OxFold.fst Gate.OxNarrowFold.fst
 Region OCaml
   min_size: printed
   check_o_a: printed
@@ -238,16 +238,16 @@ Region OCaml
   step_o_x: printed
   step_o_a: printed
   step_x: printed
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
+  fold_step_within: printed, StepProof, NarrowStepProof
+  fold_step: printed, StepProof, NarrowStepProof
   step_index_o_x: printed
   step_index_x: printed
-  fold_step_index_frame: printed, FramesProof
+  fold_step_index_frame: printed, FramesProof, NarrowFramesProof
   fold_step_index_ahead: printed
   fold_step_frames_short: printed
-  fold_step_frames: printed, Fold
+  fold_step_frames: printed, Fold, NarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, Fold
+  fold_step_index: printed, Fold, NarrowFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, Fold
   window_ok: printed, CheckProof
@@ -283,15 +283,15 @@ Region OxCaml
   step_o_x: printed
   step_o_a: printed
   step_x: printed
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
+  fold_step_within: printed, OxStepProof, OxNarrowStepProof
+  fold_step: printed, OxStepProof, OxNarrowStepProof
   step_index_o_x: printed
   step_index_x: printed
-  fold_step_index_frame: printed, OxFramesProof
+  fold_step_index_frame: printed, OxFramesProof, OxNarrowFramesProof
   fold_step_index_ahead: printed
-  fold_step_frames: printed, OxFold
+  fold_step_frames: printed, OxFold, OxNarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, OxFold
+  fold_step_index: printed, OxFold, OxNarrowFold
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: printed, OxFold
   window_ok: printed, OxCheckProof
@@ -301,7 +301,7 @@ Region OxCaml
   frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.NarrowStep.fst Region.StepProof.fsti Region.StepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.Fold.fst Region.OxStep.fst Region.OxNarrowStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst Region.OxFold.fst
+Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.NarrowStep.fst Region.StepProof.fsti Region.StepProof.fst Region.NarrowStepProof.fsti Region.NarrowStepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.NarrowFramesProof.fsti Region.NarrowFramesProof.fst Region.CheckProof.fst Region.Fold.fst Region.NarrowFold.fst Region.OxStep.fst Region.OxNarrowStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxNarrowStepProof.fsti Region.OxNarrowStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxNarrowFramesProof.fsti Region.OxNarrowFramesProof.fst Region.OxCheckProof.fst Region.OxFold.fst Region.OxNarrowFold.fst
 Folded OCaml
   fixed_size: printed
   check': printed
@@ -317,13 +317,13 @@ Folded OCaml
   encode: printed, WriteProof, RoundTrip
   size: printed
   validate: printed, CheckProof, RoundTrip
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
-  fold_step_index_frame: printed, FramesProof
+  fold_step_within: printed, StepProof, NarrowStepProof
+  fold_step: printed, StepProof, NarrowStepProof
+  fold_step_index_frame: printed, FramesProof, NarrowFramesProof
   fold_step_frames_short: printed
-  fold_step_frames: printed, Fold
+  fold_step_frames: printed, Fold, NarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, Fold
+  fold_step_index: printed, Fold, NarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, Fold
@@ -349,12 +349,12 @@ Folded OxCaml
   encode: printed, OxWriteProof, OxRoundTrip
   size: printed
   validate: printed, OxCheckProof, OxRoundTrip
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
-  fold_step_index_frame: printed, OxFramesProof
-  fold_step_frames: printed, OxFold
+  fold_step_within: printed, OxStepProof, OxNarrowStepProof
+  fold_step: printed, OxStepProof, OxNarrowStepProof
+  fold_step_index_frame: printed, OxFramesProof, OxNarrowFramesProof
+  fold_step_frames: printed, OxFold, OxNarrowFold
   fold_step_index_known: printed
-  fold_step_index: printed, OxFold
+  fold_step_index: printed, OxFold, OxNarrowFold
   step_back_record: printed
   fold_step_back: printed
   window_error: printed, OxFold
@@ -365,4 +365,4 @@ Folded OxCaml
   frame_error: printed, OxFold
   fold: refused, Fun: F* has no model of a closure but the fold's visitor
   iter: refused, Fun: F* has no model of a closure but the fold's visitor
-Folded files: Folded.Flat.fsti Folded.Flat.fst Folded.Visitor.fsti Folded.Step.fst Folded.NarrowStep.fst Folded.StepProof.fsti Folded.StepProof.fst Folded.FramesProof.fsti Folded.FramesProof.fst Folded.WriteProof.fst Folded.CheckProof.fst Folded.Fold.fst Folded.RoundTrip.fst Folded.OxStep.fst Folded.OxNarrowStep.fst Folded.OxStepProof.fsti Folded.OxStepProof.fst Folded.OxFramesProof.fsti Folded.OxFramesProof.fst Folded.OxWriteProof.fst Folded.OxCheckProof.fst Folded.OxFold.fst Folded.OxRoundTrip.fst
+Folded files: Folded.Flat.fsti Folded.Flat.fst Folded.Visitor.fsti Folded.Step.fst Folded.NarrowStep.fst Folded.StepProof.fsti Folded.StepProof.fst Folded.NarrowStepProof.fsti Folded.NarrowStepProof.fst Folded.FramesProof.fsti Folded.FramesProof.fst Folded.NarrowFramesProof.fsti Folded.NarrowFramesProof.fst Folded.WriteProof.fst Folded.CheckProof.fst Folded.Fold.fst Folded.NarrowFold.fst Folded.RoundTrip.fst Folded.OxStep.fst Folded.OxNarrowStep.fst Folded.OxStepProof.fsti Folded.OxStepProof.fst Folded.OxNarrowStepProof.fsti Folded.OxNarrowStepProof.fst Folded.OxFramesProof.fsti Folded.OxFramesProof.fst Folded.OxNarrowFramesProof.fsti Folded.OxNarrowFramesProof.fst Folded.OxWriteProof.fst Folded.OxCheckProof.fst Folded.OxFold.fst Folded.OxNarrowFold.fst Folded.OxRoundTrip.fst

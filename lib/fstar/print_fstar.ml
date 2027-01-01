@@ -9,7 +9,6 @@ type kind = Stock | Ox
 
 let step_name = function Stock -> "Step" | Ox -> "OxStep"
 let step_proof_name k = step_name k ^ "Proof"
-let narrow_name = function Stock -> "NarrowStep" | Ox -> "OxNarrowStep"
 let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
 let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
 let fold_name = function Stock -> "Fold" | Ox -> "OxFold"
@@ -1671,27 +1670,31 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
 
 let fold_files ~codec ~kind ~checked sc held =
   let slots = Slots.theorem ~ox:(kind = Ox) ~codec sc.sfns in
-  match List.map snd held @ Option.to_list slots with
-  | [] -> []
-  | texts ->
-      let mname = codec ^ "." ^ fold_name kind in
-      [
-        ( mname ^ ".fst",
-          module_text ~codec ~m:mname
-            ~what:
-              (Fmt.str
-                 "what the loops of its %s answer, and the functions that find \
-                  the error of a refused window, which raise nothing by the \
-                  theorems of its checks"
-                 (scanner_name kind))
-            ~visitor:false ~runtime:!(sc.sruntime)
-            (Fmt.str "open %s.%s\n%s" codec (step_name kind)
+  let mname = codec ^ "." ^ fold_name kind in
+  let file ~what ~opens texts =
+    ( mname ^ ".fst",
+      module_text ~codec ~m:mname ~what ~visitor:false ~runtime:!(sc.sruntime)
+        (Fmt.str "open %s.%s\n%s" codec (step_name kind) opens :: texts) )
+  in
+  let loops = Fmt.str "what the loops of its %s answer" (scanner_name kind) in
+  let wide =
+    match List.map snd held @ Option.to_list slots with
+    | [] -> None
+    | texts ->
+        Some
+          (file
+             ~what:
+               (loops
+              ^ ", and the functions that find the error of a refused window, \
+                 which raise nothing by the theorems of its checks")
+             ~opens:
                (if checked then
                   Fmt.str "open %s.%sCheckProof\n" codec
                     (match kind with Stock -> "" | Ox -> "Ox")
                 else "")
-            :: texts) );
-      ]
+             texts)
+  in
+  (wide, Option.map (fun text -> file ~what:loops ~opens:"" [ text ]) slots)
 
 (* {1 Round trips}
 
@@ -1843,22 +1846,6 @@ let fold_outputs ~wide fold =
             "the output %s, a 64-bit field the fold hands out as an int" n)
     (outputs fold)
 
-(* [step], the files of a step module and its proof, with the narrow module
-   after the step module where [m] loads on every width of [int]: one that
-   holds an integer of more than 31 bits refuses to load on an [int] of 32
-   bits or fewer, so its [int] is WireGen.OCaml's. *)
-let narrowed ~codec ~kind (m : Ir.modl) step =
-  let name n = codec ^ "." ^ n in
-  let wide = name (step_name kind) and narrow = name (narrow_name kind) in
-  match step with
-  | (file, text) :: proof when not m.wide ->
-      (file, Slots.at ~m:wide text)
-      :: ( narrow ^ ".fst",
-           Narrow.of_step ~step:wide ~m:narrow (Slots.at ~m:narrow text) )
-      :: proof
-  | (file, text) :: proof -> (file, Slots.at ~m:wide text) :: proof
-  | [] -> []
-
 let files ~codec (s : Wire.Private.Types.struct_) modules =
   let modules = List.map (fun (t, m) -> (t, Submodules.flatten m)) modules in
   match
@@ -1886,11 +1873,21 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
       let sc, held, step = step_files ~codec ~kind ~outs m in
       let fold = Option.get (fold_of m) in
       let checks = check_files ~codec ~kind ~outs sc m in
-      narrowed ~codec ~kind m step
-      @ frame_files ~codec ~kind sc m
+      let wide_fold, loops =
+        fold_files ~codec ~kind ~checked:(checks <> []) sc held
+      in
+      let at_widths = Narrow.proofs ~codec ~wide:m.wide in
+      (match step with
+        | (file, text) :: proof ->
+            Narrow.steps ~codec ~wide:m.wide ~step:(step_name kind)
+              (file, fun ~m -> Slots.at ~m text)
+            @ at_widths proof
+        | [] -> [])
+      @ at_widths (frame_files ~codec ~kind sc m)
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
-      @ checks
-      @ fold_files ~codec ~kind ~checked:(checks <> []) sc held
+      @ checks @ Option.to_list wide_fold
+      @ (if m.wide then []
+         else List.map (Narrow.file ~codec) (Option.to_list loops))
       @ round_trip_files ~codec ~kind ~outs sc m
     in
     let targets = List.concat_map per_target modules in
@@ -1903,11 +1900,15 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
 
 type status = Proved of string list | Refused of string
 
-(* The modules that state theorems of [f]. *)
-(* Whether a theorem of [f] is in the module checked after the checks'. *)
-let late_proved ~kind sc (f : Ir.fn) =
-  List.mem f.name late || Slots.proved ~ox:(kind = Ox) sc.sfns f
+(* The module that states a theorem of [f] after the checks', and the narrow
+   one where it is of a loop, proved again at each width of [int]. *)
+let late_theorems ~kind ~wide sc (f : Ir.fn) =
+  if Slots.proved ~ox:(kind = Ox) sc.sfns f then
+    Narrow.names ~wide [ fold_name kind ]
+  else if List.mem f.name late then [ fold_name kind ]
+  else []
 
+(* The modules that state theorems of [f]. *)
 let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in
   let fold =
@@ -1948,8 +1949,9 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     then [ proof "RoundTrip" ]
     else []
   in
-  let late = if late_proved ~kind sc f then [ fold_name kind ] else [] in
-  fold @ frame @ writes @ checks @ round_trips @ late
+  Narrow.names ~wide:m.wide (fold @ frame)
+  @ writes @ checks @ round_trips
+  @ late_theorems ~kind ~wide:m.wide sc f
 
 let coverage (s : Wire.Private.Types.struct_) modules =
   (* The outputs [files] states its theorems of: where the struct has no
