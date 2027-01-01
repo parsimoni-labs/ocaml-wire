@@ -496,6 +496,113 @@ let of_back fns (f : Ir.fn) =
           hidden = Some walk;
         }
 
+(* {1 The searches of a refused window} *)
+
+let first_slot = "first_refused_slot"
+let first_frame = "first_refused_frame"
+let window = [ "buf"; "off"; "len" ]
+
+(* The search of the first slot [window_ok] refuses is, where it has the
+   shape stated here. *)
+let slot_search fns (f : Ir.fn) =
+  f.name = "refused_slot"
+  && names f = [ "buf"; "off"; "stride" ]
+  && takes fns "window_ok" window
+
+(* The search of the first frame of an index [window_ok] refuses. *)
+let frame_search fns (f : Ir.fn) =
+  f.name = "refused_frame"
+  && names f = [ "buf"; "offs"; "lens" ]
+  && takes fns "window_ok" window
+
+(* The start of the first slot of [stride] bytes from [cursor] that
+   [window_ok] refuses, or of the first one the buffer does not hold. *)
+let first_slot_text =
+  {|let rec first_refused_slot (buf:P.buf) (stride:P.int) (cursor:int)
+  : Tot int (decreases ((if stride >= 1 && cursor <= P.length buf - stride then P.length buf - cursor else 0) <: nat)) =
+  if stride >= 1 && P.fits cursor && cursor <= P.length buf - stride && window_ok buf cursor stride
+  then first_refused_slot buf stride (cursor + stride)
+  else cursor
+
+#push-options "--fuel 1 --ifuel 1"
+let first_refused_slot_step (buf:P.buf) (stride:P.int{1 <= stride})
+    (cursor:P.int{cursor <= P.length buf - stride})
+  : Lemma (requires window_ok buf cursor stride)
+          (ensures first_refused_slot buf stride cursor ==
+                   first_refused_slot buf stride (cursor + stride))
+          [SMTPat (first_refused_slot buf stride cursor); SMTPat (window_ok buf cursor stride)]
+  = ()
+
+let first_refused_slot_end (buf:P.buf) (stride:P.int) (cursor:P.int)
+  : Lemma (requires not (1 <= stride && cursor <= P.length buf - stride && window_ok buf cursor stride))
+          (ensures first_refused_slot buf stride cursor == cursor)
+          [SMTPat (first_refused_slot buf stride cursor)]
+  = ()
+#pop-options
+
+|}
+
+(* The first frame from [i] of the [n] of an index that [window_ok] refuses,
+   or [n]. *)
+let first_frame_text =
+  {|let rec first_refused_frame (buf:P.buf) (offs lens:P.array) (n i:int)
+  : Tot int (decreases ((if 0 <= i && i < n then n - i else 0) <: nat)) =
+  if 0 <= i && i < n && n <= P.array_length offs && n <= P.array_length lens
+     && window_ok buf (P.unsafe_get offs i) (P.unsafe_get lens i)
+  then first_refused_frame buf offs lens n (i + 1)
+  else i
+
+#push-options "--fuel 1 --ifuel 1"
+let first_refused_frame_step (buf:P.buf) (offs lens:P.array)
+    (n:int{n <= P.array_length offs /\ n <= P.array_length lens}) (i:int{0 <= i /\ i < n})
+  : Lemma (requires window_ok buf (P.unsafe_get offs i) (P.unsafe_get lens i))
+          (ensures first_refused_frame buf offs lens n i ==
+                   first_refused_frame buf offs lens n (i + 1))
+          [SMTPat (first_refused_frame buf offs lens n i);
+           SMTPat (window_ok buf (P.unsafe_get offs i) (P.unsafe_get lens i))]
+  = ()
+
+let first_refused_frame_end (buf:P.buf) (offs lens:P.array) (n i:int)
+  : Lemma (requires not (0 <= i && i < n && n <= P.array_length offs && n <= P.array_length lens
+                         && window_ok buf (P.unsafe_get offs i) (P.unsafe_get lens i)))
+          (ensures first_refused_frame buf offs lens n i == i)
+          [SMTPat (first_refused_frame buf offs lens n i)]
+  = ()
+#pop-options
+
+|}
+
+(* The frames both arrays of an index hold, as the search counts them. *)
+let held =
+  "(if P.le (P.array_length offs) (P.array_length lens) then (P.array_length \
+   offs) else (P.array_length lens))"
+
+let of_search fns (f : Ir.fn) =
+  if slot_search fns f then
+    let whole = first_slot ^ " buf stride off" in
+    Some
+      {
+        before = first_slot_text;
+        state = [ "cursor" ];
+        final = None;
+        inv = Fmt.str "%s buf stride cursor == %s" first_slot whole;
+        post = "r == " ^ whole;
+        hidden = None;
+      }
+  else if frame_search fns f then
+    Some
+      {
+        before = first_frame_text;
+        state = [ "i" ];
+        final = None;
+        inv =
+          Fmt.str "%s buf offs lens n i == %s buf offs lens n 0" first_frame
+            first_frame;
+        post = Fmt.str "r == %s buf offs lens %s 0" first_frame held;
+        hidden = None;
+      }
+  else None
+
 let of_fn ~ox ~binders fns (f : Ir.fn) =
   let first = List.find_map (fun spec -> spec ()) in
   first
@@ -504,6 +611,7 @@ let of_fn ~ox ~binders fns (f : Ir.fn) =
       (fun () -> of_long ~ox ~binders fns f);
       (fun () -> of_index ~ox ~binders fns f);
       (fun () -> of_back fns f);
+      (fun () -> of_search fns f);
     ]
 
 let proved ~ox fns f =
@@ -808,6 +916,31 @@ let back_of fns =
   with
   | [ (f, (walk, size)) ] -> Some (f, walk, size)
   | _ -> None
+
+type loops = {
+  stride : string option;
+  index : string option;
+  back : (string * int) option;
+  slot_search : bool;
+  frame_search : bool;
+}
+
+let loops ~ox fns =
+  let all = List.of_seq (Hashtbl.to_seq_values fns) in
+  {
+    stride =
+      (match List.filter_map (shape ~ox fns) all with
+      | [ (step, _, _) ] -> Some step
+      | _ -> None);
+    index =
+      (match List.filter_map (index_shape fns) all with
+      | [ (step, _) ] -> Some step
+      | _ -> None);
+    back =
+      Option.map (fun ((f : Ir.fn), _, size) -> (f.name, size)) (back_of fns);
+    slot_search = List.exists (slot_search fns) all;
+    frame_search = List.exists (frame_search fns) all;
+  }
 
 let theorem ~ox ~codec fns =
   let index =

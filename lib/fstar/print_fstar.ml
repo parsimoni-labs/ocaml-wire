@@ -59,21 +59,22 @@ let flat_output (name, r) =
       | `Int | `Int64 -> Int);
   }
 
+(* The type the visitor's [valid] takes an output of rep [r] as. *)
+let visitor_ty = function
+  | `Bool -> "bool"
+  | `Int -> "P.int"
+  | `Int64 | `Wide -> "P.int64"
+  | `Opt -> "option P.int"
+  | `F32 -> "P.float32"
+  | `F64 -> "P.float64"
+
 let visitor_module ~codec outs =
-  let ty = function
-    | `Bool -> "bool"
-    | `Int -> "P.int"
-    | `Int64 | `Wide -> "P.int64"
-    | `Opt -> "option P.int"
-    | `F32 -> "P.float32"
-    | `F64 -> "P.float64"
-  in
   let valid =
     match outs with
     | [] -> "t -> t"
     | outs ->
         String.concat " -> "
-          (("t" :: List.map (fun (_, r) -> ty r) outs) @ [ "t" ])
+          (("t" :: List.map (fun (_, r) -> visitor_ty r) outs) @ [ "t" ])
   in
   Fmt.str "%a"
     (fun ppf () ->
@@ -1465,6 +1466,66 @@ let round_trip_files ~codec ~kind ~outs sc (m : Ir.modl) =
       );
     ]
 
+(* {1 A visitor that stops}
+
+   Checked last: it reads the theorems of the loops and of [window_ok]. *)
+
+(* Whether the checks' module states [window_ok_is_3d]. *)
+let window_checked (m : Ir.modl) outs sc =
+  checks m outs sc <> []
+  &&
+  match fn_named m "window_ok" with
+  | Some f -> Hashtbl.mem sc.sfns f.name
+  | None -> false
+
+let exit_text ~kind ~outs sc (m : Ir.modl) =
+  if
+    window_checked m outs sc
+    && Slots.theorem ~ox:(kind = Ox) ~codec:"" sc.sfns <> None
+  then
+    Exit.text ~ox:(kind = Ox)
+      ~tys:(List.map (fun (_, r) -> visitor_ty r) outs)
+      sc.sfns
+  else None
+
+let exit_files ~codec ~kind ~outs sc (m : Ir.modl) =
+  match exit_text ~kind ~outs sc m with
+  | None -> []
+  | Some text ->
+      let pre = match kind with Stock -> "" | Ox -> "Ox" in
+      let mname = codec ^ "." ^ exit_name kind in
+      let opens =
+        [
+          "open WireGen.Lib";
+          Fmt.str "open %s.%s" codec (step_name kind);
+          "module P = WireGen.OCaml";
+          "module R = WireGen.Runtime";
+          Fmt.str "module S = %s.Visitor" codec;
+          Fmt.str "module Flat = %s.Flat" codec;
+          Fmt.str "module SP = %s.%s" codec (step_proof_name kind);
+          Fmt.str "module CP = %s.%sCheckProof" codec pre;
+          Fmt.str "module F = %s.%s" codec (fold_name kind);
+          "module T = FStar.Tactics";
+          "";
+          "(* Each query to a fresh Z3, whose answer does not depend on the \
+           queries before it. *)";
+          "#set-options \"--z3refresh\"";
+          "";
+          "";
+        ]
+      in
+      [
+        ( mname ^ ".fst",
+          Fmt.str "%a%s%s"
+            (fun ppf () ->
+              header ppf ~codec ~m:mname
+                (Fmt.str
+                   "where the loops of its %s stop with a visitor that stops \
+                    at the first window it refuses"
+                   (scanner_name kind)))
+            () (String.concat "\n" opens) text );
+      ]
+
 let kind_of (t : Target.t) =
   match t.pos with
   | Int when not t.slices -> Stock
@@ -1527,6 +1588,7 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
       @ (if m.wide then []
          else List.map (Narrow.file ~codec) (Option.to_list loops))
       @ round_trip_files ~codec ~kind ~outs sc m
+      @ exit_files ~codec ~kind ~outs sc m
     in
     let targets = List.concat_map per_target modules in
     flat @ [ visitor ] @ targets
@@ -1595,9 +1657,17 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     then [ proof "RoundTrip" ]
     else []
   in
+  let exits =
+    if
+      Option.is_some (exit_text ~kind ~outs sc m)
+      && List.mem f.name (Exit.members ~ox:(kind = Ox) sc.sfns)
+    then [ exit_name kind ]
+    else []
+  in
   Narrow.names ~wide:m.wide (fold @ frame)
   @ writes @ checks @ round_trips
   @ late_theorems ~kind ~wide:m.wide sc f
+  @ exits
 
 let coverage (s : Wire.Private.Types.struct_) modules =
   (* The outputs [files] states its theorems of: where the struct has no

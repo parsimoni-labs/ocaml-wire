@@ -11,6 +11,7 @@ let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
 let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
 let back_name = function Stock -> "BackProof" | Ox -> "OxBackProof"
 let fold_name = function Stock -> "Fold" | Ox -> "OxFold"
+let exit_name = function Stock -> "Exit" | Ox -> "OxExit"
 let header = Flat.header
 
 let fns_of (m : Ir.modl) =

@@ -26,6 +26,10 @@ val back_name : kind -> string
 val fold_name : kind -> string
 (** [fold_name k] is the module checked after the checks' theorems. *)
 
+val exit_name : kind -> string
+(** [exit_name k] is the module of the loops with a visitor that stops, checked
+    last. *)
+
 val header : Format.formatter -> codec:string -> m:string -> string -> unit
 (** [header ppf ~codec ~m what] prints the first lines of the module [m] of
     [codec], which holds [what]. *)

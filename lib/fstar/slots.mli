@@ -47,10 +47,11 @@ val of_fn :
   Ir.fn ->
   spec option
 (** [of_fn ~ox ~binders fns f] is what [f] answers where it is a loop over an
-    index, or a loop over slots of the OCaml target, whose walks [fns] holds,
-    [binders g] the parameters of the function [g] as F* binds them. [ox] is
-    whether [fns] is of the OxCaml target, whose walk of a frame takes its
-    positions as [int64_u]. *)
+    index, a loop over slots of the OCaml target, whose walks [fns] holds, or
+    the search of the first slot or frame [window_ok] refuses; [binders g] is
+    the parameters of the function [g] as F* binds them. [ox] is whether [fns]
+    is of the OxCaml target, whose walk of a frame takes its positions as
+    [int64_u]. *)
 
 val proved : ox:bool -> (string, Ir.fn) Hashtbl.t -> Ir.fn -> bool
 (** [proved ~ox fns f] is whether {!theorem} is of [f]. *)
@@ -100,6 +101,26 @@ val theorem :
     over an index, where {!of_fn} states one, answer what the parser of [codec]
     answers on each slot, or frame, in order, folded: [<step>_frames_is_3d] and
     [<step>_index_is_3d]. *)
+
+type loops = {
+  stride : string option;
+      (** The walk whose loop over slots has a theorem, [<step>_frames_is_3d].
+      *)
+  index : string option;
+      (** The walk whose loop over an index has one, [<step>_index_is_3d]. *)
+  back : (string * int) option;
+      (** The loop over records back to back that has one, [<loop>_is_3d], and
+          the bytes of a record. *)
+  slot_search : bool;
+      (** [refused_slot] answers [first_refused_slot] of its arguments. *)
+  frame_search : bool;
+      (** [refused_frame] answers [first_refused_frame] of its arguments. *)
+}
+(** The loops {!theorem} is of, and the searches of a refused window a function
+    of their answer is stated beside. *)
+
+val loops : ox:bool -> (string, Ir.fn) Hashtbl.t -> loops
+(** [loops ~ox fns] is the loops and the searches of [fns]. *)
 
 val ahead_premise : string list -> string -> string
 (** [ahead_premise xs load] states that the fields [xs] read ahead are what
