@@ -169,7 +169,7 @@ let late = [ "window_error"; "slot_error"; "frame_error" ]
 let step_fn ~ox sc (f : Ir.fn) =
   if List.mem f.name late && Hashtbl.mem sc.sfns "validate_pre" then
     Hashtbl.replace sc.sfns "validate_safe" f;
-  match print_fn ~ox sc f with
+  match Fn.print_fn ~ox sc f with
   | text ->
       Hashtbl.replace sc.sfns f.name f;
       Ok text
@@ -178,6 +178,10 @@ let step_fn ~ox sc (f : Ir.fn) =
 (* Each item of [m] the F* model covers, in order, those of {!late} apart,
    and those it leaves out with the node it has no model for. A function the
    fold or a walk of a frame calls must be covered. *)
+(* Whether a function is checked after the theorems of the loops: one of
+   {!late}, or one that takes [stopped]. *)
+let checked_late sc name = List.mem name late || Hashtbl.mem sc.sexits name
+
 let step_items ~ox (m : Ir.modl) =
   let sc = scope () in
   owners sc m;
@@ -187,9 +191,10 @@ let step_items ~ox (m : Ir.modl) =
     (fun (item : Ir.item) ->
       match item with
       | Fn f -> (
-          let into = if List.mem f.name late then held else printed in
           match step_fn ~ox sc f with
-          | Ok text -> into := (f.name, text) :: !into
+          | Ok text ->
+              let into = if checked_late sc f.name then held else printed in
+              into := (f.name, text) :: !into
           | Error why -> refused := (f.name, why) :: !refused)
       | Rec fs ->
           List.iter
@@ -359,7 +364,7 @@ let step_unfold st =
   String.concat "; "
     (List.map
        (fun n -> Fmt.str "`%%%s.%s.%s" st.codec (step_name st.kind) n)
-       (st.within.name :: callees st.within)
+       (st.within.name :: Fn.callees st.within)
     @ [ Fmt.str "`%%%s.Flat.flat" st.codec; "`%visit" ])
 
 let step_impl st =
@@ -420,8 +425,8 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
   let sc, printed, refused, held = step_items ~ox m in
   let st = step_of ~codec ~kind sc fold within in
   let needed =
-    (match fold with Some f -> f.name :: callees f | None -> [])
-    @ (within.name :: callees within)
+    (match fold with Some f -> f.name :: Fn.callees f | None -> [])
+    @ (within.name :: Fn.callees within)
   in
   let st =
     {
@@ -586,7 +591,7 @@ let rec writer_callees (m : Ir.modl) (f : Ir.fn) =
       match fn_named m g with
       | Some h when stores_in m h.body -> g :: writer_callees m h
       | _ -> [])
-    (callees f)
+    (Fn.callees f)
 
 (* What the theorems of a writer [w] are stated with. *)
 type stated = {
@@ -626,7 +631,7 @@ let stated ~codec ~kind sc (m : Ir.modl) w =
     List.sort_uniq compare
       (ws
       @ List.map (fun (f : Ir.fn) -> f.name) pres
-      @ List.concat_map callees pres)
+      @ List.concat_map Fn.callees pres)
   in
   {
     w;
@@ -1217,8 +1222,8 @@ let check_theorem ~codec ~kind sc outs c =
               (if Hashtbl.mem sc.sfns (n ^ "_pre") then [ n ^ "_pre" ] else []))
             (f.name
             :: List.sort_uniq compare
-                 (callees f @ List.map (fun (g : Ir.fn) -> g.name) (called sc f))
-            ))
+                 (Fn.callees f
+                 @ List.map (fun (g : Ir.fn) -> g.name) (called sc f))))
       @ [ "`%Flat.flat"; "`%R.is_ok"; "`%R.ok_value" ])
   in
   let safe, pre =
@@ -1488,16 +1493,53 @@ let exit_text ~kind ~outs sc (m : Ir.modl) =
       sc.sfns
   else None
 
-let exit_files ~codec ~kind ~outs sc (m : Ir.modl) =
+(* What the arithmetic of a function that calls the loops needs of a
+   quotient: it fits, and its product by the divisor is no more than the
+   dividend. *)
+let quotient =
+  {|#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let quotient_fits (a b:P.int)
+  : Lemma (requires a >= 0 /\ b > 0)
+          (ensures 0 <= R.tdiv a b /\ R.tdiv a b <= a /\
+                   0 <= R.tdiv a b * b /\ R.tdiv a b * b <= a)
+          [SMTPat (R.tdiv a b)]
+  = FStar.Math.Lemmas.euclidean_division_definition a b;
+    FStar.Math.Lemmas.lemma_mod_lt a b;
+    FStar.Math.Lemmas.nat_over_pos_is_nat a b;
+    FStar.Math.Lemmas.nat_times_nat_is_nat (a / b) b;
+    FStar.Math.Lemmas.lemma_mult_le_left (a / b) 1 b
+#pop-options
+
+|}
+
+let exit_files ~codec ~kind ~outs sc (m : Ir.modl) ~callers =
   match exit_text ~kind ~outs sc m with
   | None -> []
   | Some text ->
+      let text =
+        match callers with
+        | [] -> text
+        | callers ->
+            let theorems =
+              List.filter_map
+                (fun (n, _) ->
+                  Option.map
+                    (fun f ->
+                      Exit.fold ~ox:(kind = Ox) ~callees:(Fn.callees f) sc.sfns
+                        f)
+                    (Hashtbl.find_opt sc.sfns n))
+                callers
+            in
+            String.concat "\n"
+              (((text ^ "\n" ^ quotient) :: List.map snd callers) @ theorems)
+      in
       let pre = match kind with Stock -> "" | Ox -> "Ox" in
       let mname = codec ^ "." ^ exit_name kind in
       let opens =
         [
           "open WireGen.Lib";
           Fmt.str "open %s.%s" codec (step_name kind);
+          Fmt.str "open %s.%s" codec (fold_name kind);
           "module P = WireGen.OCaml";
           "module R = WireGen.Runtime";
           Fmt.str "module S = %s.Visitor" codec;
@@ -1569,6 +1611,9 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
     let per_target (t, (m : Ir.modl)) =
       let kind = kind_of t in
       let sc, held, step = step_files ~codec ~kind ~outs m in
+      let callers, held =
+        List.partition (fun (n, _) -> Hashtbl.mem sc.sexits n) held
+      in
       let fold = Option.get (fold_of m) in
       let checks = check_files ~codec ~kind ~outs sc m in
       let wide_fold, loops =
@@ -1588,7 +1633,7 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
       @ (if m.wide then []
          else List.map (Narrow.file ~codec) (Option.to_list loops))
       @ round_trip_files ~codec ~kind ~outs sc m
-      @ exit_files ~codec ~kind ~outs sc m
+      @ exit_files ~codec ~kind ~outs sc m ~callers
     in
     let targets = List.concat_map per_target modules in
     flat @ [ visitor ] @ targets
@@ -1660,7 +1705,8 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let exits =
     if
       Option.is_some (exit_text ~kind ~outs sc m)
-      && List.mem f.name (Exit.members ~ox:(kind = Ox) sc.sfns)
+      && (Hashtbl.mem sc.sexits f.name
+         || List.mem f.name (Exit.members ~ox:(kind = Ox) sc.sfns))
     then [ exit_name kind ]
     else []
   in
@@ -1695,6 +1741,10 @@ let coverage (s : Wire.Private.Types.struct_) modules =
                       ( f.name,
                         match List.assoc_opt f.name refused with
                         | Some why -> Refused why
+                        | None
+                          when Hashtbl.mem sc.sexits f.name
+                               && exit_text ~kind ~outs sc m = None ->
+                            Refused (Refusal.message Lambda)
                         | None -> Proved (theorems f) )
                 | Rec fs ->
                     Some

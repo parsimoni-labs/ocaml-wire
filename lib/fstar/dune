@@ -9,7 +9,9 @@
   entry
   keywords
   slots
+  exit
   code
+  fn
   facts
   stores
   submodules

@@ -19,3 +19,11 @@ val text :
 val members : ox:bool -> (string, Ir.fn) Hashtbl.t -> string list
 (** [members ~ox fns] is each function of [fns] {!text} states a theorem of: a
     loop, or the function that finds the error of the window it stops at. *)
+
+val fold :
+  ox:bool -> callees:string list -> (string, Ir.fn) Hashtbl.t -> Ir.fn -> string
+(** [fold ~ox ~callees fns f] is the theorems of [f], the fold of a codec that
+    calls [callees], with no [~invalid]: it answers the fold of every record
+    where the search finds none refused, and otherwise an error with [invalid]
+    of the fold of the records before the first one refused. It is empty where
+    [f] is no such fold. *)

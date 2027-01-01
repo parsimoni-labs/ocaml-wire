@@ -99,6 +99,6 @@ let called sc (f : Ir.fn) =
     else
       match Hashtbl.find_opt sc.sfns name with
       | None -> acc
-      | Some g -> g :: List.fold_left go acc (callees g)
+      | Some g -> g :: List.fold_left go acc (Fn.callees g)
   in
-  List.rev (List.fold_left go [] (callees f))
+  List.rev (List.fold_left go [] (Fn.callees f))

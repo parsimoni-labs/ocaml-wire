@@ -51,6 +51,10 @@ type env = {
   mutable sub : string option;
       (** The submodule of the function or record printed, whose own types its
           names mean first. *)
+  mutable stops : bool;
+      (** Whether the function calls a loop with a visitor that stops. *)
+  exits : (string, unit) Hashtbl.t;
+      (** The functions printed before that take the predicate [stopped]. *)
 }
 
 type scope = {
@@ -58,6 +62,7 @@ type scope = {
   stypes : (string, (string * Ir.ty) list) Hashtbl.t;
   sowners : (string, string) Hashtbl.t;
   sruntime : bool ref;
+  sexits : (string, unit) Hashtbl.t;
 }
 
 let scope () =
@@ -66,6 +71,7 @@ let scope () =
     stypes = Hashtbl.create 16;
     sowners = Hashtbl.create 16;
     sruntime = ref false;
+    sexits = Hashtbl.create 2;
   }
 
 let env ~ox sc =
@@ -90,6 +96,8 @@ let env ~ox sc =
     fresh = 0;
     subst = Hashtbl.create 16;
     sub = None;
+    stops = false;
+    exits = sc.sexits;
   }
 
 (* The path of the record [n] names: in a submodule, its own first. *)
@@ -200,6 +208,8 @@ let rec ty env : Ir.ty -> string = function
   | Carrier F64 -> "P.float64"
   | Window -> pos_ty env
   | Poly _ -> "S.t"
+  (* An optional visitor: whether the caller passes one. *)
+  | Option (Fun _) -> "(option unit)"
   | Option t -> Fmt.str "(option %s)" (ty env t)
   | Tuple [] -> "unit"
   | Tuple ts -> Fmt.str "(%s)" (String.concat " & " (List.map (ty env) ts))
@@ -600,6 +610,10 @@ let rec raises env (e : Ir.t) =
   | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> true
   | Call (g, _) when Hashtbl.mem env.fns (g ^ "_pre") -> true
   | Rt ("Errors.window", _) -> false
+  (* A closure that leaves its function is called only where the loop it is
+     passed to stops, where the theorem of that loop states what it calls
+     raises nothing. *)
+  | Lambda ([ _ ], Return _) -> false
   | e -> List.exists (raises env) (children e)
 
 (* An integer term as F* arithmetic on [Prims.int], for a refinement and a
@@ -711,6 +725,14 @@ and term env ~tail (e : Ir.t) : string =
       let w = window_of env x in
       env.wins <- (v.id, w) :: env.wins;
       term env ~tail b
+  | Let (v, Call (g, args), b) when Option.is_some (stop_of args) ->
+      let r = bind env v in
+      stopping env g args r (Option.get (stop_of args)) (term env ~tail b)
+  | Make ("Ok", [ Call (g, args) ]) when Option.is_some (stop_of args) ->
+      let r = fresh env "r" in
+      stopping env g args r
+        (Option.get (stop_of args))
+        (Fmt.str "(%s %s)" (rt env "Ok") r)
   | Let (v, x, b) | Mut (v, x, b) ->
       no_assign env (node_name e) x;
       let head = let_in env v (t x) in
@@ -1334,6 +1356,10 @@ and match_ env ~tail s cases =
   let s = term env ~tail:false s in
   let case (c, vs, body) =
     match (c, vs) with
+    | "Some", [ ({ ty = Fun _; _ } as v : Ir.var) ] ->
+        (* The visitor the caller passes is [S]'s. *)
+        env.visitors <- (v.id, Invalid) :: env.visitors;
+        Fmt.str "| Some _ -> (\n%s\n)" (term env ~tail body)
     | "Some", [ v ] ->
         let v = bind env v in
         Fmt.str "| Some %s -> (\n%s\n)" v (term env ~tail body)
@@ -1341,12 +1367,49 @@ and match_ env ~tail s cases =
     | (("Ok" | "Error") as c), [ v ] ->
         let v = bind env v in
         Fmt.str "| %s %s -> (\n%s\n)" (rt env c) v (term env ~tail body)
+    | "Error", [ v; w ] ->
+        (* An error with the accumulator its loop stopped at. *)
+        let v = bind env v in
+        let w = bind env w in
+        Fmt.str "| %s (%s, %s) -> (\n%s\n)" (rt env "Error") v w
+          (term env ~tail body)
     | c, _ -> Refusal.refuse ~detail:("on " ^ c) Match
   in
   Fmt.str "(match %s with\n%s)" s (String.concat "\n" (List.map case cases))
 
 (* The arguments of a call in the order of the callee's parameters. *)
+and state_name = "state"
+
+and stop_of args =
+  List.find_map
+    (function _, Ir.Lambda ([ (_, a) ], Return e) -> Some (a, e) | _ -> None)
+    args
+
+(* The call of the loop [g] with a visitor whose [invalid] leaves the
+   function with [e] of the accumulator [a]: the loop answers [r], a stopped
+   accumulator exactly where [invalid] was called, by the theorem of the
+   loop, and the function then answers [e] of it, [rest] otherwise. *)
+and stopping env g args r ((a : Ir.var), e) rest =
+  if not (List.mem g (Exit.members ~ox:env.ox env.fns)) then
+    Refusal.refuse ~detail:("passed to " ^ g) Lambda;
+  env.stops <- true;
+  let called = call env g args in
+  let head = "(" ^ ident g ^ " " in
+  let n = String.length head in
+  if not (String.starts_with ~prefix:head called) then
+    Refusal.refuse ~detail:("passed to " ^ g) Lambda;
+  let lemma =
+    Fmt.str "(%s_exit stopped %s" (ident g)
+      (String.sub called n (String.length called - n))
+  in
+  Hashtbl.replace env.names a.id r;
+  let left = term env ~tail:false e in
+  Fmt.str "let %s = %s in\nlet _ = %s in\nif stopped %s then %s else\n%s" r
+    called lemma r left rest
+
 and call env f args =
+  let exits = Hashtbl.mem env.exits f in
+  if exits then env.stops <- true;
   match Hashtbl.find_opt env.fns f with
   | None -> fail_unsupported "Call of %s, which F* does not model" f
   | Some callee ->
@@ -1381,9 +1444,17 @@ and call env f args =
             let root = !first_window in
             first_window := false;
             if root then Some env.buf else Some (term env ~tail:false a)
+        | Poly _ -> (
+            match take l with
+            | Seq [] ->
+                (* The accumulator of a caller with none is the state the
+                   effects of its function act on, which the caller takes. *)
+                Some state_name
+            | a -> Some (term env ~tail:false a))
         | _ -> Some (term env ~tail:false (take l))
       in
       let args = List.filter_map arg callee.params in
+      let args = if exits then "stopped" :: args else args in
       if args = [] then ident f
       else Fmt.str "(%s %s)" (ident f) (String.concat " " args)
 
@@ -1814,6 +1885,9 @@ let rec safe env (e : Ir.t) : Ir.t option =
     | Switch (x, cases, d) when not (raises x) ->
         Some
           (Switch (x, List.map (fun (n, c) -> (n, or_true c)) cases, or_true d))
+    | Match (x, cases) when List.for_all (fun (_, _, b) -> not (raises b)) cases
+      ->
+        safe env x
     | Match (x, cases) when not (raises x) ->
         Some (Match (x, List.map (fun (c, vs, b) -> (c, vs, or_true b)) cases))
     | Seq es ->
@@ -1835,142 +1909,3 @@ let rec safe env (e : Ir.t) : Ir.t option =
         in
         Some (go es)
     | _ -> Refusal.refuse ~detail:"in a test or a bound value" Invalid_arg
-
-let header_of f bs ret =
-  match bs with
-  | [] -> Fmt.str "let %s : %s =" (ident f) ret
-  | bs -> Fmt.str "let %s %s : %s =" (ident f) (String.concat " " bs) ret
-
-(* The buffer a function takes: its first window, or the buffer of its first
-   view, which the body then binds once as [buf]. *)
-let view_buffer env (f : Ir.fn) =
-  if List.exists (fun (_, (v : Ir.var)) -> v.ty = Window) f.params then None
-  else
-    List.find_map
-      (fun (_, (v : Ir.var)) ->
-        match v.ty with
-        | Named n -> (
-            match records env n with
-            | Some fields ->
-                List.find_map
-                  (fun (fld, (t : Ir.ty)) ->
-                    if t = Window then
-                      Fmt.kstr Option.some "(%s).%s" (name env v) (ident fld)
-                    else None)
-                  fields
-            | None -> None)
-        | _ -> None)
-      f.params
-
-let root_view env (f : Ir.fn) =
-  match view_buffer env f with
-  | None -> ""
-  | Some src ->
-      let n = bind env (Ir.var "buf" Window) in
-      env.buf <- n;
-      env.rooted <- true;
-      env.view_src <- Some src;
-      env.buf0 <- src;
-      Fmt.str "let %s = %s in\n" n src
-
-(* [ret], the type of what [f] answers, refined with what [f] ensures of the
-   integer it answers or of the integer of its [Ok]. *)
-let ensured env (f : Ir.fn) ret =
-  match
-    List.filter_map
-      (function Ir.Ensures (lo, hi) -> Some (lo, hi) | _ -> None)
-      f.requires
-  with
-  | [] -> ret
-  | ranges -> (
-      let r = fresh env "answer" and q = fresh env "end" in
-      let within (lo, hi) =
-        Fmt.str "%s <= %s /\\ %s <= %s" (term env ~tail:false lo) q q
-          (term env ~tail:false hi)
-      in
-      let ranges = String.concat " /\\ " (List.map within ranges) in
-      match f.ret with
-      | Rep _ -> Fmt.str "(%s:%s{%s})" q ret ranges
-      | _ ->
-          Fmt.str "(%s:%s{(match %s with %s %s -> %s | _ -> True)})" r ret r
-            (rt env "Ok") q ranges)
-
-(* [f] as F*: a function that writes its buffer answers the bytes it leaves,
-   of the same length; one that may raise Invalid_argument is [Pure] and
-   requires [<f>_pre], defined before it, under which it does not. *)
-(* [f]'s body as F*: a writer's is the state of its buffer after it. *)
-let body env (f : Ir.fn) =
-  if writes env f then state env [ buffer_var ] f.body
-  else term env ~tail:true f.body
-
-let callees (f : Ir.fn) =
-  let rec go acc (e : Ir.t) =
-    let acc =
-      match e with
-      | Call (g, _) when not (List.mem g acc) -> g :: acc
-      | _ -> acc
-    in
-    List.fold_left go acc (children e)
-  in
-  List.rev (go [] f.body)
-
-(* The parameters of [g], bound apart from the function being printed. *)
-let binders_of ~ox sc g = binders (env ~ox sc) g
-
-let print_fn ~ox sc (f : Ir.fn) =
-  (* A local named after a function the body calls would hide it. *)
-  let env ~ox sc =
-    let env = env ~ox sc in
-    env.sub <- Hashtbl.find_opt sc.sowners f.name;
-    List.iter (fun g -> Hashtbl.replace env.used (ident g) ()) (callees f);
-    env
-  in
-  let pre =
-    let env = env ~ox sc in
-    let bs = binders env f in
-    match safe env f.body with
-    | None -> None
-    | Some cond ->
-        let root = root_view env f in
-        let args =
-          List.filter_map
-            (fun (_, (v : Ir.var)) ->
-              if is_fun v then None else Some (name env v))
-            f.params
-        in
-        let text = root ^ term env ~tail:false cond in
-        Hashtbl.replace sc.sfns (f.name ^ "_pre")
-          { f with name = f.name ^ "_pre"; ret = Bool; body = cond };
-        Some
-          ( Fmt.str "%s\n%s\n" (header_of (f.name ^ "_pre") bs "bool") text,
-            Fmt.str "%s_pre %s" (ident f.name) (String.concat " " args) )
-  in
-  let env = env ~ox sc in
-  env.measures <- measures f;
-  env.kept <- Entry.kept f;
-  let spec = Slots.of_fn ~ox ~binders:(binders_of ~ox sc) sc.sfns f in
-  env.spec <- spec;
-  let bs = binders env f in
-  let root = root_view env f in
-  let writes = writes env f in
-  let ret =
-    if writes then (
-      if f.ret <> Unit then Refusal.refuse Store_answers;
-      Fmt.str "(b:P.buf{P.length b == P.length %s})" env.buf0)
-    else ensured env f (ty env f.ret)
-  in
-  env.ret <- ret;
-  let body = body env f in
-  let ret = Slots.answer spec ~pre:(Option.map snd pre) ret in
-  let pre_text = match pre with None -> "" | Some (t, _) -> t ^ "\n" in
-  let text = Fmt.str "%s\n%s%s\n" (header_of f.name bs ret) root body in
-  (* A writer's precondition is that the check it makes of what it wrote
-     passes, so the body of that walk is in the context of each query of
-     the writer, and an overflow of the value it packs takes Z3 past its
-     default limit. *)
-  let text =
-    if writes && Option.is_some pre then
-      Fmt.str "#push-options \"--z3rlimit 20\"\n%s#pop-options\n" text
-    else text
-  in
-  Slots.text spec ~pre:pre_text text

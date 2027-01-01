@@ -264,3 +264,101 @@ let text ~ox ~tys fns =
            (laws tys :: frame tys
             :: (if over_slots = [] then [] else [ slots ])
            @ over_slots @ over_index))
+
+(* What [fold] answers with no [~invalid]: the fold of every record where the
+   search finds none refused, and otherwise an error with [invalid] of the
+   fold of the records before the first one refused. *)
+let fold_slots ~step fold =
+  Fmt.str
+    {|let %s_slots_exit (stopped:S.t -> bool) (stride:P.int{stride >= 1}) (buf:P.buf) (init:S.t)
+  : Lemma (requires laws stopped /\ not (stopped init) /\
+                    %s_pre (Some stride) None None None buf init)
+          (ensures (let len = R.tdiv (P.length buf) stride * stride in
+                    let at = first_refused_slot buf stride 0 in
+                    match %s stopped (Some stride) None None None buf init with
+                    | R.Ok r -> at + stride > len /\ r == F.slots buf stride len 0 init
+                    | R.Error (_, r) ->
+                        at + stride <= len /\ r == S.invalid (F.slots buf stride at 0 init)))
+  = let len = P.mul (R.div (P.length buf) stride) stride in
+    %s_frames_exit stopped buf 0 len stride init;
+    F.%s_frames_is_3d buf 0 len stride init
+
+|}
+    fold fold fold step step
+
+let fold_index ~step fold =
+  Fmt.str
+    {|let %s_index_exit (stopped:S.t -> bool) (offs lens:P.array) (buf:P.buf) (init:S.t)
+  : Lemma (requires laws stopped /\ not (stopped init) /\
+                    %s_pre None (Some offs) (Some lens) None buf init)
+          (ensures (let n = P.array_length offs in
+                    let at = first_refused_frame buf offs lens n 0 in
+                    match %s stopped None (Some offs) (Some lens) None buf init with
+                    | R.Ok r -> at >= n /\ r == F.frames buf offs lens 0 init
+                    | R.Error _ -> at < n))
+  = %s_index_exit stopped buf offs lens init;
+    F.%s_index_is_3d buf offs lens init
+
+|}
+    fold fold fold step step
+
+(* Records back to back: an error too where bytes are left after the last
+   whole record, then with the fold of every record. *)
+let fold_back ~pre (loop, size) fold =
+  let pre =
+    if pre then Fmt.str " /\\ %s_pre None None None None buf init" fold else ""
+  in
+  Fmt.str
+    {|let %s_back_exit (stopped:S.t -> bool) (buf:P.buf) (init:S.t)
+  : Lemma (requires laws stopped /\ not (stopped init)%s)
+          (ensures (let whole = R.tdiv (P.length buf) %d * %d in
+                    let at = first_refused_slot buf %d 0 in
+                    match %s stopped None None None None buf init with
+                    | R.Ok r ->
+                        at + %d > whole /\ whole == P.length buf /\
+                        r == F.slots buf %d whole 0 init
+                    | R.Error (_, r) ->
+                        if at + %d <= whole then r == S.invalid (F.slots buf %d at 0 init)
+                        else whole <> P.length buf /\ r == F.slots buf %d whole 0 init))
+  = let whole = P.mul (R.div (P.length buf) %d) %d in
+    %s_exit stopped buf whole init;
+    F.%s_is_3d buf whole init
+
+|}
+    fold pre size size size fold size size size size size size size loop loop
+
+let is_fold (f : Wire_gen.Ir.fn) =
+  match List.map (fun (_, (v : Wire_gen.Ir.var)) -> v.ty) f.params with
+  | [
+   Option (Rep Int);
+   Option (Array _);
+   Option (Array _);
+   Option (Fun _);
+   Window;
+   Poly _;
+   Fun _;
+  ] ->
+      true
+  | _ -> false
+
+let fold ~ox ~callees fns (f : Wire_gen.Ir.fn) =
+  let stride, back, index, _, _ = stated ~ox fns in
+  if not (is_fold f) then ""
+  else
+    let calls g = List.mem g callees in
+    let pre = Hashtbl.mem fns (f.name ^ "_pre") in
+    String.concat ""
+      ([ "#push-options \"--z3rlimit 50 --fuel 0 --ifuel 1\"\n" ]
+      @ (match stride with
+        | Some step when pre && calls (step ^ "_frames") ->
+            [ fold_slots ~step f.name ]
+        | _ -> [])
+      @ (match index with
+        | Some step when pre && calls (step ^ "_index") ->
+            [ fold_index ~step f.name ]
+        | _ -> [])
+      @ (match back with
+        | Some (loop, size) when calls loop ->
+            [ fold_back ~pre (loop, size) f.name ]
+        | _ -> [])
+      @ [ "#pop-options\n" ])
