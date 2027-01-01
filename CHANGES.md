@@ -261,6 +261,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   walk it already proves is EverParse's parser on its bytes, of the OCaml and
   of the OxCaml module (#711, @samoht)
 
+- `make prove` proves that the generated fold and its loops over slots and
+  over an index of frames answer what EverParse's parser answers where an
+  `int` has 31 or 32 bits too, for a module that loads under js_of_ocaml and
+  wasm_of_ocaml (#711, @samoht)
+
 - `make prove` proves that `window_error`, which finds the error a generated
   fold answers for a window it refuses, raises nothing (#711, @samoht)
 
