@@ -125,7 +125,7 @@ those it reads, which `prove.sh` checks in that order:
 
 | module | what it holds |
 |--------|---------------|
-| `M.Flat.fsti`, `M.Flat.fst` | `flat`, the record read field by field as the 3D projection lays it out (a nested codec, an optional one as the casetype on its condition, a region as a window of its own), and `flat_is_3d`: `flat` is `answer` of 3d.exe's parser. It depends on the schema alone |
+| `M.Flat.fsti`, `M.Flat.fst` | per 3D type `T` of the projection (the entry, a nested codec, an optional one, the struct of the region it lies in): `read_T`, its record read field by field, the value of each type it holds read by that type's reading, and `node_T`, the lemma that `read_T` answers as `T`'s parser, with the parsers of the types it holds left folded; `flat`, the same record read field by field down to its leaves, which the step proofs unfold; and `flat_is_3d`: `flat` is `answer` of 3d.exe's parser. It depends on the schema alone |
 | `M.Visitor.fsti` | the module the step functions call by name: an abstract `t`, `invalid` and `valid` (an `int64` per output, a `bool` per presence), none defined, so the proof holds of every module |
 | `M.Step.fst` | the functions of the OCaml module F* has a model of, `fold_step_within` and `fold_step` with each function the walk is cut into among them, values held as `int64` in the walks: F* checks a function on its own, without the tests on the path to its call |
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
@@ -149,7 +149,12 @@ rules of `WireGen.OCaml` at the literals the generator prints, which
 that unfold a 3D denotation and a walk, and split the walk's proof at
 each of its tests and of the reading's, so that Z3 checks one path at a
 time, each output of a path that accepts a query of its own, with no fuel
-and linear arithmetic only). `WireGen.Runtime` holds what the members of a
+and linear arithmetic only). `WireGen.Compose` holds what a reading
+proved one 3D type at a time needs: the reading of an optional field, a
+read in a window of a window as a read of the buffer, the tactics that
+write out the value of one type and unfold its parser with the types it
+names folded, and the one that splits the reading of the entry against
+`flat` at each test of either. `WireGen.Runtime` holds what the members of a
 module call beyond its scanner, which `Wire_fstar` prints from the code
 tree: the carriers' ranges, the operators and loads the scanner does not
 use, the stores of `Wire_runtime.Unchecked` as functions from the bytes
@@ -276,16 +281,22 @@ comparison, an output given another field's value) must fail it.
 
 ## Scope
 
-The F* rendering covers records of unsigned big-endian fields of up to 32
-bits, bitfields of such words, byte arrays of any size, nested codecs,
-optional codecs of a variable size (3D reads them as a casetype on their
-condition) and codecs in a region of a size the record gives, with their
-constraints. `Wire_fstar.files` raises `Invalid_argument` for anything
-else: an optional codec of a fixed size, which 3D reads as a list of
-elements, signed and little-endian fields, checked arithmetic, a scanner
-that holds an output in a mutable local (more than four optional fields
-deep), a negative `int64` literal and an `int64` normalised to 63 bits in
-the step walks. The control of the frame loops is not rendered: the cursor,
+The F* rendering covers records of integers of up to 64 bits, signed or
+not, big- or little-endian, floats, bitfields, byte arrays of any size,
+strings a zero byte ends, the bytes or the zeros to the end, lists of
+elements with their checks, casetypes, nested codecs, optional codecs of a
+variable size (3D reads them as a casetype on their condition), optional
+integers, codecs in a region of a size the record gives, with their
+constraints. `Wire_fstar.files` refuses anything else, naming it; the
+reasons are those `fuzz/diff/fstar/refused.expected` lists for the fuzzed
+codecs: an optional codec of a fixed size, which 3D reads as a list of
+elements, an optional field inside another, a parameterised struct, a
+union, a region of other than a codec, an expression the reading does not
+state (a mask of other than the low bits, `sizeof`, a cast), and an output
+no `int`, float or `bool` holds. A member of the module whose code F* has
+no model of (a string, a slice, a closure but the visitor, checked
+arithmetic, a `Join` that assigns a mutable local) is refused alone, with
+the reason `test/fstar/lowered.expected` lists. The control of the frame loops is not rendered: the cursor,
 `last`, the unrolled iterations, the batch too short for the loop, the
 index's offsets and lengths, its `known` test and the loads ahead it
 guards stay outside F*, and no theorem states a loop's result as the fold

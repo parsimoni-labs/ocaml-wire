@@ -23,6 +23,3 @@ val nlist_total : int -> string
 
 val nlist_all : int -> string
 (** [nlist_all w] states a list of elements of [w] bytes, each with checks. *)
-
-val value_nf : string
-(** [value_nf] is the value 3d.exe's parser builds, normalised once. *)

@@ -3,6 +3,7 @@
  (public_name wire.fstar)
  (private_modules
   lemmas
+  struct_layout
   flat
   refusal
   entry
