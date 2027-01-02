@@ -135,9 +135,6 @@ val is_fun : Ir.var -> bool
 val visitor_of : Ir.label * Ir.var -> visitor
 (** [visitor_of p] is the visitor's parameter [p] is. *)
 
-val holds : Ir.req list -> Ir.var -> int option
-(** [holds reqs w] is the bytes [reqs] says the window [w] holds. *)
-
 (** {1 Functions} *)
 
 val binders : env -> Ir.fn -> string list

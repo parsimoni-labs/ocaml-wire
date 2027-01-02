@@ -215,3 +215,36 @@ let fldata_list_total #k #t (p:LP.parser k t) (n:nat) (s:bytes)
         FStar.Math.Lemmas.cancel_mul_mod (List.Tot.length v) w
       end
     end
+
+(* A list in [n] bytes of elements of [n] bytes each, as 3d.exe denotes an
+   optional scalar present (parse_nlist n of its type): the one element
+   its bytes hold. *)
+let fldata_list_one #k #t (p:LP.parser k t) (n:nat) (s:bytes)
+  : Lemma (requires k.LP.parser_kind_subkind == Some LP.ParserStrong /\
+                    k.LP.parser_kind_low == n /\
+                    k.LP.parser_kind_high == Some n /\ n > 0)
+          (ensures LowParse.Spec.FLData.parse_fldata (LowParse.Spec.List.parse_list p) n s ==
+                   (if Seq.length s < n then None
+                    else match (p <: LP.bare_parser t) s with
+                         | None -> None
+                         | Some (v, _) -> Some ([v], n)))
+  = if Seq.length s >= n then begin
+      let b = Seq.slice s 0 n in
+      LP.parser_kind_prop_equiv k p;
+      LowParse.Spec.List.parse_list_eq p b;
+      (match LP.parse p s with
+       | Some _ -> LP.parse_strong_prefix p s b
+       | None -> ());
+      (match LP.parse p b with
+       | Some (_, m) ->
+           LP.parse_strong_prefix p b s;
+           LowParse.Spec.List.parse_list_eq p (Seq.slice b m (Seq.length b))
+       | None -> ())
+    end
+
+(* The list in no byte, as 3d.exe denotes an optional scalar absent: no
+   element. *)
+let fldata_list_none #k #t (p:LP.parser k t) (s:bytes)
+  : Lemma (LowParse.Spec.FLData.parse_fldata (LowParse.Spec.List.parse_list p) 0 s ==
+           Some ([], 0))
+  = LowParse.Spec.List.parse_list_eq p (Seq.slice s 0 0)

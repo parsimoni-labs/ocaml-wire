@@ -906,7 +906,7 @@ let place (m : Ir.modl) (f : Ir.fn) =
   | [ (_, b); (_, w) ], _ ->
       Option.map
         (fun need -> (ident b.name, ident w.name, Need need))
-        (holds f.requires w)
+        (Entry.holds f.requires w)
   | [ (_, b) ], _ when offset -> Some (ident b.name, "off", To_end)
   | [], Some v -> Some (Fmt.str "(%s).buf" v, Fmt.str "(%s).off" v, To_end)
   | _ -> None

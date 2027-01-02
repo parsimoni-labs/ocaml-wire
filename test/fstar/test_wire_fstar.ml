@@ -519,6 +519,49 @@ let test_no_measure () =
        measure: F* cannot prove it ends";
     ]
 
+(* A value of a fold cut where it is handed, a mask of a shifted load, has
+   the fact of each operation in it: the shift is the byte it keeps. *)
+let test_cut_facts () =
+  let rec subst (v : Ir.var) x (e : Ir.t) : Ir.t =
+    match e with Var u when u.id = v.id -> x | e -> Ir.map (subst v x) e
+  in
+  let rec cut (e : Ir.t) : Ir.t =
+    match e with
+    | Let (t, Load l, b) ->
+        let x : Ir.t =
+          Op
+            ( Int,
+              And,
+              Op
+                ( Int,
+                  Shr,
+                  Load { l with endian = Little; into = Int },
+                  Int (Int, 8L) ),
+              Int (Int, 7L) )
+        in
+        subst t (Conv { from = Int; into = I64; sign = Unsigned; e = x }) b
+    | e -> Ir.map cut e
+  in
+  let eth = Trees.ethernet in
+  let m =
+    {
+      eth with
+      items =
+        List.map
+          (function
+            | Ir.Fn (f : Ir.fn) -> Ir.Fn { f with body = cut f.body } | i -> i)
+          eth.items;
+    }
+  in
+  let fs = get (files ~codec:"Ethernet" [ (Target.ocaml, m) ]) in
+  has ~what:"Ethernet.StepProof.fst"
+    (file "Ethernet.StepProof.fst" fs)
+    [
+      "(ensures ((P.lsr (R.u16le buf (P.add o0 12)) 8) == be buf (o0 + 13) 1))";
+      "(ensures ((P.land (P.lsr (R.u16le buf (P.add o0 12)) 8) 7) == P.bits \
+       (P.lsr (R.u16le buf (P.add o0 12)) 8) 0 3))";
+    ]
+
 (* A little-endian writer of a word of several values, the lowest first,
    reads each back at its bytes: little-endian, or as a byte; on OxCaml,
    each value as the bits of the bytes from its own up to the next's. *)
@@ -999,6 +1042,38 @@ let test_all_zeros () =
     [ "let rec zeros_parse"; "--ifuel 2" ];
   has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
 
+(* A tail past a span and an optional field is cut into a function of its
+   own, which counts the bytes left past the span: its binder states that
+   the window holds the span's end, as the caller's test showed, so the
+   count is not negative, in the check and in the walk of a frame. *)
+let test_tail_reaches () =
+  let gate = Wire.Field.v "gate" Wire.uint8 in
+  let len = Wire.Field.v "len" Wire.uint8 in
+  let span = Wire.Field.v "span" (Wire.byte_array ~size:(Wire.Field.ref len)) in
+  let payload =
+    Wire.Field.optional "payload"
+      ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
+      Wire.uint16be
+  in
+  let tail = Wire.Field.v "tail" Wire.all_zeros in
+  let c =
+    Wire.Codec.v "Reach"
+      (fun g _ s p t -> (g, s, p, t))
+      Wire.Codec.
+        [
+          (gate $ fun (g, _, _, _) -> g);
+          (len $ fun (_, s, _, _) -> Wire.UInt8.v (String.length s));
+          (span $ fun (_, s, _, _) -> s);
+          (payload $ fun (_, _, p, _) -> p);
+          (tail $ fun (_, _, _, t) -> t);
+        ]
+  in
+  let fs = codec_files "Reach" c [ "gate"; "len"; "payload" ] in
+  has ~what:"Reach.Step.fst" (file "Reach.Step.fst" fs) [ "/\\ e <= len})" ];
+  has ~what:"Reach.OxStep.fst" (file "Reach.OxStep.fst" fs) [ "/\\ e <= len})" ];
+  has ~what:"Reach.Step.fst (frame)" (file "Reach.Step.fst" fs)
+    [ "/\\ base + stop <= P.length buf}) (current:S.t)"; "/\\ e <= stop})" ]
+
 (* A casetype is read as its tag, then the body of the case the tag
    selects, tested in order; the value 3D's parser builds of it holds each
    case as the casetype on its test, with a value in both cases. *)
@@ -1184,6 +1259,73 @@ let test_checked_lists () =
       if not (contains ~sub:"whose start and size the bytes decide" e) then
         Alcotest.failf "refused for %s" e
 
+(* A 64-bit literal is its unsigned value, as 3D's [uL] one is, and a
+   shift right and a mask of a power of two less one of 64 bits are a
+   quotient and a remainder, each mask with its lemma. *)
+let test_wide_literals () =
+  let w =
+    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+        Wire.Expr.(Wire.Field.int64 v <= Wire.Expr.int64 1000L))
+  in
+  let g = Wire.Field.v "g" ~where:Wire.is_finite Wire.float64 in
+  let c =
+    Wire.Codec.(
+      v "Wide"
+        (fun v g -> (v, g))
+        [ (w $ fun (v, _) -> v); (g $ fun (_, g) -> g) ])
+  in
+  let fs = codec_files "Wide" c [ "v"; "g" ] in
+  has ~what:"Wide.Flat.fsti" (file "Wide.Flat.fsti" fs)
+    [
+      "let logand_2047 (a:FStar.UInt.uint_t 64)";
+      "if not ((f_v1 <= 1000)) then invalid () else";
+      "if not ((((f_g2 / pow2 52) % 2048) <> 2047)) then invalid () else";
+    ]
+
+(* A shift right of a word by a constant is the quotient by its power of
+   two, as 3D's [>>] is. *)
+let test_shift_right () =
+  let n = Wire.Field.v "n" Wire.uint32be in
+  let hi = Wire.Expr.(Wire.Field.ref n lsr Wire.int 16) in
+  let c =
+    Wire.Codec.(
+      v "Shift"
+        (fun n body -> (n, body))
+        [ n $ fst; Wire.Field.v "body" (Wire.byte_slice ~size:hi) $ snd ])
+  in
+  let fs = codec_files "Shift" c [ "n" ] in
+  has ~what:"Shift.Flat.fsti"
+    (file "Shift.Flat.fsti" fs)
+    [ "let p2 = 4 + (f_n1 / pow2 16) in" ]
+
+(* An optional integer is the list of none or one of it 3D reads: its
+   bytes are read where its condition holds, which hands out its value,
+   and [None] where it does not. *)
+let test_optional_scalar () =
+  let tag = Wire.Field.v "tag" Wire.uint8 in
+  let c =
+    Wire.Codec.(
+      v "Maybe"
+        (fun tag value -> (tag, value))
+        [
+          tag $ fst;
+          Wire.Field.optional "value"
+            ~present:Wire.Expr.(Wire.Field.ref tag = Wire.int 1)
+            Wire.uint16
+          $ snd;
+        ])
+  in
+  let fs = codec_files "Maybe" c [ "tag"; "value" ] in
+  has ~what:"Maybe.Flat.fsti"
+    (file "Maybe.Flat.fsti" fs)
+    [
+      "let p2 = 1 + (if (f_tag1 = 1) then 2 else 0) in";
+      "let f_value3 = (if (f_tag1 = 1) then le s 1 2 else 0) in";
+      "valid f_tag1 (if (f_tag1 = 1) then Some (f_value3) else None)";
+    ];
+  has ~what:"Maybe.Flat.fst" (file "Maybe.Flat.fst" fs)
+    [ "let nlist_one_uint16 "; "| [x3] -> P.of_u16 x3 | _ -> 0" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -1202,6 +1344,7 @@ let suite =
       Alcotest.test_case "refused" `Quick test_refused;
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
+      Alcotest.test_case "cut facts" `Quick test_cut_facts;
       Alcotest.test_case "little-endian stores" `Quick test_le_stores;
       Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
@@ -1216,9 +1359,13 @@ let suite =
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
+      Alcotest.test_case "tail reaches" `Quick test_tail_reaches;
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;
+      Alcotest.test_case "64-bit literals and shifts" `Quick test_wide_literals;
+      Alcotest.test_case "shift right" `Quick test_shift_right;
+      Alcotest.test_case "optional scalar" `Quick test_optional_scalar;
     ] )

@@ -83,6 +83,10 @@ type elem = {
           type, or of a struct of words where there is none, any of whose values
           is valid: 3D's list of them holds exactly when its size is a multiple
           of their width. *)
+  opt : (bool T.expr * int * string) option;
+      (** Its scalar is an optional field's, of that many bytes of that 3D type,
+          on the wire where the condition holds: 3D reads a list of none or one
+          value of it. *)
 }
 
 (* An item of a 3D struct, which names its field by the label the module
@@ -316,6 +320,7 @@ let bytes size =
       float = None;
       chosen = None;
       elems = None;
+      opt = None;
     }
 
 (* The F* text of the value [v] of an integer or a [bool] field. *)
@@ -423,28 +428,6 @@ let case_field name l =
     String.sub l 0 (n - 1)
   else fail_unsupported "the F* reading of the case %s of %s" l name
 
-(* The items of the optional field [name], labelled [label], of [inner]
-   where [present] holds. *)
-let optional_items : type a.
-    name:string -> label:string -> bool T.expr -> a T.typ -> item list =
- fun ~name ~label present inner ->
-  let T.Pack_typ inner, _, _ = unwrap inner in
-  match (inner, codec_fields inner, region inner) with
-  | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
-      fail_unsupported
-        "the F* reading of an optional codec of a fixed size, which 3D reads \
-         as a list"
-  | _, Some fields, _ -> [ Opt { label; present; body = Codec_body fields } ]
-  | _, _, Some r -> [ Opt { label; present; body = Region_body r } ]
-  | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
-      [
-        Flag { label; cond = present };
-        bytes (T.If_then_else (present, size, T.Int 0));
-      ]
-  | _ ->
-      fail_unsupported "the F* reading of the optional field %s, %s" name
-        (shape inner)
-
 (* The word of the scalar field [f] of type [t], [member] its name and its
    label, under [conds]. *)
 let word ~conds ~typed (T.Field f) member t =
@@ -464,12 +447,69 @@ let word ~conds ~typed (T.Field f) member t =
           float = float_name t;
           chosen = None;
           elems = None;
+          opt = None;
         }
   | _ ->
       let (T.Pack_typ t) = t in
       fail_unsupported "the F* reading of the field %s, %s"
         (Option.value ~default:"_" f.field_name)
         (shape t)
+
+(* The 3D type of the scalar of an optional field, which 3D reads as a
+   list of none or one of it: an unsigned integer of up to 32 bits. *)
+let opt_base : type a. a T.typ -> string option = function
+  | T.Uint8 -> Some "UINT8"
+  | T.Uint16 T.Big -> Some "UINT16BE"
+  | T.Uint32 T.Big -> Some "UINT32BE"
+  | T.Uint16 T.Little -> Some "UINT16"
+  | T.Uint32 T.Little -> Some "UINT32"
+  | _ -> None
+
+(* The items of the optional field [name], labelled [label], whose inner
+   field is [field], on the wire where [present] holds: a codec is a
+   casetype on [present]; a byte string a size of none where it does not
+   hold; an integer of no condition is 3D's list of none or one of it, its
+   presence then its value, read where [present] holds. *)
+let optional_items ~name ~label present (T.Field f as field) =
+  let T.Pack_typ inner, wheres, typed = unwrap ~name f.field_typ in
+  let refuse () =
+    fail_unsupported "the F* reading of the optional field %s, %s" name
+      (shape inner)
+  in
+  match (inner, codec_fields inner, region inner) with
+  | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
+      fail_unsupported
+        "the F* reading of an optional codec of a fixed size, which 3D reads \
+         as a list"
+  | _, Some fields, _ -> [ Opt { label; present; body = Codec_body fields } ]
+  | _, _, Some r -> [ Opt { label; present; body = Region_body r } ]
+  | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
+      [
+        Flag { label; cond = present };
+        bytes (T.If_then_else (present, size, T.Int 0));
+      ]
+  | _ -> (
+      match (opt_base inner, wheres @ typed) with
+      | Some base, [] -> (
+          match
+            word ~conds:[] ~typed:false field
+              (Some (name, label))
+              (T.Pack_typ inner)
+          with
+          | Word
+              ({ size = T.Int k; float = None; sign = None; bools = []; _ } as e)
+            ->
+              [
+                Flag { label; cond = present };
+                Word
+                  {
+                    e with
+                    size = T.If_then_else (present, T.Int k, T.Int 0);
+                    opt = Some (present, k, base);
+                  };
+              ]
+          | _ -> refuse ())
+      | _ -> refuse ())
 
 (* The label the module gives each of [fields], in order, kept apart as
    {!Names.labels} keeps them: [None] for an anonymous field. *)
@@ -553,7 +593,8 @@ and items group fields =
           :: items None rest
       | T.Pack_typ (T.Optional { present; inner }) ->
           let opt =
-            optional_items ~name:(name ()) ~label:(label ()) present inner
+            optional_items ~name:(name ()) ~label:(label ()) present
+              (T.Field { f with field_typ = inner })
           in
           opt @ items None rest
       | T.Pack_typ (T.Optional_or { present; inner; default }) ->
@@ -679,30 +720,52 @@ and close group rest =
           float = None;
           chosen = None;
           elems = None;
+          opt = None;
         }
       :: items None rest
 
 (* {2 Printing} *)
 
-let rec refs : type a. a T.expr -> string list = function
-  | T.Ref (_, v) -> [ v ]
-  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> refs a @ refs b
-  | T.Div (a, b) | T.Mod (a, b) -> refs a @ refs b
-  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> refs a @ refs b
-  | T.If_then_else (c, a, b) -> refs c @ refs a @ refs b
-  | T.Eq (a, b) -> refs a @ refs b
-  | T.Ne (a, b) -> refs a @ refs b
-  | T.Lt (a, b) -> refs a @ refs b
-  | T.Le (a, b) -> refs a @ refs b
-  | T.Gt (a, b) -> refs a @ refs b
-  | T.Ge (a, b) -> refs a @ refs b
-  | T.And (a, b) | T.Or (a, b) -> refs a @ refs b
-  | T.Not a -> refs a
-  | _ -> []
-
 (* The power of two [m + 1], when [m] is one less than it. *)
 let mask m =
   if m > 0 && m < max_int && m land (m + 1) = 0 then Some (m + 1) else None
+
+(* The power of two [m + 1] of 64 bits, as an unsigned decimal, when [m]
+   is one less than it. *)
+let mask64 m =
+  if
+    (not (Int64.equal m 0L))
+    && (not (Int64.equal m (-1L)))
+    && Int64.equal (Int64.logand m (Int64.add m 1L)) 0L
+  then Fmt.kstr Option.some "%Lu" (Int64.add m 1L)
+  else None
+
+(* What an expression reads, and the masks of 64 bits it applies, which
+   its reading states a lemma of. *)
+type leaf = Name of string | Mask64 of int64
+
+let rec leaves : type a. a T.expr -> leaf list = function
+  | T.Ref (_, v) -> [ Name v ]
+  | T.Land64 (a, T.Int64 m) when Option.is_some (mask64 m) ->
+      Mask64 m :: leaves a
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> leaves a @ leaves b
+  | T.Div (a, b) | T.Mod (a, b) -> leaves a @ leaves b
+  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> leaves a @ leaves b
+  | T.Land64 (a, b) -> leaves a @ leaves b
+  | T.Lsr64 (a, b) -> leaves a @ leaves b
+  | T.If_then_else (c, a, b) -> leaves c @ leaves a @ leaves b
+  | T.Eq (a, b) -> leaves a @ leaves b
+  | T.Ne (a, b) -> leaves a @ leaves b
+  | T.Lt (a, b) -> leaves a @ leaves b
+  | T.Le (a, b) -> leaves a @ leaves b
+  | T.Gt (a, b) -> leaves a @ leaves b
+  | T.Ge (a, b) -> leaves a @ leaves b
+  | T.And (a, b) | T.Or (a, b) -> leaves a @ leaves b
+  | T.Not a -> leaves a
+  | _ -> []
+
+let refs e =
+  List.filter_map (function Name n -> Some n | Mask64 _ -> None) (leaves e)
 
 (* [e] as F* over the reading, each field [v] read as [env v]. *)
 let rec fexpr : type a. (string -> string) -> a T.expr -> string =
@@ -711,6 +774,7 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
   let op o a b = Fmt.str "(%s %s %s)" (p a) o (p b) in
   match e with
   | T.Int n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n
+  | T.Int64 n -> Fmt.str "%Lu" n
   | T.Bool b -> string_of_bool b
   | T.Ref (_, v) -> env v
   | T.Add (a, b) -> op "+" a b
@@ -722,6 +786,11 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
       Fmt.str "(%s * %d)" (p a) (1 lsl k)
   | T.Land (a, T.Int m) when Option.is_some (mask m) ->
       Fmt.str "(%s %% %d)" (p a) (Option.get (mask m))
+  | T.Lsr (a, T.Int k) when k >= 0 && k < 64 -> Fmt.str "(%s / pow2 %d)" (p a) k
+  | T.Land64 (a, T.Int64 m) when Option.is_some (mask64 m) ->
+      Fmt.str "(%s %% %s)" (p a) (Option.get (mask64 m))
+  | T.Lsr64 (a, T.Int k) when k >= 0 && k < 64 ->
+      Fmt.str "(%s / pow2 %d)" (p a) k
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (p c) (p a) (p b)
   | T.Eq (a, b) -> op "=" a b
@@ -891,15 +960,21 @@ let rec read r ~path ~env ~lim items pos outs k =
   | [] -> k pos outs
   | Word e :: rest ->
       let next = bounds r ~lookup ~lim e pos in
+      let value v text =
+        let v = r.fresh v in
+        Fmt.pf r.ppf "let %s = %s in@\n" v text;
+        let values = scalars r ~path e v in
+        ( List.map (fun (n, x, _, _) -> (n, x)) values @ env,
+          outs @ List.map (fun (_, _, o, y) -> (o, choose lookup e y)) values )
+      in
       let env, outs =
-        match (e.var, e.size) with
-        | Some v, T.Int n ->
-            let v = r.fresh v in
-            Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v e.load (pos_text pos) n;
-            let values = scalars r ~path e v in
-            ( List.map (fun (n, x, _, _) -> (n, x)) values @ env,
-              outs
-              @ List.map (fun (_, _, o, y) -> (o, choose lookup e y)) values )
+        match (e.var, e.size, e.opt) with
+        | Some v, T.Int n, _ ->
+            value v (Fmt.str "%s s %s %d" e.load (pos_text pos) n)
+        | Some v, _, Some (c, n, _) ->
+            value v
+              (Fmt.str "(if %s then %s s %s %d else 0)" (fexpr lookup c) e.load
+                 (pos_text pos) n)
         | _ -> (env, outs)
       in
       let lookup = bound env in
@@ -1091,6 +1166,19 @@ let rec nest sep = function
   | [ x ] -> x
   | x :: rest -> Fmt.str "(%s%s%s)" x sep (nest sep rest)
 
+(* The scalars of the word [e] whose component is [c], each with its name,
+   its label and its value: the list of an optional scalar holds none or
+   one. *)
+let word_values fresh e c =
+  let value f =
+    match e.opt with
+    | None -> Fmt.kstr f "(%s %s)" e.carrier c
+    | Some _ ->
+        let x = fresh "x" in
+        Fmt.kstr f "(match %s with | [%s] -> %s %s | _ -> 0)" c x e.carrier x
+  in
+  List.map (fun (n, l, f) -> (n, l, value f)) e.scalars
+
 (* The outputs of [items], read from the struct value [x]: the bindings that
    destructure [x], each [let ... in], and each output as an expression of
    the variables they bind. [types] gives the F* type of an output by its
@@ -1115,10 +1203,7 @@ and read_outputs fresh ~types ~path comps items =
         match i with
         | Word { var = None; _ } | Scan _ -> ([], [])
         | Word e ->
-            let read (n, l, f) =
-              (n, l, Fmt.kstr f "(%s %s)" e.carrier (comp i))
-            in
-            let values = List.map read e.scalars in
+            let values = word_values fresh e (comp i) in
             env := List.map (fun (n, _, v) -> (n, v)) values @ !env;
             ( [],
               List.map
@@ -1478,15 +1563,66 @@ let value_steps ~m =
     \        delta_namespace [\"%s\"]; zeta; iota; primops]"
     m
 
+(* The masks of 64 bits the expressions of [items] apply, those of their
+   structs included. *)
+let rec masks items =
+  let of_leaves l =
+    List.filter_map (function Mask64 m -> Some m | Name _ -> None) l
+  in
+  let of_opt = Option.fold ~none:[] ~some:leaves in
+  let word (e : elem) =
+    of_leaves (leaves e.size @ List.concat_map leaves e.conds)
+  in
+  let region (g : region) =
+    of_leaves (leaves g.size @ of_opt g.where) @ masks (layout None g.fields)
+  in
+  List.concat_map
+    (function
+      | Word e -> word e
+      | Flag { cond; _ } -> of_leaves (leaves cond)
+      | Const _ | Scan _ -> []
+      | Sub { fields; _ } -> masks (layout None fields)
+      | Region g -> region g
+      | Opt { present; body = Codec_body fields; _ } ->
+          of_leaves (leaves present) @ masks (layout None fields)
+      | Opt { present; body = Region_body g; _ } ->
+          of_leaves (leaves present) @ region g
+      | Cases { tag; arms; _ } ->
+          word tag
+          @ List.concat_map
+              (fun (a : arm) ->
+                of_leaves (of_opt a.guard) @ masks (layout None a.fields))
+              arms
+      | Elems { size; fields; _ } ->
+          of_leaves (leaves size) @ masks (layout None fields))
+    items
+
+(* A mask [m] of the low bits of a 64-bit word is the remainder by
+   [m + 1], as both 3D's [&] and OCaml's [Int64.logand] apply it. *)
+let pp_mask ppf m =
+  let rec bits n m =
+    if Int64.equal m 0L then n else bits (n + 1) (Int64.shift_right_logical m 1)
+  in
+  let p = Option.get (mask64 m) in
+  Fmt.pf ppf
+    "@\n\
+     let logand_%Lu (a:FStar.UInt.uint_t 64)@\n\
+    \  : Lemma (FStar.UInt.logand #64 a %Lu == a %% %s)@\n\
+    \          [SMTPat (FStar.UInt.logand #64 a %Lu)]@\n\
+    \  = assert_norm (pow2 %d == %s);@\n\
+    \    FStar.UInt.logand_mask #64 a %d@\n"
+    m m p m (bits 0 m) p (bits 0 m)
+
 let interface ~codec ~m ~tag ~outputs ~sets items =
   Fmt.str "%a"
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
         "the parser 3d.exe writes for its 3D projection, read field by field";
       Fmt.pf ppf "open WireGen.Lib@\n%a%a" open_ints items open_runtime items;
+      Fmt.pf ppf "module P = WireGen.OCaml@\n";
+      List.iter (pp_mask ppf) (List.sort_uniq Int64.compare (masks items));
       Fmt.pf ppf
-        "module P = WireGen.OCaml@\n\
-         @\n\
+        "@\n\
          (* The value 3d.exe's parser builds, its type written out but for \
          Prelude's types. *)@\n\
          let value : Type0 =@\n\
@@ -1516,172 +1652,6 @@ let interface ~codec ~m ~tag ~outputs ~sets items =
         (valid_type outputs))
     ()
 
-(* The combinators of 3D a reading needs and WireGen.Lib does not state,
-   which name the 3D parsers at their own kind: only a friend of
-   [EverParse3d.Prelude] may, so each reading states them. A byte array of
-   [n] bytes is [parse_nlist] of UINT8, which holds exactly when there are
-   [n] bytes, and takes them; a region of at most [n] bytes parses its
-   contents on its first [n] bytes, and takes them; a struct's precondition
-   is a unit, which takes no byte. [Tac.unfold_flat] unfolds
-   [parse____UINT8] to [parse_u8], and a pair hands its second parser the
-   rest of the bytes as a bare parser, so a byte array is stated at each. *)
-let combinators =
-  "let nlist_u8 (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
-   (s:LP.bytes)\n\
-  \  : Lemma (let r = LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   EP.parse____UINT8) s in\n\
-  \           (Some? r <==> Seq.length s >= U32.v n) /\\\n\
-  \           (match r with Some (_, k) -> k == U32.v n | None -> True))\n\
-  \          [SMTPat (LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   EP.parse____UINT8) s)]\n\
-  \  = fldata_u8_list (U32.v n) s\n\n\
-   let nlist_parse_u8 (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
-   (s:LP.bytes)\n\
-  \  : Lemma (let r = LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   LowParse.Spec.Int.parse_u8) s in\n\
-  \           (Some? r <==> Seq.length s >= U32.v n) /\\\n\
-  \           (match r with Some (_, k) -> k == U32.v n | None -> True))\n\
-  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c #_ \
-   #EP.kind____UINT8 LowParse.Spec.Int.parse_u8) s)];\n\
-  \                     [SMTPat ((EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   LowParse.Spec.Int.parse_u8 <: LP.bare_parser (EP.nlist n FStar.UInt8.t)) \
-   s)]]]\n\
-  \  = fldata_u8_list (U32.v n) s\n\n\
-   let at_most_eq (n:U32.t) #nz #wk (#k:EP.parser_kind nz wk) #t (p:EP.parser \
-   k t) (s:LP.bytes)\n\
-  \  : Lemma ((EP.parse_t_at_most n p <: LP.bare_parser (EP.t_at_most n t)) s ==\n\
-  \           (if Seq.length s < U32.v n then None\n\
-  \            else match (p <: LP.bare_parser t) (Seq.slice s 0 (U32.v n)) with\n\
-  \              | None -> None\n\
-  \              | Some (v, c) ->\n\
-  \                Some ((v, Seq.slice (Seq.slice s 0 (U32.v n)) c (U32.v n)), \
-   U32.v n)))\n\
-  \          [SMTPat ((EP.parse_t_at_most n p <: LP.bare_parser (EP.t_at_most \
-   n t)) s)]\n\
-  \  = if Seq.length s >= U32.v n then\n\
-  \      LowParse.Spec.Combinators.nondep_then_eq p EP.parse_all_bytes \
-   (Seq.slice s 0 (U32.v n))\n\n\
-   let unit_eq (s:LP.bytes)\n\
-  \  : Lemma ((EP.parse_unit <: LP.bare_parser unit) s == Some ((), 0))\n\
-  \          [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]\n\
-  \  = ()\n"
-
-(* [all_bytes], which takes every byte left, for a reading that reads it. *)
-let all_bytes =
-  "\n\
-   let all_bytes_eq (s:LP.bytes)\n\
-  \  : Lemma ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s == Some \
-   (s, Seq.length s))\n\
-  \          [SMTPat ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s)]\n\
-  \  = ()\n"
-
-(* [all_zeros], every byte left where each is zero, for a reading that
-   reads it: by induction on the bytes, as LowParse's list of bytes each
-   filtered. *)
-let all_zeros =
-  "\n\
-   let zero_u8 = LowParse.Spec.Combinators.parse_filter \
-   LowParse.Spec.Int.parse_u8 EP.is_zero\n\n\
-   #push-options \"--fuel 1 --ifuel 2 --z3rlimit 50\"\n\
-   let rec zeros_parse (s:LP.bytes)\n\
-  \  : Lemma (ensures (match LP.parse (LowParse.Spec.List.parse_list zero_u8) \
-   s with\n\
-  \                    | None -> R.zeros_in s 0 (Seq.length s) == false\n\
-  \                    | Some (_, k) -> R.zeros_in s 0 (Seq.length s) == true \
-   /\\ k == Seq.length s))\n\
-  \          (decreases (Seq.length s))\n\
-  \  = LowParse.Spec.List.parse_list_eq zero_u8 s;\n\
-  \    if Seq.length s > 0 then begin\n\
-  \      LowParse.Spec.Combinators.parse_filter_eq LowParse.Spec.Int.parse_u8 \
-   EP.is_zero s;\n\
-  \      LowParse.Spec.Int.parse_u8_spec' s;\n\
-  \      zeros_parse (Seq.slice s 1 (Seq.length s))\n\
-  \    end\n\
-   #pop-options\n\n\
-   let zeros_eq (s:LP.bytes)\n\
-  \  : Lemma (ensures (match LP.parse EP.parse_all_zeros s with\n\
-  \                    | None -> R.zeros_in s 0 (Seq.length s) == false\n\
-  \                    | Some (_, k) -> R.zeros_in s 0 (Seq.length s) == true \
-   /\\ k == Seq.length s))\n\
-  \          [SMTPatOr [[SMTPat (LP.parse EP.parse_all_zeros s)];\n\
-  \                     [SMTPat ((EP.parse_all_zeros <: LP.bare_parser \
-   EP.all_zeros) s)]]]\n\
-  \  = zeros_parse s\n"
-
-(* [zeroterm], the bytes up to the first zero, that one included, for a
-   reading that reads it: by induction on the bytes, as LowParse's list up
-   to a terminator, which [string_prf] names once for Z3. *)
-let nul_terminated =
-  "\n\
-   let string_prf\n\
-  \  : LowParse.Spec.ListUpTo.consumes_if_not_cond (EP.cond_string_up_to 0uy)\n\
-  \      LowParse.Spec.Int.parse_u8\n\
-  \  = fun _ _ _ -> ()\n\n\
-   let string_up_to (s:LP.bytes)\n\
-  \  : Lemma (LP.parse (EP.parse_string #EverParse3d.Kinds.kind____UINT8 \
-   #EP.___UINT8 LowParse.Spec.Int.parse_u8 0uy) s ==\n\
-  \           LP.parse (LowParse.Spec.ListUpTo.parse_list_up_to \
-   (EP.cond_string_up_to 0uy)\n\
-  \             LowParse.Spec.Int.parse_u8 string_prf) s)\n\
-  \  = assert (EP.parse_string #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 \
-   LowParse.Spec.Int.parse_u8 0uy ==\n\
-  \            LP.weaken EverParse3d.Kinds.parse_string_kind\n\
-  \              (LowParse.Spec.ListUpTo.parse_list_up_to \
-   (EP.cond_string_up_to 0uy)\n\
-  \                 LowParse.Spec.Int.parse_u8 string_prf))\n\
-  \      by (FStar.Tactics.norm [delta_only [`%EP.parse_string; `%string_prf]];\n\
-  \          FStar.Tactics.trefl ())\n\n\
-   #push-options \"--fuel 1 --ifuel 2 --z3rlimit 50\"\n\
-   let rec string_parse (s:LP.bytes)\n\
-  \  : Lemma (ensures (match LP.parse (EP.parse_string \
-   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
-   0uy) s with\n\
-  \                    | None -> R.nul_in s 0 (Seq.length s) < 0\n\
-  \                    | Some (_, k) -> k == R.nul_in s 0 (Seq.length s)))\n\
-  \          (decreases (Seq.length s))\n\
-  \  = string_up_to s;\n\
-  \    LowParse.Spec.ListUpTo.parse_list_up_to_eq (EP.cond_string_up_to 0uy)\n\
-  \      LowParse.Spec.Int.parse_u8 string_prf s;\n\
-  \    if Seq.length s > 0 then begin\n\
-  \      LowParse.Spec.Int.parse_u8_spec' s;\n\
-  \      string_parse (Seq.slice s 1 (Seq.length s));\n\
-  \      string_up_to (Seq.slice s 1 (Seq.length s))\n\
-  \    end\n\
-   #pop-options\n\n\
-   let string_eq (s:LP.bytes)\n\
-  \  : Lemma (ensures (match LP.parse (EP.parse_string \
-   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
-   0uy) s with\n\
-  \                    | None -> R.nul_in s 0 (Seq.length s) < 0\n\
-  \                    | Some (_, k) -> k == R.nul_in s 0 (Seq.length s)))\n\
-  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_string \
-   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
-   0uy) s)];\n\
-  \                     [SMTPat ((EP.parse_string \
-   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
-   0uy <: LP.bare_parser (EP.cstring EP.___UINT8 0uy)) s)]]]\n\
-  \  = string_parse s\n"
-
-(* The value of a byte array, which a reading of an integer of a computed
-   width reads. *)
-let byte_values =
-  "\n\
-   let nlist_u8_value (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
-   (s:LP.bytes)\n\
-  \  : Lemma (match LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   LowParse.Spec.Int.parse_u8) s with\n\
-  \           | Some (l, _) -> be (Seq.seq_of_list l) 0 (U32.v n) == be s 0 \
-   (U32.v n) /\\\n\
-  \                            le (Seq.seq_of_list l) 0 (U32.v n) == le s 0 \
-   (U32.v n)\n\
-  \           | None -> True)\n\
-  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c #_ \
-   #EP.kind____UINT8 LowParse.Spec.Int.parse_u8) s)];\n\
-  \                     [SMTPat ((EP.parse_nlist n c #_ #EP.kind____UINT8 \
-   LowParse.Spec.Int.parse_u8 <: LP.bare_parser (EP.nlist n FStar.UInt8.t)) \
-   s)]]]\n\
-  \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
-
 (* The lists of [items] of elements wider than a byte, by their width and
    3D type, [None] for a struct. *)
 let rec lists items =
@@ -1699,31 +1669,6 @@ let rec lists items =
                arms)
        items)
 
-(* A list of [n] bytes of the elements of any parser that any [w] bytes
-   fill, a struct of words 3D reads with no condition. The lemma names [w],
-   which the reading's test of [n] names: Z3 takes [n % w] for the same
-   remainder by the parser's size only where that size is [w] itself. *)
-let nlist_total w =
-  Fmt.str
-    "\n\
-     let nlist_total_%d (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
-    \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
-    \  : Lemma (requires LowParse.Spec.List.serialize_list_precond k /\\\n\
-    \                    k.LP.parser_kind_low == %d /\\\n\
-    \                    k.LP.parser_kind_high == Some k.LP.parser_kind_low /\\\n\
-    \                    k.LP.parser_kind_metadata == Some \
-     LP.ParserKindMetadataTotal)\n\
-    \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
-    \                    (Some? r <==> Seq.length s >= U32.v n /\\ U32.v n %% \
-     %d == 0) /\\\n\
-    \                    (match r with Some (_, l) -> l == U32.v n | None -> \
-     True)))\n\
-    \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
-    \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
-     (EP.nlist n t)) s)]]]\n\
-    \  = fldata_list_total p (U32.v n) s\n"
-    w w w
-
 (* The strides of the lists of [items] of elements with checks. *)
 let rec checked_lists items =
   List.sort_uniq compare
@@ -1739,29 +1684,6 @@ let rec checked_lists items =
                (fun (a : arm) -> checked_lists (layout None a.fields))
                arms)
        items)
-
-(* A list of [n] bytes of the elements of [w] bytes of any parser of a
-   constant size, which holds where each element does, named by [w] as
-   [nlist_total] is. *)
-let nlist_all w =
-  Fmt.str
-    "\n\
-     let nlist_all_%d (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
-    \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
-    \  : Lemma (requires WireGen.Loop.const_size k /\\ k.LP.parser_kind_low == \
-     %d)\n\
-    \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
-    \                    (Some? r <==>\n\
-    \                     (U32.v n <= Seq.length s && U32.v n %% %d = 0 &&\n\
-    \                      WireGen.Loop.holds 0 (U32.v n) %d ()\n\
-    \                        (WireGen.Loop.parsed p s 0 (U32.v n) %d) 0)) /\\\n\
-    \                    (match r with Some (_, l) -> l == U32.v n | None -> \
-     True)))\n\
-    \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
-    \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
-     (EP.nlist n t)) s)]]]\n\
-    \  = WireGen.Loop.fldata_all p (U32.v n) s\n"
-    w w w w w
 
 (* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
    at the two forms a reading meets, as [nlist_u8] states that of bytes. *)
@@ -1795,23 +1717,59 @@ let list_base w base =
     (nlist ("EP.parse____" ^ base))
     (nlist lowparse) (nlist lowparse) value base
 
+(* The optional scalars of [items], by their 3D type and width. *)
+let rec opts items =
+  List.sort_uniq compare
+    (List.concat_map
+       (function
+         | Word { opt = Some (_, k, base); _ } -> [ (base, k) ]
+         | Word _ | Flag _ | Const _ | Scan _ -> []
+         | Sub { fields; _ } | Region { fields; _ } | Elems { fields; _ } ->
+             opts (layout None fields)
+         | Opt { body; _ } -> opts (layout None (body_fields body))
+         | Cases { arms; _ } ->
+             List.concat_map (fun (a : arm) -> opts (layout None a.fields)) arms)
+       items)
+
+(* 3D's list of the optional scalar of the 3D type [base], of [k] bytes,
+   at the forms a reading meets: none in no byte, else the value of its
+   [k] bytes. *)
+let opt_values (base, k) =
+  let lowparse, value, load =
+    match base with
+    | "UINT8" -> ("LowParse.Spec.Int.parse_u8", "FStar.UInt8", "be")
+    | "UINT16BE" -> ("LowParse.Spec.Int.parse_u16", "FStar.UInt16", "be")
+    | "UINT32BE" -> ("LowParse.Spec.Int.parse_u32", "FStar.UInt32", "be")
+    | "UINT16" -> ("LowParse.Spec.BoundedInt.parse_u16_le", "FStar.UInt16", "le")
+    | "UINT32" -> ("LowParse.Spec.BoundedInt.parse_u32_le", "FStar.UInt32", "le")
+    | b -> fail_unsupported "the F* reading of an optional %s" b
+  in
+  let nlist p = Fmt.str "EP.parse_nlist n c #_ #EP.kind____%s %s" base p in
+  let own = nlist ("EP.parse____" ^ base) in
+  Fmt.str
+    "\n\
+     let nlist_one_%s (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
+     (s:LP.bytes)\n\
+    \  : Lemma (let r = LP.parse (%s) s in\n\
+    \           (U32.v n == 0 ==> r == Some ([], 0)) /\\\n\
+    \           (U32.v n == %d ==>\n\
+    \              r == (if Seq.length s >= %d then Some ([%s.uint_to_t (%s s \
+     0 %d)], %d) else None)))\n\
+    \          [SMTPatOr [[SMTPat (LP.parse (%s) s)];\n\
+    \                     [SMTPat (LP.parse (%s) s)];\n\
+    \                     [SMTPat ((%s <: LP.bare_parser (EP.nlist n %s.t)) \
+     s)]]]\n\
+    \  = if U32.v n = 0 then fldata_list_none EP.parse____%s s\n\
+    \    else if U32.v n = %d then fldata_list_one EP.parse____%s %d s\n"
+    (String.lowercase_ascii base)
+    own k k value load k k own (nlist lowparse) (nlist lowparse) value base k
+    base k
+
 (* The lemma of a list of the reading: of elements of a 3D type, or of a
    struct, any list of a total parser of a constant size. *)
 let list_values = function
-  | w, None -> nlist_total w
+  | w, None -> Lemmas.nlist_total w
   | w, Some base -> list_base w base
-
-(* [value] normalised once, here where [friend] shows 3d.exe's definitions:
-   [value] itself is the normalisation of the 3D type, done again at each
-   use. Its rlimit is for the arithmetic of 3D's types, checked again in
-   their normal form. *)
-let value_nf =
-  "#push-options \"--z3rlimit 50 --fuel 0 --ifuel 0\"\n\
-   let value_nf : Type0 =\n\
-  \  FStar.Tactics.synth_by_tactic (fun () ->\n\
-  \    FStar.Tactics.exact\n\
-  \      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))\n\
-   #pop-options\n"
 
 (* The bytes of the words before the first item of a size the bytes
    decide: every reading shorter than them is invalid. *)
@@ -1869,16 +1827,17 @@ let implementation ~codec ~m ~tag ~outputs items =
          @\n\
          %s@\n"
         m open_ints items open_runtime items
-        (combinators
-        ^ (if reads is_bytes items then byte_values else "")
-        ^ (if scans (( = ) All) items then all_bytes else "")
-        ^ (if scans (( = ) Zeros) items then all_zeros else "")
+        (Lemmas.combinators
+        ^ (if reads is_bytes items then Lemmas.byte_values else "")
+        ^ (if scans (( = ) All) items then Lemmas.all_bytes else "")
+        ^ (if scans (( = ) Zeros) items then Lemmas.all_zeros else "")
         ^ (if scans (function Nul _ -> true | _ -> false) items then
-             nul_terminated
+             Lemmas.nul_terminated
            else "")
         ^ String.concat "" (List.map list_values (lists items))
-        ^ String.concat "" (List.map nlist_all (checked_lists items)))
-        m tag (value_steps ~m) m tag value_nf;
+        ^ String.concat "" (List.map Lemmas.nlist_all (checked_lists items))
+        ^ String.concat "" (List.map opt_values (opts items)))
+        m tag (value_steps ~m) m tag Lemmas.value_nf;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)
     ()
