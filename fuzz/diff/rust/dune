@@ -108,3 +108,17 @@
     --
     ./fuzz.exe
     @@))))
+
+; The inputs of fixed crashes, each replayed once.
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (and
+   (= %{env:BUILD_RUST=} "1")
+   (<> %{profile} afl)))
+ (deps
+  (glob_files regressions/*))
+ (action
+  (system
+   "for f in %{deps}; do %{exe:fuzz.exe} $f || { echo \"fuzz: regression $f fails\" >&2; exit 1; }; done")))
