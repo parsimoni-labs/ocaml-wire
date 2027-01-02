@@ -73,12 +73,12 @@ let test_agrees_with_codec () =
       match order with T.Msb_first -> Msb_first | T.Lsb_first -> Lsb_first
     in
     Codec.(
-      Field.v (Fmt.str "f%d" i) (bits ~bit_order ~width (base_of base))
+      Field.make (Fmt.str "f%d" i) (bits ~bit_order ~width (base_of base))
       $ fun r -> List.nth r i)
   in
   let fields = List.mapi field spec in
   let c =
-    Codec.v "Layout"
+    Codec.make "Layout"
       (fun a b c d e f g -> [ a; b; c; d; e; f; g ])
       (match fields with
       | [ a; b; c; d; e; f; g ] -> Codec.[ a; b; c; d; e; f; g ]
@@ -139,10 +139,10 @@ let test_leaf () =
 (* The C type of field [a] in the [<Name>Fields] struct. [mk] receives a ref to
    a gate field declared before [a]. *)
 let member_c_type mk =
-  let f_g = Field.v "g" uint8 in
+  let f_g = Field.make "g" uint8 in
   let f_a = mk (Field.ref f_g) in
   let c =
-    Codec.v "T"
+    Codec.make "T"
       (fun _ a -> a)
       Codec.[ (f_g $ fun _ -> UInt8.zero); (f_a $ fun a -> a) ]
   in
@@ -160,7 +160,7 @@ let test_visitor_member_c_types () =
   let gated_or t d g =
     Field.optional_or "a" ~present:Expr.(g <> int 0) ~default:d t
   in
-  let plain t _ = Field.v "a" t in
+  let plain t _ = Field.make "a" t in
   let ev = [ ("A", 0); ("B", 1) ] in
   let check name expected got = Alcotest.(check string) name expected got in
   check "map uint8" "uint8_t" (member_c_type (plain (id uint8)));
@@ -168,7 +168,7 @@ let test_visitor_member_c_types () =
   check "map uint64" "uint64_t" (member_c_type (plain (id uint64)));
   check "enum uint8" "uint8_t" (member_c_type (plain (enum "E" ev uint8)));
   check "enum uint16" "uint16_t" (member_c_type (plain (enum "E" ev uint16be)));
-  let refined t _ = Field.v "a" ~where:(fun _ -> Expr.bool true) t in
+  let refined t _ = Field.make "a" ~where:(fun _ -> Expr.bool true) t in
   check "where uint16" "uint16_t" (member_c_type (refined uint16));
   check "where uint64" "uint64_t" (member_c_type (refined uint64));
   check "static optional uint8" "uint8_t" (member_c_type (static uint8));

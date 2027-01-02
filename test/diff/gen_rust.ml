@@ -1,5 +1,5 @@
 (* Writes the Rust backend of the differential fuzzer into the directory named
-   first: the modules [Wire_rust.v] generates for each codec of
+   first: the modules [Wire_rust.make] generates for each codec of
    [Diff_backend.codecs], and [lib.rs], which builds them into one [no_std]
    static library whose C entry point [wire_rs_call] runs one operation of one
    codec's modules. Writes [rust_index.ml] in the current directory: each
@@ -379,7 +379,7 @@ let view_glue (all : V.t) full =
    generator takes it. *)
 let module_of ?reduction ~name c ls =
   let make reduces paths =
-    Wire_rust.v ~name ~folds:[ Wire_gen.fold_paths paths ] ~reduces c
+    Wire_rust.make ~name ~folds:[ Wire_gen.fold_paths paths ] ~reduces c
   in
   let ls = Fold_paths.accepted (make []) ls in
   let paths = List.map (fun (l : Fold_paths.leaf) -> l.path) ls in
@@ -391,9 +391,9 @@ let module_of ?reduction ~name c ls =
       | m -> (ls, m, true)
       | exception Invalid_argument _ -> (ls, make [] paths, false))
 
-(* Each codec [Wire_rust.v] takes, as case [id], or its refusal. *)
+(* Each codec [Wire_rust.make] takes, as case [id], or its refusal. *)
 let case ~group ~structured ~id label c =
-  let all = V.v c in
+  let all = V.make c in
   let outputs = List.map fst (Wire_ocaml.outputs c) @ tails all "" all.root in
   let leaves = Fold_paths.leaves c in
   let name = Fmt.str "c%d" id in
@@ -713,7 +713,7 @@ let () =
         if List.exists (fun c -> c.group = "sampled" && c.label = label) cases
         then None
         else
-          match Wire_rust.v (Fuzz_gen.codec g) with
+          match Wire_rust.make (Fuzz_gen.codec g) with
           | _ -> None
           | exception Invalid_argument msg -> Some (label, msg))
       Diff_ocaml.scan_codecs

@@ -21,11 +21,11 @@ let paths c =
         | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
-  go "" (Wire_ocaml.Views.v c)
+  go "" (Wire_ocaml.Views.make c)
 
 let scanner c =
   Wire_ocaml.(
-    to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths (paths c) ] c))
+    to_ml (make ~target:`OCaml ~folds:[ Wire_gen.fold_paths (paths c) ] c))
 
 (* An Ethernet, IPv4 and TCP header of [Packet_stack.codec] in 64 bytes,
    which [edit] changes. *)

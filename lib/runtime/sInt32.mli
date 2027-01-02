@@ -49,12 +49,12 @@ val to_int_opt : t -> int option
     too narrow to hold it. Always [Some] on a 64-bit host. Prefer it to
     {!to_int} on any path that must not silently drop the top bits. *)
 
-val [@zero_alloc] v : int -> t
-(** [v n] is [n] as a signed 32-bit value. Raises [Invalid_argument] when [n] is
-    outside the range. {!v_opt} is its total counterpart. *)
+val [@zero_alloc] of_int : int -> t
+(** [of_int n] is [n] as a signed 32-bit value. Raises [Invalid_argument] when
+    [n] is outside the range. {!of_int_opt} is its total counterpart. *)
 
-val v_opt : int -> t option
-(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
+val of_int_opt : int -> t option
+(** [of_int_opt n] is [Some (of_int n)], or [None] where {!of_int} raises. *)
 
 (**/**)
 

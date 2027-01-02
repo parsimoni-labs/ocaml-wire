@@ -17,26 +17,26 @@ let check_refused what want f =
 
 (* A field [a] of [typ], then a [uint16be] [l] whose constraint is [f a l]. *)
 let constrained typ f () =
-  let a = Field.v "a" typ in
-  Codec.v "Arith"
+  let a = Field.make "a" typ in
+  Codec.make "Arith"
     (fun a l -> (a, l))
     Codec.
       [
         a $ fst;
-        Field.v "l" uint16be ~where:(fun l -> f (Field.ref a) (Field.ref l))
+        Field.make "l" uint16be ~where:(fun l -> f (Field.ref a) (Field.ref l))
         $ snd;
       ]
 
 (* An IPv4-like first byte, then [Length] constrained by [f ihl]. *)
 let header f =
-  let ihl = Field.v "IHL" (bits ~width:4 U8) in
-  Codec.v "Header"
+  let ihl = Field.make "IHL" (bits ~width:4 U8) in
+  Codec.make "Header"
     (fun v i l -> (v, i, l))
     Codec.
       [
-        (Field.v "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
+        (Field.make "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
         (ihl $ fun (_, i, _) -> i);
-        ( Field.v "Length" uint16be ~where:(fun l ->
+        ( Field.make "Length" uint16be ~where:(fun l ->
               f (Field.ref ihl) (Field.ref l))
         $ fun (_, _, l) -> l );
       ]
@@ -65,13 +65,13 @@ let test_arith_widened () =
     (constrained uint8 Expr.(fun a l -> a >= int 1 && l >= a - int 1) ())
     "(a - 1)";
   projects_to "a lsl 2 in a size"
-    (let n = Field.v "n" uint8 in
-     Codec.v "SizeShift"
+    (let n = Field.make "n" uint8 in
+     Codec.make "SizeShift"
        (fun n d -> (n, d))
        Codec.
          [
            n $ fst;
-           Field.v "d" (byte_array ~size:Expr.(Field.ref n lsl int 2)) $ snd;
+           Field.make "d" (byte_array ~size:Expr.(Field.ref n lsl int 2)) $ snd;
          ])
     "[:byte-size (((UINT16) n) << 2)]"
 
@@ -128,24 +128,26 @@ let test_arith_refused () =
     (constrained uint64be Expr.(fun a l -> l >= a + int 1));
   check_refused "a masked uint64 sum, which F* bounds by its type" true
     (constrained uint64be Expr.(fun a l -> l >= (a land int 255) + int 1));
-  let f = Field.v "f" float32be in
+  let f = Field.make "f" float32be in
   check_refused "a float ordered from another field" true (fun () ->
-      Codec.v "FloatCross"
+      Codec.make "FloatCross"
         (fun f v -> (f, v))
         Codec.
           [
             f $ fst;
-            Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref f < Field.ref v))
+            Field.make "v" uint8 ~where:(fun v ->
+                Expr.(Field.ref f < Field.ref v))
             $ snd;
           ]);
   check_refused "a float compared for equality from another field" false
     (fun () ->
-      Codec.v "FloatCrossEq"
+      Codec.make "FloatCrossEq"
         (fun f v -> (f, v))
         Codec.
           [
             f $ fst;
-            Field.v "v" uint8 ~where:(fun _ -> Expr.(Field.ref f = int 0)) $ snd;
+            Field.make "v" uint8 ~where:(fun _ -> Expr.(Field.ref f = int 0))
+            $ snd;
           ])
 
 (* 3D reads a signed field as its unsigned bit pattern in a presence condition
@@ -154,8 +156,8 @@ let test_arith_refused () =
    presence condition is checked when the codec is built. *)
 let test_arith_presence_and_size () =
   let gated typ present () =
-    let n = Field.v "n" typ in
-    Codec.v "Gated"
+    let n = Field.make "n" typ in
+    Codec.make "Gated"
       (fun n d -> (n, d))
       Codec.
         [
@@ -164,11 +166,13 @@ let test_arith_presence_and_size () =
         ]
   in
   let sized typ span () =
-    let n = Field.v "n" typ in
-    Codec.v "Sized"
+    let n = Field.make "n" typ in
+    Codec.make "Sized"
       (fun n d -> (n, d))
       Codec.
-        [ n $ fst; Field.v "d" (byte_array ~size:(span (Field.ref n))) $ snd ]
+        [
+          n $ fst; Field.make "d" (byte_array ~size:(span (Field.ref n))) $ snd;
+        ]
   in
   projects_to "an int8 presence"
     (gated int8 Expr.(fun n -> n >= int 5) ())
@@ -192,9 +196,9 @@ let test_arith_presence_and_size () =
   check_refused "a constant size below 2^32" false
     (sized uint8 (fun _ -> int 0x2000_0000));
   let per_byte f () =
-    Codec.v "PerByte" Fun.id
+    Codec.make "PerByte" Fun.id
       Codec.
-        [ Field.v "d" (byte_array_where ~size:(int 4) ~per_byte:f) $ Fun.id ]
+        [ Field.make "d" (byte_array_where ~size:(int 4) ~per_byte:f) $ Fun.id ]
   in
   check_refused "a per-byte subtraction that can go below zero" true
     (per_byte Expr.(fun b -> b - int 1 <= int 200));
@@ -228,9 +232,9 @@ let test_arith_wide () =
   Alcotest.(check bool) "a = 4" true (decodes near "\004\000\000");
   Alcotest.(check bool) "a = 5" false (decodes near "\005\000\000");
   Alcotest.(check bool) "a = 255" true (decodes near "\255\000\000");
-  let a = Field.v "a" uint32be in
+  let a = Field.make "a" uint32be in
   let square =
-    Codec.v "Square"
+    Codec.make "Square"
       (fun a d -> (a, d))
       Codec.
         [
@@ -264,16 +268,18 @@ let test_arith_wide () =
    as written. An action's arithmetic is checked and widened as a
    constraint's is. *)
 let test_arith_regions_and_actions () =
-  let inner = Codec.v "Inner" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
-  let a = Field.v "a" uint8 in
+  let inner =
+    Codec.make "Inner" Fun.id Codec.[ Field.make "x" uint8 $ Fun.id ]
+  in
+  let a = Field.make "a" uint8 in
   let sized span = nested ~size:(span (Field.ref a)) (codec inner) in
   let region span () =
-    Codec.v "Region"
+    Codec.make "Region"
       (fun a r -> (a, r))
-      Codec.[ a $ fst; Field.v "r" (sized span) $ snd ]
+      Codec.[ a $ fst; Field.make "r" (sized span) $ snd ]
   in
   let optional span () =
-    Codec.v "OptRegion"
+    Codec.make "OptRegion"
       (fun a r -> (a, r))
       Codec.
         [
@@ -288,8 +294,8 @@ let test_arith_regions_and_actions () =
     (optional Expr.(fun a -> a * int 4) ())
     "where ((a <= 255))";
   check_refused "a uint32 product sizing an optional region" true (fun () ->
-      let a = Field.v "a" uint32be in
-      Codec.v "OptRegion32"
+      let a = Field.make "a" uint32be in
+      Codec.make "OptRegion32"
         (fun a r -> (a, r))
         Codec.
           [
@@ -300,7 +306,7 @@ let test_arith_regions_and_actions () =
             $ snd;
           ]);
   let mapped () =
-    Codec.v "OptRegionMapped"
+    Codec.make "OptRegionMapped"
       (fun a r -> (a, r))
       Codec.
         [
@@ -320,10 +326,10 @@ let test_arith_regions_and_actions () =
     "(((UINT16) a) * 4)";
   let act f () =
     let out = Param.output "out" uint16be in
-    Codec.v "Act" Fun.id
+    Codec.make "Act" Fun.id
       Codec.
         [
-          Field.v "a" uint8
+          Field.make "a" uint8
             ~action:(Action.on_success [ Action.assign out (f (Field.ref a)) ])
           $ Fun.id;
         ]
@@ -343,20 +349,20 @@ let test_arith_assignments () =
   let out32 = Param.output "out" uint32be in
   (* [x], then [y] whose action is [stmts x]. *)
   let after x stmts () =
-    Codec.v "Assign"
+    Codec.make "Assign"
       (fun x y -> (x, y))
       Codec.
         [
           x $ fst;
-          Field.v "y" uint8 ~action:(Action.on_success (stmts (Field.ref x)))
+          Field.make "y" uint8 ~action:(Action.on_success (stmts (Field.ref x)))
           $ snd;
         ]
   in
-  let x16 = Field.v "x" uint16be in
+  let x16 = Field.make "x" uint16be in
   let bounded =
-    Field.v "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
+    Field.make "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
   in
-  let x8 = Field.v "x" uint8 in
+  let x8 = Field.make "x" uint8 in
   check_refused "a uint16 field into a uint8 output" true
     (after x16 (fun x -> [ Action.assign out8 x ]));
   projects_to "a bounded uint16 field into a uint8 output"
@@ -381,7 +387,7 @@ let test_arith_assignments () =
     "*out = ((UINT8) (sizeof (this)));";
   check_refused "sizeof this past 255 into a uint8 output" true
     (after
-       (Field.v "x" (byte_array ~size:(int 300)))
+       (Field.make "x" (byte_array ~size:(int 300)))
        (fun _ -> [ Action.assign out8 sizeof_this ]));
   projects_to "sizeof this into a uint32 output"
     (after x8 (fun _ -> [ Action.assign out32 sizeof_this ]) ())
@@ -401,16 +407,16 @@ let test_arith_per_byte () =
   check_refused "a parameter in a per-byte condition" true
     (pb Expr.(fun b -> b <= Param.expr lim));
   check_refused "another field in a per-byte condition" true
-    (pb Expr.(fun b -> b <= Field.ref (Field.v "n" uint8)));
+    (pb Expr.(fun b -> b <= Field.ref (Field.make "n" uint8)));
   check_refused "sizeof this in a per-byte condition" false
     (pb Expr.(fun b -> b <= sizeof_this));
   check_refused "a per-byte b + 1 into its byte" false
     (pb Expr.(fun b -> b + int 1 <= int 200));
   let c =
-    Codec.v "PerByteThis" Fun.id
+    Codec.make "PerByteThis" Fun.id
       Codec.
         [
-          Field.v "d"
+          Field.make "d"
             (byte_array_where ~size:(int 2)
                ~per_byte:Expr.(fun b -> b <= sizeof_this))
           $ Fun.id;
@@ -424,15 +430,15 @@ let test_arith_per_byte () =
    an action reads only the bitfields the codec declares after its own. *)
 let test_arith_bit_actions () =
   let out = Param.output "out" uint8 in
-  let a = Field.v "a" (bits ~width:4 U8) in
-  let b = Field.v "b" (bits ~width:4 U8) in
+  let a = Field.make "a" (bits ~width:4 U8) in
+  let b = Field.make "b" (bits ~width:4 U8) in
   let word act_a act_b () =
-    Codec.v "BitActs"
+    Codec.make "BitActs"
       (fun a b -> (a, b))
       Codec.
         [
-          Field.v "a" (bits ~width:4 U8) ?action:act_a $ fst;
-          Field.v "b" (bits ~width:4 U8) ?action:act_b $ snd;
+          Field.make "a" (bits ~width:4 U8) ?action:act_a $ fst;
+          Field.make "b" (bits ~width:4 U8) ?action:act_b $ snd;
         ]
   in
   let assign e = Some (Action.on_act [ Action.assign out e ]) in

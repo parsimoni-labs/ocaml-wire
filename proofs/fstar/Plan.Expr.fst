@@ -54,7 +54,7 @@ type expr =
 (* A quotient as the generated code computes it (Lower_walk_terms.unsigned_divide): OCaml's
    [/], which rounds towards zero, and 0 where the divisor is 0, which the
    code tests unless the ranges prove the divisor positive
-   ([divides_plain]). Codec.v refuses a divisor that can be zero where its
+   ([divides_plain]). Codec.make refuses a divisor that can be zero where its
    checks run in order, so in a walk the codec divides by no zero either.
    The solver sees these three only where a lemma below reveals them: the
    proofs about walks need none of their arithmetic. *)

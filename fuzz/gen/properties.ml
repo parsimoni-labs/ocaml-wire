@@ -281,7 +281,7 @@ type 'r addressed = {
       (* Whether [acodec] is the gen's own codec, which its env was made for. *)
 }
 
-(* A [Codec.v] gen is addressed through its own codec and field list; any other
+(* A [Codec.make] gen is addressed through its own codec and field list; any other
    gen through the one-field record [codec_of_typ] wraps its typ in, the same
    wire format. A rejection may name either spelling's fields. *)
 let addressed g =
@@ -290,7 +290,7 @@ let addressed g =
   match g.fields with
   | [] ->
       let field = leaf_field g.typ in
-      let acodec = Wire.Codec.v leaf_codec_name Fun.id [ field ] in
+      let acodec = Wire.Codec.make leaf_codec_name Fun.id [ field ] in
       {
         acodec;
         achecks =

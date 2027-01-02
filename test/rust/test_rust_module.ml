@@ -159,10 +159,10 @@ let test_elems () =
    the codec's error; in an element, by the check of each element. *)
 let test_bytes_where () =
   let c =
-    Codec.v "Printable" Fun.id
+    Codec.make "Printable" Fun.id
       Codec.
         [
-          Field.v "w"
+          Field.make "w"
             (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
                  Expr.(b >= int 32)))
           $ Fun.id;
@@ -252,10 +252,10 @@ let test_params () =
    OCaml's escapes are not. *)
 let test_literals () =
   let c =
-    Codec.v "C" Fun.id
+    Codec.make "C" Fun.id
       Codec.
         [
-          Field.v "a\"b\\c\nd" uint8 ~where:(fun self ->
+          Field.make "a\"b\\c\nd" uint8 ~where:(fun self ->
               Expr.(Field.ref self > int 0))
           $ Fun.id;
         ]

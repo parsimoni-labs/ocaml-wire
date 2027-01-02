@@ -264,7 +264,7 @@ let emit_streams ~count ~emit ~rng ~center ~draw_params seeded =
     emit (draw_params (), random_bytes rng len)
   done
 
-let v ~count ppf c =
+let pp ~count ppf c =
   let rng = Random.State.make [| 0x5eed51 |] in
   let schema = Wire.Everparse.project ~mode:`Standalone c in
   let name = Wire.Everparse.name schema in

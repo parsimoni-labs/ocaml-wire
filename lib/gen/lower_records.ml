@@ -330,7 +330,7 @@ let field_checks ((f : field), (x : Ir.var)) =
 let conversion ((f : field), (x : Ir.var)) =
   match (f.map, carrier Target.ocaml f) with
   | Some _, Carrier ((U8 | U16 | S8 | S16) as c) ->
-      let v = Ir.Rt (carrier_module c ^ ".v", [ (Pos, Var x) ]) in
+      let v = Ir.Rt (carrier_module c ^ ".of_int", [ (Pos, Var x) ]) in
       Some (fun body -> Ir.Let (Ir.var "typed" (Carrier c), v, body))
   | _ -> None
 

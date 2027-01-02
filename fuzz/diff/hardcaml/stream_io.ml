@@ -43,9 +43,9 @@ type t = {
 
 let statistics t = t.statistics
 
-let v ~packing ~bytes ~capacity ~max_length plan =
+let make ~packing ~bytes ~capacity ~max_length plan =
   let stream =
-    H.Stream.v ~packing ~capacity ~max_length ~clock:(S.input "clock" 1)
+    H.Stream.make ~packing ~capacity ~max_length ~clock:(S.input "clock" 1)
       ~reset:(S.input "reset" 1) ~valid:(S.input "input_valid" 1)
       ~data:(S.input "input_data" (bytes * 8))
       ~keep:(S.input "input_keep" bytes)

@@ -12,12 +12,12 @@
 
 type t = private int
 
-val [@zero_alloc] v : int -> t
-(** [v n] is [n] as a signed 8-bit value. Raises [Invalid_argument] when [n] is
-    outside [[-128, 127]]. {!v_opt} is its total counterpart. *)
+val [@zero_alloc] of_int : int -> t
+(** [of_int n] is [n] as a signed 8-bit value. Raises [Invalid_argument] when
+    [n] is outside [[-128, 127]]. {!of_int_opt} is its total counterpart. *)
 
-val v_opt : int -> t option
-(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
+val of_int_opt : int -> t option
+(** [of_int_opt n] is [Some (of_int n)], or [None] where {!of_int} raises. *)
 
 val to_int : t -> int
 (** [to_int t] is the value as a native [int]. Total and exact on every target:

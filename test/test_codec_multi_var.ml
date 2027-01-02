@@ -13,14 +13,14 @@ type tm_like = {
   fecf : UInt16.t option;
 }
 
-let f_tm_data_len = Field.v "DataLen" uint8
+let f_tm_data_len = Field.make "DataLen" uint8
 
 let tm_like_codec ~ocf ~fecf =
-  Codec.v "TmLike"
+  Codec.make "TmLike"
     (fun hdr data_len packets ocf fecf -> { hdr; data_len; packets; ocf; fecf })
     Codec.
       [
-        (Field.v "Hdr" uint16be $ fun r -> r.hdr);
+        (Field.make "Hdr" uint16be $ fun r -> r.hdr);
         (f_tm_data_len $ fun r -> r.data_len);
         ( Field.repeat "Packets" ~size:(Field.ref f_tm_data_len)
             (codec packet_codec)
@@ -74,16 +74,16 @@ let test_tm_like_roundtrip () =
   let c = tm_like_codec ~ocf:true ~fecf:true in
   let original =
     {
-      hdr = UInt16.v 0xBBBB;
-      data_len = UInt8.v 9;
+      hdr = UInt16.of_int 0xBBBB;
+      data_len = UInt8.of_int 9;
       packets =
         [
-          ({ id = UInt8.v 0x0A; data = UInt16.v 0x000A } : packet);
-          ({ id = UInt8.v 0x0B; data = UInt16.v 0x000B } : packet);
-          ({ id = UInt8.v 0x0C; data = UInt16.v 0x000C } : packet);
+          ({ id = UInt8.of_int 0x0A; data = UInt16.of_int 0x000A } : packet);
+          ({ id = UInt8.of_int 0x0B; data = UInt16.of_int 0x000B } : packet);
+          ({ id = UInt8.of_int 0x0C; data = UInt16.of_int 0x000C } : packet);
         ];
       ocf = Some (Wire.Private.UInt32.of_int32 0xDEADBEEFl);
-      fecf = Some (UInt16.v 0xCAFE);
+      fecf = Some (UInt16.of_int 0xCAFE);
     }
   in
   let buf = Bytes.create 18 in
@@ -120,22 +120,24 @@ type cfdp_hdr = {
   dst : string;
 }
 
-let f_cfdp_eid_len = Field.v "EIDLen" uint8
-let f_cfdp_txseq_len = Field.v "TxSeqLen" uint8
+let f_cfdp_eid_len = Field.make "EIDLen" uint8
+let f_cfdp_txseq_len = Field.make "TxSeqLen" uint8
 
 let f_cfdp_src =
-  Field.v "SourceEID" (byte_array ~size:Expr.(Field.ref f_cfdp_eid_len + int 1))
+  Field.make "SourceEID"
+    (byte_array ~size:Expr.(Field.ref f_cfdp_eid_len + int 1))
 
 let f_cfdp_txseq =
-  Field.v "TxSeqNum"
+  Field.make "TxSeqNum"
     (byte_array ~size:Expr.(Field.ref f_cfdp_txseq_len + int 1))
 
 let f_cfdp_dst =
-  Field.v "DestEID" (byte_array ~size:Expr.(Field.ref f_cfdp_eid_len + int 1))
+  Field.make "DestEID"
+    (byte_array ~size:Expr.(Field.ref f_cfdp_eid_len + int 1))
 
 let cfdp_codec =
   let open Codec in
-  v "CFDPHeader"
+  make "CFDPHeader"
     (fun eid_len txseq_len src txseq dst ->
       { eid_len; txseq_len; src; txseq; dst })
     [
@@ -164,8 +166,8 @@ let test_multi_var_decode () =
 let test_multi_var_roundtrip () =
   let original =
     {
-      eid_len = UInt8.v 1;
-      txseq_len = UInt8.v 2;
+      eid_len = UInt8.of_int 1;
+      txseq_len = UInt8.of_int 2;
       src = "\xAA\xBB";
       txseq = "\xCC\xDD\xEE";
       dst = "\xFF\x00";
@@ -193,20 +195,20 @@ let test_multi_var_get () =
   Alcotest.(check string) "get dst" "\xFF\x00" (get_dst buf 0)
 
 let test_multi_var_fixed_after () =
-  let f_elen = Field.v "ELen" uint8 in
-  let f_tlen = Field.v "TLen" uint8 in
+  let f_elen = Field.make "ELen" uint8 in
+  let f_tlen = Field.make "TLen" uint8 in
   let codec =
     let open Codec in
-    v "VarTrail"
+    make "VarTrail"
       (fun elen tlen src txseq trail -> (elen, tlen, src, txseq, trail))
       [
         (f_elen $ fun (e, _, _, _, _) -> e);
         (f_tlen $ fun (_, t, _, _, _) -> t);
-        ( Field.v "Src" (byte_array ~size:Expr.(Field.ref f_elen + int 1))
+        ( Field.make "Src" (byte_array ~size:Expr.(Field.ref f_elen + int 1))
         $ fun (_, _, s, _, _) -> s );
-        ( Field.v "Tx" (byte_array ~size:Expr.(Field.ref f_tlen + int 1))
+        ( Field.make "Tx" (byte_array ~size:Expr.(Field.ref f_tlen + int 1))
         $ fun (_, _, _, t, _) -> t );
-        (Field.v "Trail" uint16be $ fun (_, _, _, _, tr) -> tr);
+        (Field.make "Trail" uint16be $ fun (_, _, _, _, tr) -> tr);
       ]
   in
   (* Layout: [0] [1] [AA] [BB CC] [BE EF] *)
@@ -227,42 +229,42 @@ module Slice = Bytesrw.Bytes.Slice
 
 type ssh_string = { len : UInt32.t; data : Slice.t }
 
-let ssh_f_len = Field.v "len" uint32be
-let ssh_f_data = Field.v "data" (byte_slice ~size:(Field.ref ssh_f_len))
+let ssh_f_len = Field.make "len" uint32be
+let ssh_f_data = Field.make "data" (byte_slice ~size:(Field.ref ssh_f_len))
 
 let ssh_string_codec =
-  Codec.v "SshString"
+  Codec.make "SshString"
     (fun len data -> { len; data })
     Codec.[ (ssh_f_len $ fun s -> s.len); (ssh_f_data $ fun s -> s.data) ]
 
 let mk_ssh_string s =
   let b = Bytes.of_string s in
   {
-    len = UInt32.v (String.length s);
+    len = UInt32.of_int (String.length s);
     data = Slice.make b ~first:0 ~length:(Bytes.length b);
   }
 
 let test_ssh_two_var_slices () =
   (* SSH_MSG_DISCONNECT: reason (uint32) + len + desc + len + lang *)
-  let f_reason = Field.v "reason" uint32be in
-  let f_desc_len = Field.v "desc_len" uint32be in
-  let f_desc = Field.v "desc" (byte_slice ~size:(Field.ref f_desc_len)) in
-  let f_lang_len = Field.v "lang_len" uint32be in
-  let f_lang = Field.v "lang" (byte_slice ~size:(Field.ref f_lang_len)) in
+  let f_reason = Field.make "reason" uint32be in
+  let f_desc_len = Field.make "desc_len" uint32be in
+  let f_desc = Field.make "desc" (byte_slice ~size:(Field.ref f_desc_len)) in
+  let f_lang_len = Field.make "lang_len" uint32be in
+  let f_lang = Field.make "lang" (byte_slice ~size:(Field.ref f_lang_len)) in
   let codec =
     let open Codec in
-    v "Disconnect"
+    make "Disconnect"
       (fun reason _ desc _ lang -> (reason, desc, lang))
       [
         (f_reason $ fun (r, _, _) -> r);
-        (f_desc_len $ fun (_, d, _) -> UInt32.v (Slice.length d));
+        (f_desc_len $ fun (_, d, _) -> UInt32.of_int (Slice.length d));
         (f_desc $ fun (_, d, _) -> d);
-        (f_lang_len $ fun (_, _, l) -> UInt32.v (Slice.length l));
+        (f_lang_len $ fun (_, _, l) -> UInt32.of_int (Slice.length l));
         (f_lang $ fun (_, _, l) -> l);
       ]
   in
   let v =
-    (UInt32.v 11, (mk_ssh_string "bye").data, (mk_ssh_string "en-US").data)
+    (UInt32.of_int 11, (mk_ssh_string "bye").data, (mk_ssh_string "en-US").data)
   in
   let buf = Bytes.create 200 in
   Codec.encode codec v buf ~off:0;
@@ -272,11 +274,11 @@ let test_ssh_two_var_slices () =
   Alcotest.(check string) "lang" "en-US" (Slice.to_string l)
 
 let test_two_var_codecs_embedded () =
-  let f_a = Field.v "a" (codec ssh_string_codec) in
-  let f_b = Field.v "b" (codec ssh_string_codec) in
+  let f_a = Field.make "a" (codec ssh_string_codec) in
+  let f_b = Field.make "b" (codec ssh_string_codec) in
   let pair_codec =
     let open Codec in
-    v "Pair" (fun a b -> (a, b)) [ f_a $ fst; f_b $ snd ]
+    make "Pair" (fun a b -> (a, b)) [ f_a $ fst; f_b $ snd ]
   in
   let v = (mk_ssh_string "abcd", mk_ssh_string "xy") in
   let buf = Bytes.create 200 in
@@ -289,12 +291,12 @@ let test_two_var_codecs_embedded () =
 
 let test_three_var_codecs_embedded () =
   (* SSH_MSG_DEBUG-shaped payload: three variable-size sub-codecs. *)
-  let f_a = Field.v "a" (codec ssh_string_codec) in
-  let f_b = Field.v "b" (codec ssh_string_codec) in
-  let f_c = Field.v "c" (codec ssh_string_codec) in
+  let f_a = Field.make "a" (codec ssh_string_codec) in
+  let f_b = Field.make "b" (codec ssh_string_codec) in
+  let f_c = Field.make "c" (codec ssh_string_codec) in
   let triple_codec =
     let open Codec in
-    v "Triple"
+    make "Triple"
       (fun a b c -> (a, b, c))
       [
         (f_a $ fun (a, _, _) -> a);
@@ -311,13 +313,13 @@ let test_three_var_codecs_embedded () =
   Alcotest.(check string) "c" "gamma!" (Slice.to_string c.data)
 
 let test_four_var_codecs_embedded () =
-  let f_a = Field.v "a" (codec ssh_string_codec) in
-  let f_b = Field.v "b" (codec ssh_string_codec) in
-  let f_c = Field.v "c" (codec ssh_string_codec) in
-  let f_d = Field.v "d" (codec ssh_string_codec) in
+  let f_a = Field.make "a" (codec ssh_string_codec) in
+  let f_b = Field.make "b" (codec ssh_string_codec) in
+  let f_c = Field.make "c" (codec ssh_string_codec) in
+  let f_d = Field.make "d" (codec ssh_string_codec) in
   let quad_codec =
     let open Codec in
-    v "Quad"
+    make "Quad"
       (fun a b c d -> (a, b, c, d))
       [
         (f_a $ fun (a, _, _, _) -> a);
@@ -345,18 +347,18 @@ let test_four_var_codecs_embedded () =
   Alcotest.(check string) "d" "d" (Slice.to_string d.data)
 
 let test_slice_then_array () =
-  let f_slice_len = Field.v "slice_len" uint8 in
-  let f_slice = Field.v "slice" (byte_slice ~size:(Field.ref f_slice_len)) in
-  let f_array_len = Field.v "array_len" uint8 in
-  let f_array = Field.v "array" (byte_array ~size:(Field.ref f_array_len)) in
+  let f_slice_len = Field.make "slice_len" uint8 in
+  let f_slice = Field.make "slice" (byte_slice ~size:(Field.ref f_slice_len)) in
+  let f_array_len = Field.make "array_len" uint8 in
+  let f_array = Field.make "array" (byte_array ~size:(Field.ref f_array_len)) in
   let mixed_codec =
     let open Codec in
-    v "SliceThenArray"
+    make "SliceThenArray"
       (fun _ slice _ array -> (slice, array))
       [
-        (f_slice_len $ fun (slice, _) -> UInt8.v (Slice.length slice));
+        (f_slice_len $ fun (slice, _) -> UInt8.of_int (Slice.length slice));
         (f_slice $ fun (slice, _) -> slice);
-        (f_array_len $ fun (_, array) -> UInt8.v (String.length array));
+        (f_array_len $ fun (_, array) -> UInt8.of_int (String.length array));
         (f_array $ fun (_, array) -> array);
       ]
   in
@@ -372,16 +374,16 @@ let test_slice_then_array () =
   Alcotest.(check string) "array" "array-data" array
 
 let test_codec_then_array () =
-  let f_msg = Field.v "msg" (codec ssh_string_codec) in
-  let f_array_len = Field.v "array_len" uint8 in
-  let f_array = Field.v "array" (byte_array ~size:(Field.ref f_array_len)) in
+  let f_msg = Field.make "msg" (codec ssh_string_codec) in
+  let f_array_len = Field.make "array_len" uint8 in
+  let f_array = Field.make "array" (byte_array ~size:(Field.ref f_array_len)) in
   let mixed_codec =
     let open Codec in
-    v "CodecThenArray"
+    make "CodecThenArray"
       (fun msg _ array -> (msg, array))
       [
         (f_msg $ fun (msg, _) -> msg);
-        (f_array_len $ fun (_, array) -> UInt8.v (String.length array));
+        (f_array_len $ fun (_, array) -> UInt8.of_int (String.length array));
         (f_array $ fun (_, array) -> array);
       ]
   in
@@ -397,24 +399,27 @@ let test_codec_then_array () =
   Alcotest.(check string) "array" "tail" array
 
 let test_repeat_after_var_slice () =
-  let f_prefix_len = Field.v "prefix_len" uint8 in
-  let f_prefix = Field.v "prefix" (byte_slice ~size:(Field.ref f_prefix_len)) in
-  let f_count = Field.v "count" uint8 in
+  let f_prefix_len = Field.make "prefix_len" uint8 in
+  let f_prefix =
+    Field.make "prefix" (byte_slice ~size:(Field.ref f_prefix_len))
+  in
+  let f_count = Field.make "count" uint8 in
   let f_items = Field.repeat "items" ~size:(Field.ref f_count) Wire.uint16be in
   let codec =
     let open Codec in
-    v "PrefixedItems"
+    make "PrefixedItems"
       (fun _ prefix _ items -> (prefix, items))
       [
-        (f_prefix_len $ fun (p, _) -> UInt8.v (Slice.length p));
+        (f_prefix_len $ fun (p, _) -> UInt8.of_int (Slice.length p));
         (f_prefix $ fun (p, _) -> p);
-        (f_count $ fun (_, items) -> UInt8.v (2 * List.length items));
+        (f_count $ fun (_, items) -> UInt8.of_int (2 * List.length items));
         (f_items $ fun (_, items) -> items);
       ]
   in
   let buf = Bytes.create 200 in
   let v =
-    ((mk_ssh_string "PREFIX").data, List.map UInt16.v [ 0x0102; 0x0304; 0x0506 ])
+    ( (mk_ssh_string "PREFIX").data,
+      List.map UInt16.of_int [ 0x0102; 0x0304; 0x0506 ] )
   in
   Codec.encode codec v buf ~off:0;
   let prefix, items = decode_ok (Codec.decode codec buf ~off:0) in

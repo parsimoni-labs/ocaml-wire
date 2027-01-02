@@ -64,7 +64,7 @@ let transport_fault ~bytes ~parts label sim raw frame =
   | _ -> Fuzz_gen.failf "%s: transport fault lost frame boundaries" label
 
 let adapter ~packing ~bytes ~capacity ~max_length label plan oracle =
-  let sim = Io.v ~packing ~bytes ~capacity ~max_length plan in
+  let sim = Io.make ~packing ~bytes ~capacity ~max_length plan in
   let fields =
     List.map
       (fun (o : Wire_ocaml.Plan.output) -> o.name)
@@ -111,7 +111,7 @@ let extents label =
   (capacity, max_length)
 
 let case (Diff_codecs.Scan c as case) =
-  let plan = Wire_ocaml.Plan.v c.codec in
+  let plan = Wire_ocaml.Plan.make c.codec in
   let capacity, max_length = extents c.label in
   let oracle = Diff_driver.oracle c.label in
   let full, full_fault =

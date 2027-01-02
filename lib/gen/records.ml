@@ -589,7 +589,7 @@ let settable (r : record) =
       | _ -> None)
     r.members
 
-let v ?maps ?(reserved = []) c =
+let make ?maps ?(reserved = []) c =
   try
     {
       (of_struct ?maps ~reserved (Gen.to_struct c)) with

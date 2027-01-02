@@ -11,8 +11,8 @@ let contains s sub =
   in
   go 0
 
-let ml ?(target = `OCaml) c = Wire_ocaml.(to_ml (v ~target c))
-let mli c = Wire_ocaml.(to_mli (v ~target:`OCaml c))
+let ml ?(target = `OCaml) c = Wire_ocaml.(to_ml (make ~target c))
+let mli c = Wire_ocaml.(to_mli (make ~target:`OCaml c))
 
 (* A 64-bit integer, a float and an integer of [n] bytes are read in the
    carrier the codec decodes them to, which [wire.runtime] holds: one load for
@@ -23,9 +23,9 @@ let test_numbers () =
   let one : type a. string -> a typ -> string * string =
    fun name typ ->
     let c =
-      Codec.v name
+      Codec.make name
         (fun n x -> (n, x))
-        Codec.[ Field.v "n" uint8 $ fst; Field.v "x" typ $ snd ]
+        Codec.[ Field.make "n" uint8 $ fst; Field.make "x" typ $ snd ]
     in
     (ml c, mli c)
   in
@@ -58,23 +58,24 @@ let test_numbers () =
      ((Wire_runtime.Unchecked.u16le buf (w + 5)) lsl 32)) lor \
      ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
   let bounded =
-    Codec.v "Bounded"
+    Codec.make "Bounded"
       (fun x -> x)
       Codec.
         [
-          ( Field.v "x" uint64be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
+          ( Field.make "x" uint64be ~where:(fun x ->
+                Expr.(Field.ref x <= int 1000))
           $ fun x -> x );
         ]
   in
   has "a constraint over 64 bits" (ml bounded)
     "(Int64.unsigned_compare f1_x 1000L <= 0)";
   let sized =
-    Codec.v "Sized"
+    Codec.make "Sized"
       (fun n x -> (n, x))
       Codec.
         [
-          Field.v "n" uint8 $ fst;
-          Field.v "x" (uint_var (Field.ref (Field.v "n" uint8))) $ snd;
+          Field.make "n" uint8 $ fst;
+          Field.make "x" (uint_var (Field.ref (Field.make "n" uint8))) $ snd;
         ]
   in
   has "a uint_var sized by a field" (mli sized)

@@ -21,9 +21,9 @@ let decode_record codec s =
   else Codec.decode codec (Bytes.of_string s) ~off:0
 
 let test_simple_header_roundtrip version length flags =
-  let version = Wire.UInt8.v (abs version mod 256) in
-  let length = Wire.UInt16.v (abs length mod 65536) in
-  let flags = Wire.UInt8.v (abs flags mod 256) in
+  let version = Wire.UInt8.of_int (abs version mod 256) in
+  let length = Wire.UInt16.of_int (abs length mod 65536) in
+  let flags = Wire.UInt8.of_int (abs flags mod 256) in
   let original = Schema.{ version; length; flags } in
   match encode_record Schema.simple_header_codec original with
   | Error _ -> Alcobar.fail "encode failed"
@@ -43,8 +43,8 @@ let test_simple_header_crash buf =
   match decode_record Schema.simple_header_codec buf with Ok _ | Error _ -> ()
 
 let test_constrained_packet_roundtrip pkt_type pkt_length =
-  let type_ = Wire.UInt8.v (abs pkt_type mod 4) in
-  let length = Wire.UInt16.v (abs pkt_length mod 1025) in
+  let type_ = Wire.UInt8.of_int (abs pkt_type mod 4) in
+  let length = Wire.UInt16.of_int (abs pkt_length mod 1025) in
   let original = Schema.{ type_; length } in
   match encode_record Schema.constrained_packet_codec original with
   | Error _ -> Alcobar.fail "encode failed"

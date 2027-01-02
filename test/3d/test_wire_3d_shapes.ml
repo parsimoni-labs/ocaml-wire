@@ -177,10 +177,10 @@ let test_array_rejects_unsized_elem () =
 (* A [Field.optional] over a sized payload projects to a
    [byte-size if(cond, N, 0)] suffix built from the inner's size. *)
 let test_field_optional_byte_array () =
-  let f_present = Field.v "present" uint8 in
+  let f_present = Field.make "present" uint8 in
   let cond = Expr.(Field.ref f_present <> int 0) in
   let codec =
-    Codec.v "OptByteArr"
+    Codec.make "OptByteArr"
       (fun present body -> (present, body))
       Codec.
         [
@@ -200,9 +200,9 @@ let test_field_optional_byte_array () =
 let test_optional_length_prefixed_group_projects () =
   Gate.needs_3d_exe ();
   begin
-    let f_ext_len = Field.v "ext_items_len" uint8 in
+    let f_ext_len = Field.make "ext_items_len" uint8 in
     let extensions =
-      Codec.v "ProjectedTransferExtensions"
+      Codec.make "ProjectedTransferExtensions"
         (fun len items -> (len, items))
         Codec.
           [
@@ -210,10 +210,10 @@ let test_optional_length_prefixed_group_projects () =
             Field.repeat "ext_items" ~size:(Field.ref f_ext_len) uint8 $ snd;
           ]
     in
-    let f_start = Field.v "start" uint8 in
-    let f_data_len = Field.v "data_len" uint8 in
+    let f_start = Field.make "start" uint8 in
+    let f_data_len = Field.make "data_len" uint8 in
     let codec =
-      Codec.v "ProjectedTransferSegment"
+      Codec.make "ProjectedTransferSegment"
         (fun start ext data_len data -> (start, ext, data_len, data))
         Codec.
           [
@@ -223,7 +223,7 @@ let test_optional_length_prefixed_group_projects () =
                 (codec extensions)
             $ fun (_, ext, _, _) -> ext );
             (f_data_len $ fun (_, _, data_len, _) -> data_len);
-            ( Field.v "data" (byte_array ~size:(Field.ref f_data_len))
+            ( Field.make "data" (byte_array ~size:(Field.ref f_data_len))
             $ fun (_, _, _, data) -> data );
           ]
     in
@@ -242,9 +242,9 @@ let test_bare_uint64_projects () =
   Gate.needs_3d_exe ();
   begin
     let codec =
-      Codec.v "BareUint64"
+      Codec.make "BareUint64"
         (fun value -> value)
-        Codec.[ Field.v "value" uint64 $ Fun.id ]
+        Codec.[ Field.make "value" uint64 $ Fun.id ]
     in
     let dir = Filename.temp_dir "wire_3d_bare_uint64" "" in
     let schema = Everparse.project ~mode:`Ffi codec in
@@ -268,13 +268,13 @@ let test_wide_uint64_casetype_projects () =
             uint8
             ~inject:(fun v -> `A v)
             ~project:(function `A v -> Some v | _ -> None);
-          case ~index:(UInt64.v 7) uint16
+          case ~index:(UInt64.of_int 7) uint16
             ~inject:(fun v -> `B v)
             ~project:(function `B v -> Some v | _ -> None);
         ]
     in
     let codec =
-      Codec.v "WideTag" Fun.id Codec.[ Field.v "body" body $ Fun.id ]
+      Codec.make "WideTag" Fun.id Codec.[ Field.make "body" body $ Fun.id ]
     in
     let dir = Filename.temp_dir "wire_3d_wide_tag" "" in
     let schema = Everparse.project ~mode:`Ffi codec in
@@ -301,7 +301,9 @@ let test_signed_casetype_projects () =
             ~project:(function `B v -> Some v | _ -> None);
         ]
     in
-    let codec = Codec.v name Fun.id Codec.[ Field.v "body" body $ Fun.id ] in
+    let codec =
+      Codec.make name Fun.id Codec.[ Field.make "body" body $ Fun.id ]
+    in
     let dir = Filename.temp_dir ("wire_3d_" ^ name) "" in
     let schema = Everparse.project ~mode:`Ffi codec in
     Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
@@ -311,8 +313,8 @@ let test_signed_casetype_projects () =
       true
       (Sys.file_exists (Filename.concat dir (name ^ ".c")))
   in
-  projects "SignedTag8" int8 (SInt8.v (-1)) (SInt8.v 7);
-  projects "SignedTag16" int16be (SInt16.v (-32768)) (SInt16.v 1);
+  projects "SignedTag8" int8 (SInt8.of_int (-1)) (SInt8.of_int 7);
+  projects "SignedTag16" int16be (SInt16.of_int (-32768)) (SInt16.of_int 1);
   projects "SignedTag32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l);
   projects "SignedTag64" int64be Int64.min_int (-1L)
 
@@ -333,7 +335,7 @@ let test_signed_enums_project () =
   in
   let cases = [ ("A", -1); ("B", 1) ] in
   let field name e =
-    projects name (Codec.v name Fun.id Codec.[ Field.v "e" e $ Fun.id ])
+    projects name (Codec.make name Fun.id Codec.[ Field.make "e" e $ Fun.id ])
   in
   field "SignedEnum8" (enum "SignedEnum8E" cases int8);
   field "SignedEnum16" (enum "SignedEnum16E" [ ("A", -32768); ("B", 1) ] int16);
@@ -351,33 +353,35 @@ let test_signed_enums_project () =
           case ~index:ib uint16 ~inject:b ~project:pb;
         ]
     in
-    projects name (Codec.v name Fun.id Codec.[ Field.v "body" body $ Fun.id ])
+    projects name
+      (Codec.make name Fun.id Codec.[ Field.make "body" body $ Fun.id ])
   in
-  tagged "SignedEnumTag8" int8 (SInt8.v (-1)) (SInt8.v 1);
-  tagged "SignedEnumTag16" int16 (SInt16.v (-1)) (SInt16.v 1);
+  tagged "SignedEnumTag8" int8 (SInt8.of_int (-1)) (SInt8.of_int 1);
+  tagged "SignedEnumTag16" int16 (SInt16.of_int (-1)) (SInt16.of_int 1);
   tagged "SignedEnumTag32" int32 (SInt32.of_int32 (-1l)) (SInt32.of_int32 1l);
   let tag = enum "SignedEnumDefaultE" cases int8 in
   let body =
     casetype "SignedEnumDefaultBody" tag
       [
-        case ~index:(SInt8.v (-1)) uint8 ~inject:a ~project:pa;
+        case ~index:(SInt8.of_int (-1)) uint8 ~inject:a ~project:pa;
         default uint16
           ~inject:(fun k v -> `D (k, v))
           ~project:(function `D (k, v) -> Some (k, v) | _ -> None);
       ]
   in
   projects "SignedEnumDefault"
-    (Codec.v "SignedEnumDefault" Fun.id Codec.[ Field.v "body" body $ Fun.id ]);
-  let k = Field.v "k" (enum "SignedEnumOnE" cases int8) in
+    (Codec.make "SignedEnumDefault" Fun.id
+       Codec.[ Field.make "body" body $ Fun.id ]);
+  let k = Field.make "k" (enum "SignedEnumOnE" cases int8) in
   let u =
     Field.union "u" ~on:k ~casetype:"SignedEnumOnU"
       [
-        case ~index:(SInt8.v (-1)) uint8 ~inject:a ~project:pa;
-        case ~index:(SInt8.v 1) uint16 ~inject:b ~project:pb;
+        case ~index:(SInt8.of_int (-1)) uint8 ~inject:a ~project:pa;
+        case ~index:(SInt8.of_int 1) uint16 ~inject:b ~project:pb;
       ]
   in
   projects "SignedEnumOn"
-    (Codec.v "SignedEnumOn" (fun k u -> (k, u)) Codec.[ k $ fst; u $ snd ])
+    (Codec.make "SignedEnumOn" (fun k u -> (k, u)) Codec.[ k $ fst; u $ snd ])
 
 (* A [nested ~size] or [nested_at_most] field: byte-span and enum inners go
    through a synthesised wrapper struct, scalar and sub-record inners render
@@ -387,19 +391,21 @@ let test_nested_field_projects () =
   Gate.needs_3d_exe ();
   begin
     let inner =
-      Codec.v "NInner"
+      Codec.make "NInner"
         (fun a b -> (a, b))
-        Codec.[ Field.v "a" uint8 $ fst; Field.v "b" uint16be $ snd ]
+        Codec.[ Field.make "a" uint8 $ fst; Field.make "b" uint16be $ snd ]
     in
     let codec =
-      Codec.v "NestedProj"
+      Codec.make "NestedProj"
         (fun scalar bytes sub -> (scalar, bytes, sub))
         Codec.
           [
-            (Field.v "scalar" (nested ~size:(int 4) uint8) $ fun (s, _, _) -> s);
-            ( Field.v "bytes" (nested ~size:(int 4) (byte_array ~size:(int 3)))
+            ( Field.make "scalar" (nested ~size:(int 4) uint8) $ fun (s, _, _) ->
+              s );
+            ( Field.make "bytes"
+                (nested ~size:(int 4) (byte_array ~size:(int 3)))
             $ fun (_, b, _) -> b );
-            ( Field.v "sub" (nested ~size:(int 8) (codec inner))
+            ( Field.make "sub" (nested ~size:(int 8) (codec inner))
             $ fun (_, _, s) -> s );
           ]
     in
@@ -789,7 +795,7 @@ let test_keyword_fields_e2e () =
 let test_no_setter_e2e () =
   Gate.needs_3d_exe ();
   let check name fields =
-    let codec = Codec.v name (fun _ -> ()) fields in
+    let codec = Codec.make name (fun _ -> ()) fields in
     let schema = Everparse.project ~mode:`Ffi codec in
     let dir = Filename.temp_dir "wire_3d_no_setter" "" in
     Fun.protect

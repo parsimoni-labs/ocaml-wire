@@ -70,7 +70,7 @@ let leaves c =
         | Bytes _ | Uint _ | Elements _ -> [])
       view.members
   in
-  go [] (Wire_ocaml.Views.v c)
+  go [] (Wire_ocaml.Views.make c)
 
 let paths ls = List.map (fun l -> l.path) ls
 

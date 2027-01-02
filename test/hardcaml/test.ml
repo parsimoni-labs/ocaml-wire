@@ -19,7 +19,7 @@ let packet_tests () =
     (fun (Diff_codecs.Scan c) ->
       if c.label <> "scan_packet" then []
       else
-        let plan = Wire_ocaml.Plan.v c.codec in
+        let plan = Wire_ocaml.Plan.make c.codec in
         let oracle = Diff_driver.oracle c.label in
         let sample =
           List.find
@@ -29,7 +29,7 @@ let packet_tests () =
             (c.corpus ())
         in
         let create ?(bytes = 64) ?(maximum = 65549) packing =
-          Io.v ~packing ~bytes ~capacity:128 ~max_length:maximum plan
+          Io.make ~packing ~bytes ~capacity:128 ~max_length:maximum plan
         in
         let check frame (result : Io.result) =
           let expected =
@@ -329,12 +329,12 @@ let packet_tests () =
               let data = Signal.input "data" 1024
               and length = Signal.input "length" 17 in
               let decoder =
-                H.v ~capacity:128 ~max_length:65549 ~data ~length plan
+                H.make ~capacity:128 ~max_length:65549 ~data ~length plan
               in
               Alcotest.(check int)
                 "proven scalar prefix" 94 (H.read_prefix decoder);
               match
-                H.v ~capacity:64 ~max_length:65549
+                H.make ~capacity:64 ~max_length:65549
                   ~data:(Signal.input "short" 512) ~length plan
               with
               | _ -> Alcotest.fail "uncaptured scalar reads were allowed"
@@ -352,14 +352,14 @@ let configuration_tests () =
             `Quick (fun () ->
               let open Wire in
               let codec =
-                Codec.v "OverflowCarry" Fun.id
-                  Codec.[ Field.v "value" uint8 $ Fun.id ]
+                Codec.make "OverflowCarry" Fun.id
+                  Codec.[ Field.make "value" uint8 $ Fun.id ]
               in
-              let plan = Wire_ocaml.Plan.v codec in
+              let plan = Wire_ocaml.Plan.make codec in
               List.iter
                 (fun packing ->
                   let sim =
-                    Io.v ~packing ~bytes:64 ~capacity:1 ~max_length:3 plan
+                    Io.make ~packing ~bytes:64 ~capacity:1 ~max_length:3 plan
                   in
                   let bad =
                     Io.frame ~bytes:64 ~tag:0 ~parts:[ 3; 64; 64 ]
@@ -393,7 +393,7 @@ let configuration_tests () =
                 [ H.Stream.Contiguous; H.Stream.Full_beats ]);
           Alcotest.test_case "byte counts exceed small logical maxima safely"
             `Quick (fun () ->
-              let plan = Wire_ocaml.Plan.v c.codec in
+              let plan = Wire_ocaml.Plan.make c.codec in
               List.iter
                 (fun maximum ->
                   List.iter
@@ -401,7 +401,7 @@ let configuration_tests () =
                       List.iter
                         (fun packing ->
                           let sim =
-                            Io.v ~packing ~bytes ~capacity:maximum
+                            Io.make ~packing ~bytes ~capacity:maximum
                               ~max_length:maximum plan
                           in
                           let lengths =

@@ -16,15 +16,15 @@ grep the compiler's messages, so the build prints them without colour codes:
   > open Wire
   > type ip = { version : int; ttl : UInt8.t }
   > let version =
-  >   Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 4))
+  >   Field.make "version" ~where:(fun v -> Expr.(Field.ref v = int 4))
   >     (bits ~width:4 U8)
-  > let ttl = Field.v "ttl" uint8
+  > let ttl = Field.make "ttl" uint8
   > let ip_ttl = Codec.(ttl $ fun h -> h.ttl)
   > let ip =
-  >   Codec.v "Ip"
+  >   Codec.make "Ip"
   >     (fun version ttl -> { version; ttl })
   >     Codec.[ (version $ fun h -> h.version); ip_ttl ]
-  > let lookalike_ttl = Codec.(Field.v "ttl" uint8 $ fun h -> h.ttl)
+  > let lookalike_ttl = Codec.(Field.make "ttl" uint8 $ fun h -> h.ttl)
   > EOF
 
   $ cat > probe.ml << 'EOF'
@@ -67,9 +67,9 @@ view:
   > open Headers
   > let padded_ttl = Codec.(ttl $ fun h -> h.ttl)
   > let _padded =
-  >   Codec.v "Padded"
+  >   Codec.make "Padded"
   >     (fun _ ttl -> { version = 4; ttl })
-  >     Codec.[ (Field.v "pad" (byte_array ~size:(int 4)) $ fun _ -> "\000\000\000\000"); padded_ttl ]
+  >     Codec.[ (Field.make "pad" (byte_array ~size:(int 4)) $ fun _ -> "\000\000\000\000"); padded_ttl ]
   > let () =
   >   match View.check ip (Bytes.of_string "\x40\x07") ~off:0 with
   >   | Ok v -> Printf.printf "ttl %d\n" (UInt8.to_int (View.get v padded_ttl))
@@ -87,20 +87,20 @@ type is an option however deep the path:
   > type inner = { x : UInt8.t }
   > type mid = { gate : UInt8.t; inner : inner option }
   > type outer = { tag : UInt8.t; mid : mid option }
-  > let x = Codec.(Field.v "x" uint8 $ fun i -> i.x)
-  > let inner_c = Codec.v "Inner" (fun x -> { x }) Codec.[ x ]
-  > let f_gate = Field.v "gate" uint8
+  > let x = Codec.(Field.make "x" uint8 $ fun i -> i.x)
+  > let inner_c = Codec.make "Inner" (fun x -> { x }) Codec.[ x ]
+  > let f_gate = Field.make "gate" uint8
   > let gate = Codec.(f_gate $ fun m -> m.gate)
   > let inner =
   >   Codec.(Field.optional "inner" ~present:Expr.(Field.ref f_gate <> int 0)
   >     (codec inner_c) $ fun m -> m.inner)
-  > let mid_c = Codec.v "Mid" (fun gate inner -> { gate; inner }) Codec.[ gate; inner ]
-  > let f_tag = Field.v "tag" uint8
+  > let mid_c = Codec.make "Mid" (fun gate inner -> { gate; inner }) Codec.[ gate; inner ]
+  > let f_tag = Field.make "tag" uint8
   > let tag = Codec.(f_tag $ fun o -> o.tag)
   > let mid =
   >   Codec.(Field.optional "mid" ~present:Expr.(Field.ref f_tag <> int 0)
   >     (codec mid_c) $ fun o -> o.mid)
-  > let outer_c = Codec.v "Outer" (fun tag mid -> { tag; mid }) Codec.[ tag; mid ]
+  > let outer_c = Codec.make "Outer" (fun tag mid -> { tag; mid }) Codec.[ tag; mid ]
   > EOF
   $ cat > probe.ml << 'EOF'
   > open Wire
@@ -158,7 +158,7 @@ codec, are refused where they are built:
   >   | _ -> print_endline "a layer of a byte"
   >   | exception Invalid_argument _ -> print_endline "a layer of a byte refused");
   >   match
-  >     Codec.v "Bad"
+  >     Codec.make "Bad"
   >       (fun _ -> { tag = UInt8.zero; mid = None })
   >       Codec.[ opt_layer mid // opt_layer inner / x ]
   >   with

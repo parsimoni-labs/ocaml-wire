@@ -21,7 +21,7 @@ let modules () =
       | Some paths ->
           Some
             ( name,
-              ( Wire_gen.v ~folds:[ Wire_gen.fold_paths paths ] c,
+              ( Wire_gen.make ~folds:[ Wire_gen.fold_paths paths ] c,
                 Wire.Private.Gen.to_struct c,
                 Wire.Everparse.project ~mode:`Standalone c ) ))
     Proved.all

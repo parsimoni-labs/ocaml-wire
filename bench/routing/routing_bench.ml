@@ -17,7 +17,7 @@ let benchmark ~n_pkts =
   let ocaml_result () = run_packets ~buf ~total_bytes st n_pkts in
   let c_result () = c_apid_route_counts buf 0 n_pkts in
   let t =
-    v "Wire OCaml" ~size:hdr ~reset:(fun () -> reset st) step
+    make "Wire OCaml" ~size:hdr ~reset:(fun () -> reset st) step
     |> with_c c_apid_route buf
     |> with_expect ~equal:( = ) ~pp:pp_counts ~c:c_result ocaml_result
   in

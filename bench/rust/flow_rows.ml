@@ -8,16 +8,16 @@ open Wire
 (* [Wire.Codec]: the pcap record around each frame bounds it, and
    [Codec.decode] builds the nested value of [Packet_stack.capture]. *)
 let pcap_record =
-  let incl_len = Field.v "incl_len" uint32 in
-  Codec.v "PcapRecord"
+  let incl_len = Field.make "incl_len" uint32 in
+  Codec.make "PcapRecord"
     (fun _ _ _ _ p -> p)
     Codec.
       [
-        (Field.v "ts_sec" uint32 $ fun _ -> UInt32.zero);
-        (Field.v "ts_frac" uint32 $ fun _ -> UInt32.zero);
+        (Field.make "ts_sec" uint32 $ fun _ -> UInt32.zero);
+        (Field.make "ts_frac" uint32 $ fun _ -> UInt32.zero);
         (incl_len $ fun _ -> UInt32.zero);
-        (Field.v "orig_len" uint32 $ fun _ -> UInt32.zero);
-        Field.v "packet"
+        (Field.make "orig_len" uint32 $ fun _ -> UInt32.zero);
+        Field.make "packet"
           (nested_at_most ~size:(Field.ref incl_len)
              (Wire.codec Packet_stack.capture))
         $ Fun.id;

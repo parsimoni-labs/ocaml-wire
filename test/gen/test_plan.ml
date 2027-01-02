@@ -2,7 +2,7 @@ module Plan = Wire_gen.Plan
 module T = Wire.Private.Types
 
 let test_pp () =
-  let plan = Plan.v Schemas.checked in
+  let plan = Plan.make Schemas.checked in
   Alcotest.(check string)
     "nodes"
     "prefix 5\n\
@@ -18,7 +18,7 @@ let test_pp () =
     (Fmt.str "%a" Plan.pp plan)
 
 let test_outputs () =
-  let plan = Plan.v Schemas.checked in
+  let plan = Plan.make Schemas.checked in
   Alcotest.(check (list string))
     "outputs"
     [ "version"; "ihl"; "length"; "ttl"; "proto" ]

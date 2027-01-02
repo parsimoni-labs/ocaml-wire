@@ -10,14 +10,14 @@ type tm_like = {
   fecf : UInt16.t option;
 }
 
-let f_tm_data_len = Field.v "DataLen" uint8
+let f_tm_data_len = Field.make "DataLen" uint8
 
 let tm_like_codec ~ocf ~fecf =
-  Codec.v "TmLike"
+  Codec.make "TmLike"
     (fun hdr data_len packets ocf fecf -> { hdr; data_len; packets; ocf; fecf })
     Codec.
       [
-        (Field.v "Hdr" uint16be $ fun r -> r.hdr);
+        (Field.make "Hdr" uint16be $ fun r -> r.hdr);
         (f_tm_data_len $ fun r -> r.data_len);
         ( Field.repeat "Packets" ~size:(Field.ref f_tm_data_len)
             (codec packet_codec)
@@ -111,16 +111,16 @@ let test_3d_tm_like () =
 
 type dep_frame = { frame_length : UInt16.t; data : string }
 
-let f_frame_length = Field.v "FrameLength" uint16be
+let f_frame_length = Field.make "FrameLength" uint16be
 let header_size = 2
 
 let dep_frame_codec =
-  Codec.v "DepFrame"
+  Codec.make "DepFrame"
     (fun frame_length data -> { frame_length; data })
     Codec.
       [
         (f_frame_length $ fun r -> r.frame_length);
-        ( Field.v "Data"
+        ( Field.make "Data"
             (byte_array ~size:Expr.(Field.ref f_frame_length - int header_size))
         $ fun r -> r.data );
       ]
@@ -142,7 +142,7 @@ let test_3d_dep_size_schema () =
     (contains ~sub:":byte-size (FrameLength - 2)" s)
 
 let test_3d_dep_size_roundtrip () =
-  let original = { frame_length = UInt16.v 7; data = "HELLO" } in
+  let original = { frame_length = UInt16.of_int 7; data = "HELLO" } in
   let buf = Bytes.create 7 in
   Codec.encode dep_frame_codec original buf ~off:0;
   let decoded = Codec.decode dep_frame_codec buf ~off:0 in
@@ -157,11 +157,11 @@ type param_frame = { pf_data : string }
 let p_len = Param.input "len" uint16be
 
 let param_frame_codec =
-  Codec.v "ParamFrame"
+  Codec.make "ParamFrame"
     (fun data -> { pf_data = data })
     Codec.
       [
-        ( Field.v "Data" (byte_array ~size:(Param.expr p_len)) $ fun r ->
+        ( Field.make "Data" (byte_array ~size:(Param.expr p_len)) $ fun r ->
           r.pf_data );
       ]
 
@@ -180,19 +180,19 @@ let test_3d_param_in_size () =
 let test_3d_param_embed () =
   let lim = Param.input "lim" uint8 in
   let sub =
-    Codec.v "PSub"
+    Codec.make "PSub"
       (fun v -> v)
       Codec.
         [
-          Field.v "v" uint8 ~where:(fun v ->
+          Field.make "v" uint8 ~where:(fun v ->
               Expr.(Field.ref v <= Param.expr lim))
           $ Fun.id;
         ]
   in
   let outer =
-    Codec.v "PEmbed"
+    Codec.make "PEmbed"
       (fun s -> s)
-      Codec.[ Field.v "s" (Wire.codec sub) $ Fun.id ]
+      Codec.[ Field.make "s" (Wire.codec sub) $ Fun.id ]
   in
   let s =
     Wire.Private.Everparse.Raw.to_3d
@@ -209,11 +209,11 @@ let test_3d_param_embed () =
    single-element array needs a named element type. *)
 let test_3d_nested_over_array () =
   let codec =
-    Codec.v "NAEmbed"
+    Codec.make "NAEmbed"
       (fun xs -> xs)
       Codec.
         [
-          Field.v "xs" (nested ~size:(int 16) (array ~len:(int 2) uint64be))
+          Field.make "xs" (nested ~size:(int 16) (array ~len:(int 2) uint64be))
           $ Fun.id;
         ]
   in
@@ -282,14 +282,14 @@ let test_3d_nested_wrapper_per_shape () =
 let test_3d_byte_array_where () =
   (* 3D applies a per-byte constraint through a refinement struct for the
      element. *)
-  let f_len = Field.v "Length" uint16be in
+  let f_len = Field.make "Length" uint16be in
   let f_data =
-    Field.v "Data"
+    Field.make "Data"
       (byte_array_where ~size:(Field.ref f_len)
          ~per_byte:Expr.(fun b -> b >= int 0x20 && b <= int 0x7e))
   in
   let codec =
-    Codec.v "Printable"
+    Codec.make "Printable"
       (fun len data -> (len, data))
       Codec.[ f_len $ fst; f_data $ snd ]
   in
@@ -319,9 +319,10 @@ let test_3d_byte_array_where () =
    matching [< len] refinement. *)
 let test_lookup_index_bound () =
   let codec =
-    Codec.v "Lk"
+    Codec.make "Lk"
       (fun v -> v)
-      Codec.[ (Field.v "v" (lookup [ 'a'; 'b'; 'c'; 'd' ] uint8) $ fun v -> v) ]
+      Codec.
+        [ (Field.make "v" (lookup [ 'a'; 'b'; 'c'; 'd' ] uint8) $ fun v -> v) ]
   in
   let output =
     to_3d (module_ [ typedef (Private.Everparse.Raw.struct_of_codec codec) ])
@@ -334,11 +335,11 @@ let test_array_lookup_element_bound () =
   (* A lookup array element is bounded through a refined-byte struct, as a
      byte_array_where is. *)
   let codec =
-    Codec.v "ArrLk"
+    Codec.make "ArrLk"
       (fun v -> v)
       Codec.
         [
-          ( Field.v "a"
+          ( Field.make "a"
               (array ~len:(int 3) (lookup [ 'a'; 'b'; 'c'; 'd' ] uint8))
           $ fun v -> v );
         ]
@@ -358,11 +359,12 @@ let test_array_lookup_element_bound () =
    every value, so its index bound is omitted. One variant fewer keeps it. *)
 let test_lookup_index_bound_exhaustive () =
   let exhaustive =
-    Codec.v "LkExhaustive"
+    Codec.make "LkExhaustive"
       (fun v -> v)
       Codec.
         [
-          (Field.v "v" (lookup [ 'a'; 'b' ] (bits ~width:1 U32be)) $ fun v -> v);
+          ( Field.make "v" (lookup [ 'a'; 'b' ] (bits ~width:1 U32be)) $ fun v ->
+            v );
         ]
   in
   let out =
@@ -375,11 +377,11 @@ let test_lookup_index_bound_exhaustive () =
   Alcotest.(check bool)
     "exhaustive lookup emits no range bound" false (contains ~sub:"< 2" out);
   let non_exhaustive =
-    Codec.v "LkNonExhaustive"
+    Codec.make "LkNonExhaustive"
       (fun v -> v)
       Codec.
         [
-          ( Field.v "v" (lookup [ 'a'; 'b'; 'c' ] (bits ~width:2 U32be))
+          ( Field.make "v" (lookup [ 'a'; 'b'; 'c' ] (bits ~width:2 U32be))
           $ fun v -> v );
         ]
   in
@@ -395,13 +397,13 @@ let test_lookup_index_bound_exhaustive () =
 let test_optional_scalar_regions () =
   List.iter
     (fun at_most ->
-      let tag = Field.v "tag" uint8 and size_f = Field.v "size" uint8 in
+      let tag = Field.make "tag" uint8 and size_f = Field.make "size" uint8 in
       let region =
         (if at_most then nested_at_most else nested)
           ~size:(Field.ref size_f) uint16be
       in
       let c =
-        Codec.v "OptionalRegion"
+        Codec.make "OptionalRegion"
           (fun t s v -> (t, s, v))
           Codec.
             [

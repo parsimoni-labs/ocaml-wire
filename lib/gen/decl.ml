@@ -30,7 +30,7 @@ type t =
     }
       -> t
 
-let v ?name ?(simd = false) ?(folds = []) ?(reduces = []) ?maps codec =
+let make ?name ?(simd = false) ?(folds = []) ?(reduces = []) ?maps codec =
   let name =
     match name with
     | Some n -> n
@@ -39,7 +39,7 @@ let v ?name ?(simd = false) ?(folds = []) ?(reduces = []) ?maps codec =
           (Records.module_of_codec (Wire.Private.Gen.to_struct codec).name)
   in
   let parts =
-    Parts.v ~by:"Wire_gen" ~simd
+    Parts.make ~by:"Wire_gen" ~simd
       ?maps:(Option.map (List.map (fun m -> (m.path, m.wire))) maps)
       ~folds ~reduces codec
   in

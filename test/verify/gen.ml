@@ -28,14 +28,17 @@ let () =
         | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
-  let every = paths "" (Wire_ocaml.Views.v Packet_stack.codec) in
+  let every = paths "" (Wire_ocaml.Views.make Packet_stack.codec) in
   let stack target =
     Wire_ocaml.(
-      to_ml (v ~target ~folds:[ Wire_gen.fold_paths every ] Packet_stack.codec))
+      to_ml
+        (make ~target ~folds:[ Wire_gen.fold_paths every ] Packet_stack.codec))
   in
   write dir "stack_step.gen" (stack `OCaml);
   write dir "stack_step_ox.gen" (stack `OxCaml);
   write dir "bf_constrained.gen"
-    (Wire_ocaml.to_ml (Wire_ocaml.v ~target:`OCaml Demo.bf_constrained_codec));
+    (Wire_ocaml.to_ml
+       (Wire_ocaml.make ~target:`OCaml Demo.bf_constrained_codec));
   write dir "reserved_fields.gen"
-    (Wire_ocaml.to_ml (Wire_ocaml.v ~target:`OCaml Demo.reserved_fields_codec))
+    (Wire_ocaml.to_ml
+       (Wire_ocaml.make ~target:`OCaml Demo.reserved_fields_codec))

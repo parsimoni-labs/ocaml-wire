@@ -30,14 +30,14 @@ let check ?env codec bytes expected =
 let le10 s = Expr.(s <= int 10)
 
 let first =
-  Codec.v "First"
+  Codec.make "First"
     (fun x y z -> (x, y, z))
     Codec.
       [
-        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        ( Field.make "x" ~where:(fun f -> le10 (Field.ref f)) uint8
         $ fun (x, _, _) -> x );
-        (Field.v "y" uint8 $ fun (_, y, _) -> y);
-        (Field.v "z" uint16be $ fun (_, _, z) -> z);
+        (Field.make "y" uint8 $ fun (_, y, _) -> y);
+        (Field.make "z" uint16be $ fun (_, _, z) -> z);
       ]
 
 let test_first_field () =
@@ -47,14 +47,14 @@ let test_first_field () =
   check first "\x01\x00" "eof"
 
 let middle =
-  Codec.v "Middle"
+  Codec.make "Middle"
     (fun y x w -> (y, x, w))
     Codec.
       [
-        (Field.v "y" uint16be $ fun (y, _, _) -> y);
-        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        (Field.make "y" uint16be $ fun (y, _, _) -> y);
+        ( Field.make "x" ~where:(fun f -> le10 (Field.ref f)) uint8
         $ fun (_, x, _) -> x );
-        (Field.v "w" uint32be $ fun (_, _, w) -> w);
+        (Field.make "w" uint32be $ fun (_, _, w) -> w);
       ]
 
 let test_middle_field () =
@@ -63,32 +63,34 @@ let test_middle_field () =
   check middle "\x00" "eof";
   check middle "\x00\x00" "eof"
 
-let f_a = Field.v "a" uint8
+let f_a = Field.make "a" uint8
 
 let dependent =
-  Codec.v "Dependent"
+  Codec.make "Dependent"
     (fun a b c -> (a, b, c))
     Codec.
       [
         (f_a $ fun (a, _, _) -> a);
-        ( Field.v "b" ~where:(fun s -> Expr.(Field.ref s <= Field.ref f_a)) uint8
+        ( Field.make "b"
+            ~where:(fun s -> Expr.(Field.ref s <= Field.ref f_a))
+            uint8
         $ fun (_, b, _) -> b );
-        (Field.v "c" uint32be $ fun (_, _, c) -> c);
+        (Field.make "c" uint32be $ fun (_, _, c) -> c);
       ]
 
 let test_dependent () = check dependent "\x01\x05" "b@1 field"
 
 let bitfields =
-  Codec.v "Bitfields"
+  Codec.make "Bitfields"
     (fun a b c -> (a, b, c))
     Codec.
       [
-        ( Field.v "a"
+        ( Field.make "a"
             ~where:(fun s -> Expr.(Field.ref s <= int 3))
             (bits ~width:4 U8)
         $ fun (a, _, _) -> a );
-        (Field.v "b" (bits ~width:4 U8) $ fun (_, b, _) -> b);
-        (Field.v "c" uint16be $ fun (_, _, c) -> c);
+        (Field.make "b" (bits ~width:4 U8) $ fun (_, b, _) -> b);
+        (Field.make "c" uint16be $ fun (_, _, c) -> c);
       ]
 
 let test_bitfield () =
@@ -96,26 +98,27 @@ let test_bitfield () =
   check bitfields "\x0f" "eof"
 
 let outer =
-  Codec.v "Outer"
+  Codec.make "Outer"
     (fun h t -> (h, t))
-    Codec.[ Field.v "h" (codec first) $ fst; Field.v "t" uint8 $ snd ]
+    Codec.[ Field.make "h" (codec first) $ fst; Field.make "t" uint8 $ snd ]
 
 let test_sub_codec () =
   check outer "\x0b" "h.x@0 field";
   check outer "\x0b\x00\x00\x00" "h.x@0 field";
   check outer "\x01\x00\x00\x00" "eof"
 
-let f_len = Field.v "len" uint8
+let f_len = Field.make "len" uint8
 
 let before_span =
-  Codec.v "BeforeSpan"
+  Codec.make "BeforeSpan"
     (fun l x b -> (l, x, b))
     Codec.
       [
         (f_len $ fun (l, _, _) -> l);
-        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        ( Field.make "x" ~where:(fun f -> le10 (Field.ref f)) uint8
         $ fun (_, x, _) -> x );
-        (Field.v "b" (byte_array ~size:(Field.ref f_len)) $ fun (_, _, b) -> b);
+        ( Field.make "b" (byte_array ~size:(Field.ref f_len)) $ fun (_, _, b) ->
+          b );
       ]
 
 let test_before_span () =
@@ -123,13 +126,15 @@ let test_before_span () =
   check before_span "\x05\x0b\x00" "x@1 field";
   check before_span "\x05\x01\x00" "eof"
 
-let f_size = Field.v "len" ~where:(fun f -> le10 (Field.ref f)) uint8
+let f_size = Field.make "len" ~where:(fun f -> le10 (Field.ref f)) uint8
 
 let sized =
-  Codec.v "Sized"
+  Codec.make "Sized"
     (fun l b -> (l, b))
     Codec.
-      [ f_size $ fst; Field.v "b" (byte_array ~size:(Field.ref f_size)) $ snd ]
+      [
+        f_size $ fst; Field.make "b" (byte_array ~size:(Field.ref f_size)) $ snd;
+      ]
 
 let test_size_field () =
   check sized "\xff\x00\x00\x00" "len@0 field";
@@ -137,22 +142,22 @@ let test_size_field () =
   check sized "\x05\x00" "eof"
 
 let enum_first =
-  Codec.v "EnumFirst"
+  Codec.make "EnumFirst"
     (fun k v -> (k, v))
     Codec.
       [
-        Field.v "k" (enum "K" [ ("A", 1); ("B", 2) ] uint8) $ fst;
-        Field.v "v" uint32be $ snd;
+        Field.make "k" (enum "K" [ ("A", 1); ("B", 2) ] uint8) $ fst;
+        Field.make "v" uint32be $ snd;
       ]
 
 let test_enum () =
   check enum_first "\x07" "k@0 enum";
   check enum_first "\x07\x00\x00" "k@0 enum"
 
-let f_flag = Field.v "flag" uint8
+let f_flag = Field.make "flag" uint8
 
 let gated =
-  Codec.v "Gated"
+  Codec.make "Gated"
     (fun f o t -> (f, o, t))
     Codec.
       [
@@ -161,7 +166,7 @@ let gated =
             ~present:Expr.(Field.ref f_flag <> int 0)
             (codec first)
         $ fun (_, o, _) -> o );
-        (Field.v "t" uint8 $ fun (_, _, t) -> t);
+        (Field.make "t" uint8 $ fun (_, _, t) -> t);
       ]
 
 (* 3D sizes the optional record's region first, so a region that does not fit
@@ -170,12 +175,12 @@ let test_optional () =
   check gated "\x01\x0b" "eof";
   check gated "\x01\x0b\x00\x00\x00" "o.x@1 field"
 
-let f_w = Field.v "w" ~where:(fun w -> le10 (Field.ref w)) uint8
+let f_w = Field.make "w" ~where:(fun w -> le10 (Field.ref w)) uint8
 
 let where_field =
-  Codec.v "WhereField"
+  Codec.make "WhereField"
     (fun w y -> (w, y))
-    Codec.[ f_w $ fst; Field.v "y" uint32be $ snd ]
+    Codec.[ f_w $ fst; Field.make "y" uint32be $ snd ]
 
 (* A predicate over fields is the refinement of the last field it reads. *)
 let test_where_field () =
@@ -186,14 +191,14 @@ let test_where_field () =
 (* The predicate is the refinement of [w], so a later field's own constraint
    is not reached when it fails, whatever the length of the input. *)
 let where_then_field =
-  Codec.v "WhereThenField"
+  Codec.make "WhereThenField"
     (fun w x y -> (w, x, y))
     Codec.
       [
         (f_w $ fun (w, _, _) -> w);
-        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        ( Field.make "x" ~where:(fun f -> le10 (Field.ref f)) uint8
         $ fun (_, x, _) -> x );
-        (Field.v "y" uint32be $ fun (_, _, y) -> y);
+        (Field.make "y" uint32be $ fun (_, _, y) -> y);
       ]
 
 let test_where_then_field () =
@@ -202,21 +207,23 @@ let test_where_then_field () =
   check where_then_field "\x01\x0b\x00\x00\x00\x00" "x@1 field"
 
 let f_wa =
-  Field.v "a" ~where:(fun a -> Expr.(Field.ref a <= int 3)) (bits ~width:4 U8)
+  Field.make "a"
+    ~where:(fun a -> Expr.(Field.ref a <= int 3))
+    (bits ~width:4 U8)
 
 (* The refinement of a bitfield comes before the constraint of a later
    bitfield of the same word. *)
 let where_bits =
-  Codec.v "WhereBits"
+  Codec.make "WhereBits"
     (fun a b c -> (a, b, c))
     Codec.
       [
         (f_wa $ fun (a, _, _) -> a);
-        ( Field.v "b"
+        ( Field.make "b"
             ~where:(fun s -> Expr.(Field.ref s <= int 3))
             (bits ~width:4 U8)
         $ fun (_, b, _) -> b );
-        (Field.v "c" uint16be $ fun (_, _, c) -> c);
+        (Field.make "c" uint16be $ fun (_, _, c) -> c);
       ]
 
 let test_where_bits () =
@@ -227,33 +234,35 @@ let test_where_bits () =
 let p_on = Param.input "on" uint8
 
 let where_param =
-  Codec.v "WhereParam"
+  Codec.make "WhereParam"
     (fun x -> x)
     Codec.
       [
-        ( Field.v "x" ~where:(fun _ -> Expr.(Param.expr p_on <> int 0)) uint32be
+        ( Field.make "x"
+            ~where:(fun _ -> Expr.(Param.expr p_on <> int 0))
+            uint32be
         $ fun x -> x );
       ]
 
 (* A predicate over parameters only is the refinement of the first field: the
    field must fit before it is checked. *)
 let test_where_param () =
-  let env = Codec.env where_param |> Param.bind p_on (UInt8.v 0) in
+  let env = Codec.env where_param |> Param.bind p_on (UInt8.of_int 0) in
   check ~env where_param "" "eof";
   check ~env where_param "\x00\x00" "eof";
   check ~env where_param "\x00\x00\x00\x00" "x@0 field";
-  let env = Codec.env where_param |> Param.bind p_on (UInt8.v 1) in
+  let env = Codec.env where_param |> Param.bind p_on (UInt8.of_int 1) in
   check ~env where_param "\x00\x00" "eof"
 
-let f_rlen = Field.v "len" uint8
+let f_rlen = Field.make "len" uint8
 
 let region =
-  Codec.v "Region"
+  Codec.make "Region"
     (fun l o -> (l, o))
     Codec.
       [
         f_rlen $ fst;
-        Field.v "o" (nested ~size:(Field.ref f_rlen) (codec first)) $ snd;
+        Field.make "o" (nested ~size:(Field.ref f_rlen) (codec first)) $ snd;
       ]
 
 (* The record in a region is checked in the bytes of the region: a field that
@@ -267,30 +276,30 @@ let test_region () =
 (* A field after a variable-size one sits at an offset read from the input. Its
    error names that offset, as a field at a fixed offset does, whichever check
    refuses it. *)
-let f_sa = Field.v "a" ~where:(fun s -> Expr.(Field.ref s = int 1)) uint8
-let f_slen = Field.v "len" uint8
+let f_sa = Field.make "a" ~where:(fun s -> Expr.(Field.ref s = int 1)) uint8
+let f_slen = Field.make "len" uint8
 
 let after_span =
-  Codec.v "AfterSpan"
+  Codec.make "AfterSpan"
     (fun a l d t -> (a, l, d, t))
     Codec.
       [
         (f_sa $ fun (a, _, _, _) -> a);
         (f_slen $ fun (_, l, _, _) -> l);
-        ( Field.v "data" (byte_slice ~size:(Field.ref f_slen))
+        ( Field.make "data" (byte_slice ~size:(Field.ref f_slen))
         $ fun (_, _, d, _) -> d );
-        ( Field.v "t" ~where:(fun s -> Expr.(Field.ref s = int 2)) uint8
+        ( Field.make "t" ~where:(fun s -> Expr.(Field.ref s = int 2)) uint8
         $ fun (_, _, _, t) -> t );
       ]
 
 let span_then field =
-  Codec.v "SpanThen"
+  Codec.make "SpanThen"
     (fun l d x -> (l, d, x))
     Codec.
       [
         (f_slen $ fun (l, _, _) -> l);
-        ( Field.v "data" (byte_slice ~size:(Field.ref f_slen)) $ fun (_, d, _) ->
-          d );
+        ( Field.make "data" (byte_slice ~size:(Field.ref f_slen))
+        $ fun (_, d, _) -> d );
         (field $ fun (_, _, x) -> x);
       ]
 
@@ -298,22 +307,24 @@ let test_after_span () =
   check after_span "\001\001a\003" "t@3 field";
   check after_span "\001\002ab\003" "t@4 field";
   check after_span "\002\001a\002" "a@0 field";
-  let k = Field.v "k" (enum "K" [ ("A", 1); ("B", 2) ] uint8) in
+  let k = Field.make "k" (enum "K" [ ("A", 1); ("B", 2) ] uint8) in
   check (span_then k) "\001a\007" "k@2 enum";
   check (span_then k) "\002ab\007" "k@3 enum";
-  let v = Field.v "v" (variants "V" [ ("A", `A) ] uint8) in
+  let v = Field.make "v" (variants "V" [ ("A", `A) ] uint8) in
   check (span_then v) "\001a\007" "v@2 enum";
-  let l = Field.v "l" (lookup [ `A; `B ] uint8) in
+  let l = Field.make "l" (lookup [ `A; `B ] uint8) in
   check (span_then l) "\001a\007" "l@2 invalid tag: 7";
-  let w = Field.v "w" ~where:(fun _ -> Expr.bool false) uint16be in
+  let w = Field.make "w" ~where:(fun _ -> Expr.bool false) uint16be in
   check (span_then w) "\001a\000\000" "w@2 field";
-  let c = Field.v "c" ~where:(fun _ -> Expr.(Field.ref f_slen = int 5)) uint8 in
+  let c =
+    Field.make "c" ~where:(fun _ -> Expr.(Field.ref f_slen = int 5)) uint8
+  in
   check (span_then c) "\001a\000" "c@2 field";
   let u =
-    Field.v "u" ~where:(fun s -> Expr.(Field.int64 s = int64 5L)) uint64
+    Field.make "u" ~where:(fun s -> Expr.(Field.int64 s = int64 5L)) uint64
   in
   check (span_then u) "\001a\000\000\000\000\000\000\000\000" "u@2 field";
-  let x = Field.v "x" ~action:(Action.on_success [ Action.abort ]) uint8 in
+  let x = Field.make "x" ~action:(Action.on_success [ Action.abort ]) uint8 in
   check (span_then x) "\001a\000" "x@2 other"
 
 (* [at] is absolute: a record decoded at offset 2 reports its field at 2 more. *)

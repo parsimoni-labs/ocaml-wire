@@ -42,9 +42,9 @@ val field_proj : ('a, 'r) field -> 'r -> 'a
 (** [field_proj f r] is the value of [f] in the record [r], by the projection
     [f] was bound with. *)
 
-val v : string -> ?doc:string -> 'f -> ('f, 'r) fields -> 'r t
-(** [v name constructor fields] is the codec [name] of [fields]. [doc] is a note
-    the 3D projection renders as a comment on the codec's typedef.
+val make : string -> ?doc:string -> 'f -> ('f, 'r) fields -> 'r t
+(** [make name constructor fields] is the codec [name] of [fields]. [doc] is a
+    note the 3D projection renders as a comment on the codec's typedef.
 
     [v] checks the description and compiles nothing. The first operation that
     needs the layout, readers, writers or validators compiles them: every
@@ -211,7 +211,7 @@ module Defs : sig
 end
 
 val fields_of_defs : ('f, 'r, 'r) Defs.t -> ('f, 'r) fields
-(** [fields_of_defs ds] is the fields of {!v}. Raises [Invalid_argument] on a
+(** [fields_of_defs ds] is the fields of {!make}. Raises [Invalid_argument] on a
     path. *)
 
 (** {2:views Checked views} *)
@@ -373,7 +373,7 @@ val rename : string -> 'r t -> 'r t
     ({!Everparse.Raw.struct_of_codec}) and changes nothing on the wire. *)
 
 val doc : 'r t -> string option
-(** [doc c] is the note attached via {!v}'s [?doc], if any. *)
+(** [doc c] is the note attached via {!make}'s [?doc], if any. *)
 
 val field_readers :
   'r t -> (string * (bytes -> int -> (int, Types.parse_error) result)) list

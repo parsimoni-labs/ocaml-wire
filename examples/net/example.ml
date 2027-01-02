@@ -46,7 +46,7 @@ let () =
     (UInt16.to_int dst_port) syn ack;
 
   (* In-place mutation: change destination port *)
-  (match View.set tcp bf_tcp_dst_port (UInt16.v 8080) with
+  (match View.set tcp bf_tcp_dst_port (UInt16.of_int 8080) with
   | Ok () -> ()
   | Error e -> Fmt.failwith "%a" Error.pp e);
   Fmt.pr "After set: TCP dst_port=%d\n"

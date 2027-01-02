@@ -19,7 +19,8 @@ module Codec : sig
   (** [with_names names fields] names the first fields of [fields] after
       [names], in order; the rest keep their names. *)
 
-  val v : string -> ?equal:('r -> 'r -> bool) -> 'f -> ('f, 'r) fields -> 'r t
-  (** [v name builder fields] composes leaves into a record gen whose codec is
-      the flat [Wire.Codec.v name builder typs] you'd write by hand. *)
+  val make :
+    string -> ?equal:('r -> 'r -> bool) -> 'f -> ('f, 'r) fields -> 'r t
+  (** [make name builder fields] composes leaves into a record gen whose codec
+      is the flat [Wire.Codec.make name builder typs] you'd write by hand. *)
 end

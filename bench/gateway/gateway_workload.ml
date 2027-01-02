@@ -67,7 +67,7 @@ let generate_frames n =
             Space.packet_default with
             Space.apid = !total_pkts mod 2048;
             seq_count = !total_pkts mod 16384;
-            data_len = Wire.UInt16.v (pkt_payload - 1);
+            data_len = Wire.UInt16.of_int (pkt_payload - 1);
           }
           buf ~off:o;
         data_off := o + pkt_size;
@@ -172,7 +172,7 @@ let write_frame_header out o vcid mc_count vc_count first_hdr =
 
 (* The header {!Space.packet_default} encodes, a telemetry packet with a
    secondary header, unsegmented, with the three fields a packet varies. *)
-let pkt_dlen = Wire.UInt16.v (pkt_payload - 1)
+let pkt_dlen = Wire.UInt16.of_int (pkt_payload - 1)
 
 let stamp out o ~apid ~seq =
   C.encode Space.packet_codec

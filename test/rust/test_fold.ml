@@ -5,9 +5,9 @@ open Wire
 open Rust_src
 
 let pair =
-  Codec.v "Pair"
+  Codec.make "Pair"
     (fun a b -> (a, b))
-    Codec.[ Field.v "a" uint8 $ fst; Field.v "b" uint16be $ snd ]
+    Codec.[ Field.make "a" uint8 $ fst; Field.make "b" uint16be $ snd ]
 
 (* A fold hands [f] the fields its paths name, in the order of the paths,
    each read by the walk of one record; records of a constant size are read
@@ -64,7 +64,7 @@ let test_bytes () =
 
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =
-  match Wire_rust.v ~folds:[ Wire_gen.fold_paths [ "nope" ] ] pair with
+  match Wire_rust.make ~folds:[ Wire_gen.fold_paths [ "nope" ] ] pair with
   | _ -> Alcotest.fail "a fold of no field: generated"
   | exception Invalid_argument m ->
       Alcotest.(check bool) "names the path" true (contains m "nope")

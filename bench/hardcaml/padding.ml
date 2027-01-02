@@ -8,9 +8,9 @@ let mask count =
 let circuit () =
   let left = S.input "left" 512 and right = S.input "right" 512 in
   let length = S.input "length" 7 in
-  let plan = Wire_ocaml.Plan.v Packet_stack.codec in
-  let a = H.v ~capacity:64 ~data:left ~length plan in
-  let b = H.v ~capacity:64 ~data:right ~length plan in
+  let plan = Wire_ocaml.Plan.make Packet_stack.codec in
+  let a = H.make ~capacity:64 ~data:left ~length plan in
+  let b = H.make ~capacity:64 ~data:right ~length plan in
   let same_prefix count =
     let mask = mask count in
     S.(left &: mask ==: (right &: mask))

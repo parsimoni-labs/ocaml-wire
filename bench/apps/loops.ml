@@ -87,7 +87,7 @@ let frame n out =
   let pkt_size = P.fixed_size + 64 in
   let hdr = F.fixed_size in
   let data_field_size = cadu_size - hdr in
-  let dlen = Wire_runtime.UInt16.v (pkt_size - P.fixed_size - 1) in
+  let dlen = Wire_runtime.UInt16.of_int (pkt_size - P.fixed_size - 1) in
   let carry = ref 0 and p = ref 0 in
   for f = 0 to n - 1 do
     let base = f * cadu_size in
@@ -150,20 +150,20 @@ let send t s ~shares ~price =
   let off = W.order t in
   O.encode
     {
-      message_type = Wire_runtime.UInt8.v (Char.code 'O');
+      message_type = Wire_runtime.UInt8.of_int (Char.code 'O');
       order_token;
-      side = Wire_runtime.UInt8.v (W.opposite (W.side b s));
-      shares = Wire_runtime.UInt32.v shares;
+      side = Wire_runtime.UInt8.of_int (W.opposite (W.side b s));
+      shares = Wire_runtime.UInt32.of_int shares;
       stock = W.stock t s;
-      price = Wire_runtime.UInt32.v price;
+      price = Wire_runtime.UInt32.of_int price;
       time_in_force = Wire_runtime.UInt32.zero;
       firm = "WIRE";
-      display = Wire_runtime.UInt8.v (Char.code 'Y');
-      capacity = Wire_runtime.UInt8.v (Char.code 'P');
-      intermarket_sweep = Wire_runtime.UInt8.v (Char.code 'N');
+      display = Wire_runtime.UInt8.of_int (Char.code 'Y');
+      capacity = Wire_runtime.UInt8.of_int (Char.code 'P');
+      intermarket_sweep = Wire_runtime.UInt8.of_int (Char.code 'N');
       minimum_quantity = Wire_runtime.UInt32.zero;
-      cross_type = Wire_runtime.UInt8.v (Char.code 'N');
-      customer_type = Wire_runtime.UInt8.v (Char.code 'N');
+      cross_type = Wire_runtime.UInt8.of_int (Char.code 'N');
+      customer_type = Wire_runtime.UInt8.of_int (Char.code 'N');
     }
     (W.out t) ~off
 

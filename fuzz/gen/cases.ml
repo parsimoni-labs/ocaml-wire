@@ -159,10 +159,10 @@ let u16be_size_bytes n =
 let sized_source ~of_len name make_len bytes_of_len =
   let len_field = make_len () in
   let data_field =
-    Wire.Field.v "Data" (Wire.byte_array ~size:(Wire.Field.ref len_field))
+    Wire.Field.make "Data" (Wire.byte_array ~size:(Wire.Field.ref len_field))
   in
   let codec =
-    Wire.Codec.v ("Sized" ^ name)
+    Wire.Codec.make ("Sized" ^ name)
       (fun len data -> (len, data))
       Wire.Codec.[ len_field $ fst; data_field $ snd ]
   in
@@ -190,10 +190,10 @@ let sized_source ~of_len name make_len bytes_of_len =
    buffer; the [byte_array] sources above measure the string instead, so they
    never reach that path. *)
 let region_source name region ~min ?(count = 7) data =
-  let len_field = Wire.Field.v "Len" Wire.uint8 in
-  let data_field = Wire.Field.v "Data" (region (Wire.Field.ref len_field)) in
+  let len_field = Wire.Field.make "Len" Wire.uint8 in
+  let data_field = Wire.Field.make "Data" (region (Wire.Field.ref len_field)) in
   let codec =
-    Wire.Codec.v ("Region" ^ name)
+    Wire.Codec.make ("Region" ^ name)
       (fun len data -> (len, data))
       Wire.Codec.[ len_field $ fst; data_field $ snd ]
   in
@@ -202,7 +202,7 @@ let region_source name region ~min ?(count = 7) data =
       Alcobar.[ Alcobar.range ~min count; Alcobar.uint8 ]
       (fun len b ->
         let value, bytes = data len b in
-        ((Wire.UInt8.v len, value), Bytes.cat (u8_size_bytes len) bytes))
+        ((Wire.UInt8.of_int len, value), Bytes.cat (u8_size_bytes len) bytes))
   in
   {
     codec;
@@ -224,43 +224,39 @@ let sized_cases group =
      a [Wire.UInt16.t], so the sources cannot sit in one list; each is turned
      into test cases where its own type is still known. *)
   let case slabel src = test_cases (group ^ " " ^ slabel) src in
+  let len ?where typ () = Wire.Field.make "Len" ?where typ in
   List.concat
     [
       case "u8"
-        (sized_source ~of_len:Wire.UInt8.v "U8"
-           (fun () -> Wire.Field.v "Len" Wire.uint8)
+        (sized_source ~of_len:Wire.UInt8.of_int "U8" (len Wire.uint8)
            u8_size_bytes);
       case "u16be"
-        (sized_source ~of_len:Wire.UInt16.v "U16be"
-           (fun () -> Wire.Field.v "Len" Wire.uint16be)
+        (sized_source ~of_len:Wire.UInt16.of_int "U16be" (len Wire.uint16be)
            u16be_size_bytes);
       case "map"
-        (sized_source ~of_len:Wire.UInt8.v "Map"
-           (fun () ->
-             Wire.Field.v "Len"
-               (Wire.map ~decode:Fun.id ~encode:Fun.id Wire.uint8))
+        (sized_source ~of_len:Wire.UInt8.of_int "Map"
+           (len (Wire.map ~decode:Fun.id ~encode:Fun.id Wire.uint8))
            u8_size_bytes);
       case "optional_or"
-        (sized_source ~of_len:Wire.UInt8.v "OptOr"
+        (sized_source ~of_len:Wire.UInt8.of_int "OptOr"
            (fun () ->
              Wire.Field.optional_or "Len" ~present:(Wire.Expr.bool true)
                ~default:Wire.UInt8.zero Wire.uint8)
            u8_size_bytes);
       case "where"
-        (sized_source ~of_len:Wire.UInt8.v "Where"
-           (fun () ->
-             Wire.Field.v "Len" ~where:(fun _ -> Wire.Expr.bool true) Wire.uint8)
+        (sized_source ~of_len:Wire.UInt8.of_int "Where"
+           (len ~where:(fun _ -> Wire.Expr.bool true) Wire.uint8)
            u8_size_bytes);
       case "nested"
         (region_source "Nested"
            (fun size -> Wire.nested ~size Wire.uint8)
            ~min:1 ~count:1
-           (fun _ b -> (Wire.UInt8.v b, u8_size_bytes b)));
+           (fun _ b -> (Wire.UInt8.of_int b, u8_size_bytes b)));
       case "nested_at_most"
         (region_source "NestedAtMost"
            (fun size -> Wire.nested_at_most ~size Wire.uint8)
            ~min:1
-           (fun len b -> (Wire.UInt8.v b, padded len (u8_size_bytes b))));
+           (fun len b -> (Wire.UInt8.of_int b, padded len (u8_size_bytes b))));
       case "zeroterm_at_most"
         (region_source "ZerotermAtMost"
            (fun size -> Wire.zeroterm_at_most ~size)
@@ -435,26 +431,26 @@ let reject_cases label g =
 type span_fault = Span_fault : string * 'a Wire.Field.t -> span_fault
 
 let span_faults =
-  let x = Wire.Field.v "X" Wire.uint8 in
+  let x = Wire.Field.make "X" Wire.uint8 in
   let refused = Wire.(Expr.(Field.ref x >= int 128)) in
   [
     Span_fault
       ( "constraint",
-        Wire.Field.v "X"
+        Wire.Field.make "X"
           ~where:(fun s -> Wire.(Expr.(Wire.Field.ref s < int 128)))
           Wire.uint8 );
     Span_fault
       ( "enum",
-        Wire.Field.v "X"
+        Wire.Field.make "X"
           (Wire.enum "E"
              (List.init 128 (fun i -> (Fmt.str "V%d" i, i)))
              Wire.uint8) );
     Span_fault
       ( "lookup",
-        Wire.Field.v "X" (Wire.lookup (List.init 128 Fun.id) Wire.uint8) );
+        Wire.Field.make "X" (Wire.lookup (List.init 128 Fun.id) Wire.uint8) );
     Span_fault
       ( "action",
-        Wire.Field.v "X"
+        Wire.Field.make "X"
           ~action:
             (Wire.Action.on_success
                [ Wire.Action.if_ refused [ Wire.Action.abort ] ])
@@ -462,14 +458,14 @@ let span_faults =
   ]
 
 let span_fault_case label (Span_fault (name, x)) =
-  let len = Wire.Field.v "Len" Wire.uint8 in
+  let len = Wire.Field.make "Len" Wire.uint8 in
   let codec =
-    Wire.Codec.v ("Span_" ^ name)
+    Wire.Codec.make ("Span_" ^ name)
       (fun l d x -> (l, d, x))
       Wire.Codec.
         [
           (len $ fun (l, _, _) -> l);
-          ( Wire.Field.v "Data" (Wire.byte_slice ~size:(Wire.Field.ref len))
+          ( Wire.Field.make "Data" (Wire.byte_slice ~size:(Wire.Field.ref len))
           $ fun (_, d, _) -> d );
           (x $ fun (_, _, x) -> x);
         ]

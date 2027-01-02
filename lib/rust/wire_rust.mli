@@ -11,14 +11,14 @@
     generator's host is computed on [u64], as the codec computes it on 64 bits,
     so the module computes it alike on every target.
 
-    A generator executable declares the modules of its codecs with {!v} and
-    hands them to {!main}, as with {!Wire_ocaml.v} and {!Wire_ocaml.main}:
+    A generator executable declares the modules of its codecs with {!make} and
+    hands them to {!main}, as with {!Wire_ocaml.make} and {!Wire_ocaml.main}:
     {v
     let () =
       Wire_rust.(
         main
           [
-            v ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ]
+            make ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ]
               Space.packet_codec;
             v Space.clcw_codec;
           ])
@@ -34,30 +34,30 @@
 type t
 (** The type for the module generated from a codec. *)
 
-val v :
+val make :
   ?name:string ->
   ?folds:'r Wire_gen.fold list ->
   ?reduces:Wire_gen.reduce list ->
   ?maps:Wire_gen.map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~folds ~reduces ~maps c] is the module of [c], named [name]
-    (defaults to the name {!Wire_ocaml.v} gives it), with a function for each of
-    [folds] and of [reduces] (both default to none), declared as for
-    {!Wire_ocaml.v}. Each of [reduces] is a function of its name,
+(** [make ~name ~folds ~reduces ~maps c] is the module of [c], named [name]
+    (defaults to the name {!Wire_ocaml.make} gives it), with a function for each
+    of [folds] and of [reduces] (both default to none), declared as for
+    {!Wire_ocaml.make}. Each of [reduces] is a function of its name,
     [name(buf: &[u8], records: Records, init: Option<T>) -> Result<T, (Error,
      T)>], with [T] the reduction's type, [i64] for an [int], [bool] and tuples,
     which answers what {!Wire.View.reduce} answers on [buf] from [init]. The
     module never refers to [c].
 
-    Raises [Invalid_argument] where {!Wire_ocaml.v} does, with ["Wire_rust"] in
-    place of ["Wire_ocaml"] in its message, and, naming the reason:
-    - for a codec the walk of {!Wire_ocaml.v} does not cover;
+    Raises [Invalid_argument] where {!Wire_ocaml.make} does, with ["Wire_rust"]
+    in place of ["Wire_ocaml"] in its message, and, naming the reason:
+    - for a codec the walk of {!Wire_ocaml.make} does not cover;
     - for an expression Rust cannot spell;
     - for a name that is not UTF-8, and two names that would be one Rust name;
     - for any of [maps] (defaults to none): a map's functions are OCaml code,
       which a Rust module cannot call, and a field under a map holds its value
-      on the wire, as in {!Wire_ocaml.v}. *)
+      on the wire, as in {!Wire_ocaml.make}. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".rs"]. *)
@@ -210,7 +210,7 @@ val main : t list -> unit
     [Error] is the codec's error ({!Wire.Error.t}): [at], the absolute offset of
     the failing field; [field], the [Path] of field names to it; and [kind], a
     [Kind] with a variant per {!Wire.Error.type-kind} but [Encoding_rule], which
-    only a DER or CBOR codec answers and {!v} refuses. A decoder answers the
+    only a DER or CBOR codec answers and {!make} refuses. A decoder answers the
     error the codec answers on the same bytes. An encoder refuses what the
     codec's encoder refuses: a value its field cannot hold is
     [Kind::ValueOutOfRange], a size, a presence or a where clause the values

@@ -1123,7 +1123,7 @@ let lanes =
 let f (buf : bytes) ~(off : int) : #(bool * int * int) =
 let l = (V.gather buf off 6) in
 let b = (V.gather8 buf off 6) in
-#((V.is_all_zero (V.logand (V.shift_right_logical 4 l) (V.v 0xf))), (V.sum8 (V.equal8 b (V.v8 1))), (V.get (V.before l l) 3))
+#((V.is_all_zero (V.logand (V.shift_right_logical 4 l) (V.splat 0xf))), (V.sum8 (V.equal8 b (V.splat8 1))), (V.get (V.before l l) 3))
 
 |};
     (* A constant spread over byte lanes takes the width of the variable it
@@ -1147,8 +1147,8 @@ let b = (V.gather8 buf off 6) in
        {|module V = Wire_runtime.Vec
 
 let f : int =
-let c = (V.v8 1) in
-let mutable m = (V.v8 0) in
+let c = (V.splat8 1) in
+let mutable m = (V.splat8 0) in
 ((m <- (V.add8 m c));
 (V.sum8 m))
 
@@ -1901,7 +1901,7 @@ let[@inline] kind (l : Wire_runtime.Vec.t) : Wire_runtime.Vec.t =
 (V.shift_right_logical 28 l)
 
 let[@inline] apid (l : Wire_runtime.Vec.t) : Wire_runtime.Vec.t =
-(V.logand l (V.v 0x7ff))
+(V.logand l (V.splat 0x7ff))
 
 end
 

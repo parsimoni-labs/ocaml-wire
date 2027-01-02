@@ -399,7 +399,8 @@ let lowered target (Decl.T d as decl) =
   (* Rust declares an item anywhere, so the module reads in the order of its
      interface; OCaml declares each before its use. *)
   let items =
-    if target.rustdoc then Sections.items (Sections.v target items) else items
+    if target.rustdoc then Sections.items (Sections.of_items target items)
+    else items
   in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)

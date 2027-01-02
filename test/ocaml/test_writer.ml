@@ -165,15 +165,16 @@ let test_accessors () =
 
 (* The module of [c] for the OCaml target, with no fold ([ml]) or with a
    fold of the fields [fold] ([scanner]). *)
-let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
+let ml c = Wire_ocaml.(to_ml (make ~target:`OCaml c))
 
 let scanner ~fold:paths c =
-  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths paths ] c))
+  Wire_ocaml.(
+    to_ml (make ~target:`OCaml ~folds:[ Wire_gen.fold_paths paths ] c))
 
 let pair n1 n2 =
-  Codec.v "Pair"
+  Codec.make "Pair"
     (fun a b -> (a, b))
-    Codec.[ Field.v n1 uint8 $ fst; Field.v n2 uint8 $ snd ]
+    Codec.[ Field.make n1 uint8 $ fst; Field.make n2 uint8 $ snd ]
 
 (* A field named as a value the module defines takes a trailing ['_'] as its
    accessor, as a keyword does, and a fold names it by its accessor. *)
@@ -193,12 +194,14 @@ let test_escaped () =
   | _ -> Alcotest.fail "a fold of the field check named as such"
   | exception Invalid_argument _ -> ());
   (* A fold of the field itself labels it by its accessor. *)
-  let size_f = Codec.(Field.v "size" uint8 $ fst) in
+  let size_f = Codec.(Field.make "size" uint8 $ fst) in
   let c =
-    Codec.v "Pair" (fun a b -> (a, b)) Codec.[ size_f; Field.v "b" uint8 $ snd ]
+    Codec.make "Pair"
+      (fun a b -> (a, b))
+      Codec.[ size_f; Field.make "b" uint8 $ snd ]
   in
   let intf =
-    Wire_ocaml.(to_mli (v ~folds:[ Wire_gen.fold Codec.[ size_f ] ] c))
+    Wire_ocaml.(to_mli (make ~folds:[ Wire_gen.fold Codec.[ size_f ] ] c))
   in
   Alcotest.(check bool)
     "the field size is ~size_" true
@@ -235,8 +238,8 @@ let test_setters () =
         let i = Random.State.int rand 4 in
         let x = Random.State.int rand (if i = 2 then 32 else 2048) in
         (match i with
-        | 0 -> G_mixed.set_a v (UInt16.v (x * 31))
-        | 1 -> G_mixed.set_e v (UInt32.v (x * 1_000_003))
+        | 0 -> G_mixed.set_a v (UInt16.of_int (x * 31))
+        | 1 -> G_mixed.set_e v (UInt32.of_int (x * 1_000_003))
         | 2 -> G_mixed.set_g v x
         | _ -> G_mixed.set_h v x);
         let want =
@@ -261,7 +264,7 @@ let test_setters () =
    [encode] keeps. *)
 let test_no_setter () =
   let setters c =
-    let intf = Wire_ocaml.(to_mli (v ~target:`OCaml c)) in
+    let intf = Wire_ocaml.(to_mli (make ~target:`OCaml c)) in
     List.filter_map
       (fun l ->
         let l = String.trim l in
@@ -301,15 +304,15 @@ let test_no_setter () =
 (* The iter beside a fold is named [iter] beside [fold], [<name>_iter]
    beside any other, apart from every other name, and runs the fold. *)
 let test_iters () =
-  let a = Field.v "a" uint8 in
+  let a = Field.make "a" uint8 in
   let ab =
-    Codec.v "Pair"
+    Codec.make "Pair"
       (fun a b -> (a, b))
-      Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+      Codec.[ a $ fst; Field.make "b" uint8 $ snd ]
   in
   let f = Codec.[ Codec.(a $ fst) ] in
   let refused what folds needle =
-    match Wire_ocaml.v ~folds ab with
+    match Wire_ocaml.make ~folds ab with
     | _ -> Alcotest.failf "%s: generated" what
     | exception Invalid_argument m ->
         Alcotest.(check bool) (what ^ ": " ^ m) true (contains m needle)
@@ -321,7 +324,8 @@ let test_iters () =
     Wire_gen.[ fold f; fold ~name:"iter" f ]
     "\"iter\"";
   let src =
-    Wire_ocaml.(to_ml (v ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
+    Wire_ocaml.(
+      to_ml (make ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
   in
   List.iter
     (fun (what, needle) ->
@@ -338,15 +342,15 @@ let test_iters () =
    would warn of an unused value. *)
 let test_mask32 () =
   let after_bytes typ =
-    let n = Field.v "n" uint8 in
+    let n = Field.make "n" uint8 in
     ml
-      (Codec.v "M"
+      (Codec.make "M"
          (fun _ _ x -> x)
          Codec.
            [
-             (n $ fun _ -> UInt8.v 0);
-             (Field.v "b" (byte_array ~size:(Field.ref n)) $ fun _ -> "");
-             Field.v "x" typ $ Fun.id;
+             (n $ fun _ -> UInt8.of_int 0);
+             (Field.make "b" (byte_array ~size:(Field.ref n)) $ fun _ -> "");
+             Field.make "x" typ $ Fun.id;
            ])
   in
   let binds src = contains src "let mask32" in

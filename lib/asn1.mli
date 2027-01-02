@@ -2,8 +2,8 @@
 
     An ASN.1 type describes the DER encoding (X.690) of OCaml values. Its
     combinators follow asn1-combinators ([Asn.S]); a SEQUENCE or SET binds
-    {!Field.t} components to a record with {!Codec.( $ )}, as {!Codec.v} does,
-    and {!codec} gives the {!Codec.t} that decodes, validates, encodes and
+    {!Field.t} components to a record with {!Codec.( $ )}, as {!Codec.make}
+    does, and {!codec} gives the {!Codec.t} that decodes, validates, encodes and
     checks it. A DER value nests in a binary codec through {!Wire.codec}, and a
     binary codec nests in DER through {!containing}.
 

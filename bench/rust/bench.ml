@@ -439,11 +439,11 @@ let oxcaml =
 
 let frame_field stride =
   Codec.(
-    Field.v "packet"
+    Field.make "packet"
       (nested_at_most ~size:(int stride) (codec Packet_stack.codec))
     $ Fun.id)
 
-let frame_codec packet = Codec.v "BenchmarkFrame" (fun p -> p) [ packet ]
+let frame_codec packet = Codec.make "BenchmarkFrame" (fun p -> p) [ packet ]
 
 let codec ~stride frame_codec buf =
   let acc = ref 0 in

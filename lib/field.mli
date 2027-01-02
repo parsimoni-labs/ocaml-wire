@@ -15,14 +15,14 @@ val pp : Format.formatter -> 'a t -> unit
 type 'a anon
 (** An anonymous (padding) field. Cannot be referenced. *)
 
-val v :
+val make :
   string ->
   ?where:('a t -> bool Types.expr) ->
   ?action:Types.action ->
   ?doc:string ->
   'a Types.typ ->
   'a t
-(** [v name typ] is the field [name] of type [typ]. [doc] is a free-text note
+(** [make name typ] is the field [name] of type [typ]. [doc] is a free-text note
     (e.g. an RFC section) that the documentation projection renders as a
     [/* ... */] comment on the field in the generated 3D.
 
@@ -34,7 +34,7 @@ val v :
     open Wire
 
     let f_len =
-      Field.v "Length" uint16be ~where:(fun len ->
+      Field.make "Length" uint16be ~where:(fun len ->
           Expr.(Field.ref len <= int 1500))
     ]}
 
@@ -135,13 +135,13 @@ val typ : 'a t -> 'a Types.typ
 (** Wire type. *)
 
 val where : 'a t -> bool Types.expr option
-(** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
+(** [where f] is the constraint {!make}'s [where] gives [f], if any. *)
 
 val action : 'a t -> Types.action option
 (** Field action, if any. *)
 
 val doc : 'a t -> string option
-(** Field note attached via {!v}'s [?doc], if any. *)
+(** Field note attached via {!make}'s [?doc], if any. *)
 
 (** Existentially packed field for heterogeneous lists. *)
 type any = Named : 'a t -> any | Anon : 'a anon -> any

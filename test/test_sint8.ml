@@ -5,7 +5,7 @@ open Wire
 let test_v_refuses_out_of_range () =
   List.iter
     (fun n ->
-      match SInt8.v n with
+      match SInt8.of_int n with
       | x -> Alcotest.failf "v %d built %a" n SInt8.pp x
       | exception Invalid_argument _ -> ())
     [ 128; 200; 255; -129; -1000; max_int; min_int ]
@@ -15,14 +15,14 @@ let test_v_accepts_the_whole_range () =
     Fmt.kstr
       (fun msg -> Alcotest.(check int) msg n)
       "v %d round-trips" n
-      (SInt8.to_int (SInt8.v n))
+      (SInt8.to_int (SInt8.of_int n))
   done
 
 let test_v_opt () =
   Alcotest.(check (option int))
     "in range" (Some 127)
-    (Option.map SInt8.to_int (SInt8.v_opt 127));
-  Alcotest.(check bool) "out of range" true (SInt8.v_opt 128 = None)
+    (Option.map SInt8.to_int (SInt8.of_int_opt 127));
+  Alcotest.(check bool) "out of range" true (SInt8.of_int_opt 128 = None)
 
 (* [min_int] and [max_int] are the field's ends, not the carrier's. *)
 let test_bounds () =
@@ -33,7 +33,7 @@ let test_bounds () =
 let test_roundtrip () =
   let buf = Bytes.create 1 in
   for n = -128 to 127 do
-    SInt8.set buf 0 (SInt8.v n);
+    SInt8.set buf 0 (SInt8.of_int n);
     Fmt.kstr
       (fun msg -> Alcotest.(check int) msg n)
       "%d survives the byte" n
@@ -53,7 +53,9 @@ let test_byte_layout () =
   Alcotest.(check string) "min_int writes 0x80" "\x80" (Bytes.to_string out)
 
 let test_equal () =
-  Alcotest.(check bool) "reflexive" true (SInt8.equal (SInt8.v 42) (SInt8.v 42));
+  Alcotest.(check bool)
+    "reflexive" true
+    (SInt8.equal (SInt8.of_int 42) (SInt8.of_int 42));
   Alcotest.(check bool)
     "min_int <> max_int" false
     (SInt8.equal SInt8.min_int SInt8.max_int)

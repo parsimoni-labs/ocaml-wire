@@ -104,11 +104,11 @@ let (portable_read @ portable) =
 let (portable_runtime @ portable) =
  fun buf ->
   let open Wire_runtime in
-  let a = (UInt8.v (Unchecked.u8 buf 8) :> int) in
-  let b = (UInt16.v (Unchecked.u16be buf 2) :> int) in
+  let a = (UInt8.of_int (Unchecked.u8 buf 8) :> int) in
+  let b = (UInt16.of_int (Unchecked.u16be buf 2) :> int) in
   let c = UInt32.to_int (UInt32.of_int32 (Unchecked.i32be buf 12)) in
   let d = SInt32.to_int (SInt32.of_int32 (Unchecked.i32be buf 16)) in
-  let e = (SInt8.v 0 :> int) + (SInt16.v 0 :> int) in
+  let e = (SInt8.of_int 0 :> int) + (SInt16.of_int 0 :> int) in
   a + b + c + d + e
 
 let test_portable () =
@@ -150,8 +150,8 @@ let params_buf = Bytes.of_string "\003abxyz"
 
 let params =
   match
-    S_params.check params_buf ~off:0 ~n:(Wire_runtime.UInt8.v 2)
-      ~total:(Wire_runtime.UInt16.v 4)
+    S_params.check params_buf ~off:0 ~n:(Wire_runtime.UInt8.of_int 2)
+      ~total:(Wire_runtime.UInt16.of_int 4)
   with
   | Ok v -> v
   | Error _ -> assert false

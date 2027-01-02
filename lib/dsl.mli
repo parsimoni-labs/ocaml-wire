@@ -633,7 +633,7 @@ module Expr : sig
   val previous : first:int expr -> int expr -> int expr
   (** [previous ~first e] is [e] over the record before the current one, and
       [first] for the first record: the lag of a {!Wire.Reduce} expression.
-      [first] reads no field. {!Codec.v}, [Field.v ~where] and the actions
+      [first] reads no field. {!Codec.make}, [Field.make ~where] and the actions
       refuse it, since no backend projects it. *)
 
   val if_then_else : bool expr -> int expr -> int expr -> int expr

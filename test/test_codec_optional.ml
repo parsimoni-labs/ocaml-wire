@@ -30,9 +30,9 @@ let test_optional_absent_decode () =
 let test_optional_present_encode () =
   let v : opt_record =
     {
-      hdr = UInt8.v 0xAA;
-      payload = Some (UInt16.v 0x1234);
-      trail = UInt8.v 0xBB;
+      hdr = UInt8.of_int 0xAA;
+      payload = Some (UInt16.of_int 0x1234);
+      trail = UInt8.of_int 0xBB;
     }
   in
   let buf = Bytes.create 4 in
@@ -43,7 +43,7 @@ let test_optional_present_encode () =
 
 let test_optional_absent_encode () =
   let v : opt_record =
-    { hdr = UInt8.v 0xAA; payload = None; trail = UInt8.v 0xBB }
+    { hdr = UInt8.of_int 0xAA; payload = None; trail = UInt8.of_int 0xBB }
   in
   let buf = Bytes.create 2 in
   Codec.encode opt_codec_absent v buf ~off:0;
@@ -53,9 +53,9 @@ let test_optional_absent_encode () =
 let test_optional_present_roundtrip () =
   let original : opt_record =
     {
-      hdr = UInt8.v 0x11;
-      payload = Some (UInt16.v 0x2233);
-      trail = UInt8.v 0x44;
+      hdr = UInt8.of_int 0x11;
+      payload = Some (UInt16.of_int 0x2233);
+      trail = UInt8.of_int 0x44;
     }
   in
   let buf = Bytes.create 4 in
@@ -76,7 +76,7 @@ let test_optional_present_roundtrip () =
 
 let test_optional_absent_roundtrip () =
   let original : opt_record =
-    { hdr = UInt8.v 0x11; payload = None; trail = UInt8.v 0x44 }
+    { hdr = UInt8.of_int 0x11; payload = None; trail = UInt8.of_int 0x44 }
   in
   let buf = Bytes.create 2 in
   Codec.encode opt_codec_absent original buf ~off:0;
@@ -97,15 +97,15 @@ let test_optional_absent_roundtrip () =
 (* A [byte_array] sized by an [optional_or] reads its value or its default, so
    encode and decode agree on the size. *)
 let test_bytearray_sized_by_optional_or () =
-  let f_gate = Field.v "gate" uint8 in
+  let f_gate = Field.make "gate" uint8 in
   let f_len =
     Field.optional_or "len"
       ~present:Expr.(Field.ref f_gate <> int 0)
-      ~default:(UInt8.v 3) uint8
+      ~default:(UInt8.of_int 3) uint8
   in
-  let f_data = Field.v "data" (byte_array ~size:(Field.ref f_len)) in
+  let f_data = Field.make "data" (byte_array ~size:(Field.ref f_len)) in
   let c =
-    Codec.v "OoSized"
+    Codec.make "OoSized"
       (fun gate len data -> (gate, len, data))
       Codec.
         [
@@ -127,9 +127,9 @@ let test_bytearray_sized_by_optional_or () =
     | Error e -> Alcotest.failf "decode: %a" Error.pp e
   in
   (* gate set: len present (2), data is 2 bytes *)
-  rt (UInt8.v 1, UInt8.v 2, "ab") "\x01\x02ab";
+  rt (UInt8.of_int 1, UInt8.of_int 2, "ab") "\x01\x02ab";
   (* gate clear: len falls back to the default (3), data is 3 bytes *)
-  rt (UInt8.zero, UInt8.v 3, "xyz") "\x00\x03xyz"
+  rt (UInt8.zero, UInt8.of_int 3, "xyz") "\x00\x03xyz"
 
 let test_optional_wire_size_present () =
   Alcotest.(check int) "wire_size present" 4 (Codec.min_size opt_codec_present)
@@ -142,14 +142,14 @@ let test_optional_wire_size_absent () =
 type opt_codec_record = { hdr : UInt8.t; inner : inner option; trail : UInt8.t }
 
 let opt_inner_codec ~present =
-  Codec.v "OptCodecRecord"
+  Codec.make "OptCodecRecord"
     (fun hdr inner trail -> { hdr; inner; trail })
     Codec.
       [
-        (Field.v "Hdr" uint8 $ fun r -> r.hdr);
+        (Field.make "Hdr" uint8 $ fun r -> r.hdr);
         ( Field.optional "Inner" ~present:(Expr.bool present) (codec inner_codec)
         $ fun r -> r.inner );
-        (Field.v "Trail" uint8 $ fun r -> r.trail);
+        (Field.make "Trail" uint8 $ fun r -> r.trail);
       ]
 
 let test_optional_codec_present () =
@@ -189,11 +189,11 @@ type multi_opt = {
 }
 
 let multi_opt_codec ~ocf ~fecf =
-  Codec.v "MultiOpt"
+  Codec.make "MultiOpt"
     (fun data ocf fecf -> { data; ocf; fecf })
     Codec.
       [
-        (Field.v "Data" uint16be $ fun r -> r.data);
+        (Field.make "Data" uint16be $ fun r -> r.data);
         (Field.optional "OCF" ~present:(Expr.bool ocf) uint32be $ fun r -> r.ocf);
         ( Field.optional "FECF" ~present:(Expr.bool fecf) uint16be $ fun r ->
           r.fecf );
@@ -239,11 +239,11 @@ let test_optional_mixed () =
 
 type dyn_opt = { flags : UInt8.t; payload : UInt16.t option; trail : UInt8.t }
 
-let f_do_flags = Field.v "Flags" uint8
-let f_do_trail = Field.v "Trail" uint8
+let f_do_flags = Field.make "Flags" uint8
+let f_do_trail = Field.make "Trail" uint8
 
 let dyn_opt_codec =
-  Codec.v "DynOpt"
+  Codec.make "DynOpt"
     (fun flags payload trail -> { flags; payload; trail })
     Codec.
       [
@@ -323,12 +323,12 @@ let check_dyn_opt_roundtrip label expected_len expected_bytes original =
 let test_field_optional_dynamic_roundtrip () =
   check_dyn_opt_roundtrip "present" 4 "\x01\x12\x34\xFF"
     {
-      flags = UInt8.v 1;
-      payload = Some (UInt16.v 0x1234);
-      trail = UInt8.v 0xFF;
+      flags = UInt8.of_int 1;
+      payload = Some (UInt16.of_int 0x1234);
+      trail = UInt8.of_int 0xFF;
     };
   check_dyn_opt_roundtrip "absent" 2 "\x00\xEE"
-    { flags = UInt8.v 0; payload = None; trail = UInt8.v 0xEE }
+    { flags = UInt8.of_int 0; payload = None; trail = UInt8.of_int 0xEE }
 
 let test_dyn_opt_reject_gate () =
   let check_reject label v =
@@ -338,12 +338,12 @@ let test_dyn_opt_reject_gate () =
     | exception Invalid_argument _ -> ()
   in
   check_reject "gate true / value None"
-    { flags = UInt8.v 1; payload = None; trail = UInt8.v 0xEE };
+    { flags = UInt8.of_int 1; payload = None; trail = UInt8.of_int 0xEE };
   check_reject "gate false / value Some"
     {
-      flags = UInt8.v 0;
-      payload = Some (UInt16.v 0x1234);
-      trail = UInt8.v 0xEE;
+      flags = UInt8.of_int 0;
+      payload = Some (UInt16.of_int 0x1234);
+      trail = UInt8.of_int 0xEE;
     }
 
 let test_encode_totality () =
@@ -363,12 +363,12 @@ let test_encode_totality () =
   in
   check_exact "present"
     {
-      flags = UInt8.v 1;
-      payload = Some (UInt16.v 0x1234);
-      trail = UInt8.v 0xFF;
+      flags = UInt8.of_int 1;
+      payload = Some (UInt16.of_int 0x1234);
+      trail = UInt8.of_int 0xFF;
     };
   check_exact "absent"
-    { flags = UInt8.v 0; payload = None; trail = UInt8.v 0xEE }
+    { flags = UInt8.of_int 0; payload = None; trail = UInt8.of_int 0xEE }
 
 (* Presence decided by a [bit] field, as the OCF flag of a TM frame decides its
    OCF. *)
@@ -380,21 +380,21 @@ type tm_opt = {
   trail : UInt8.t;
 }
 
-let f_to_ocf_flag = Field.v "OCFFlag" (bit (bits ~width:1 U8))
+let f_to_ocf_flag = Field.make "OCFFlag" (bit (bits ~width:1 U8))
 
 let tm_opt_codec =
-  Codec.v "TmOpt"
+  Codec.make "TmOpt"
     (fun ocf_flag _pad data ocf trail -> { ocf_flag; data; ocf; trail })
     Codec.
       [
         (f_to_ocf_flag $ fun r -> r.ocf_flag);
-        (Field.v "Pad" (bits ~width:7 U8) $ fun _ -> 0);
-        (Field.v "Data" uint16be $ fun r -> r.data);
+        (Field.make "Pad" (bits ~width:7 U8) $ fun _ -> 0);
+        (Field.make "Data" uint16be $ fun r -> r.data);
         ( Field.optional "OCF"
             ~present:Expr.(Field.ref f_to_ocf_flag <> int 0)
             uint32be
         $ fun r -> r.ocf );
-        (Field.v "Trail" uint8 $ fun r -> r.trail);
+        (Field.make "Trail" uint8 $ fun r -> r.trail);
       ]
 
 let test_dyn_opt_anyref_present () =
@@ -426,10 +426,10 @@ let test_dyn_opt_anyref_absent () =
 
 type bit_gated = { flags : UInt8.t; body : UInt8.t option }
 
-let f_bg_flags = Field.v "Flags" uint8
+let f_bg_flags = Field.make "Flags" uint8
 
 let bg_codec ~present =
-  Codec.v "BgRec"
+  Codec.make "BgRec"
     (fun flags body -> { flags; body })
     Codec.
       [
@@ -484,9 +484,9 @@ let f_ro_x = Field.optional "X" ~present:(Expr.bool true) uint8
 
 let ref_opt_codec =
   let f_check =
-    Field.v "Check" uint8 ~where:(fun _ -> Expr.(Field.ref f_ro_x > int 0))
+    Field.make "Check" uint8 ~where:(fun _ -> Expr.(Field.ref f_ro_x > int 0))
   in
-  Codec.v "RefOpt"
+  Codec.make "RefOpt"
     (fun x check -> { x; check })
     Codec.[ (f_ro_x $ fun r -> r.x); (f_check $ fun r -> r.check) ]
 

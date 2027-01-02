@@ -20,7 +20,7 @@ let contents : type a. a Types.typ -> a contents = function
       }
   | typ ->
       let c =
-        Codec.v "content" Fun.id Codec.[ Field.v "content" typ $ Fun.id ]
+        Codec.make "content" Fun.id Codec.[ Field.make "content" typ $ Fun.id ]
       in
       let ctx = Types.unbound_eval_ctx in
       let size =

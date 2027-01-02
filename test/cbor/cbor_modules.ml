@@ -250,8 +250,8 @@ let encoded =
     ("either", Cbor.encoded small)
 
 let payload_codec =
-  let len = Field.v "len" uint16be in
-  Codec.v "Payload" Fun.id Codec.[ len $ Fun.id ]
+  let len = Field.make "len" uint16be in
+  Codec.make "Payload" Fun.id Codec.[ len $ Fun.id ]
 
 let containing =
   pair "containing"
@@ -284,11 +284,12 @@ let clash =
 type framed = UInt16.t * sign1
 
 let framed : framed Codec.t =
-  let len = Field.v "len" uint16be in
+  let len = Field.make "len" uint16be in
   let msg =
-    Field.v "msg" (nested ~size:(Field.ref len) (codec (Cbor.codec cose_sign1)))
+    Field.make "msg"
+      (nested ~size:(Field.ref len) (codec (Cbor.codec cose_sign1)))
   in
-  Codec.v "Framed" (fun len msg -> (len, msg)) Codec.[ len $ fst; msg $ snd ]
+  Codec.make "Framed" (fun len msg -> (len, msg)) Codec.[ len $ fst; msg $ snd ]
 
 (* A DER SEQUENCE holding a CBOR value in an OCTET STRING, itself holding a
    binary codec in a byte string. *)

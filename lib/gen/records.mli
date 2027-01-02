@@ -58,8 +58,8 @@ val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints the codec of each record of [t], and the module it has,
     one a line. *)
 
-val v : ?maps:maps -> ?reserved:string list -> 'r Wire.Codec.t -> t
-(** [v ~maps c] is every record the views of [c]'s module reach, once, their
+val make : ?maps:maps -> ?reserved:string list -> 'r Wire.Codec.t -> t
+(** [make ~maps c] is every record the views of [c]'s module reach, once, their
     fields under [maps] read through them. An accessor takes its field's name,
     suffixed with ['_'] where that is one of {!root_names}, of [reserved] or a
     name the module binds, as a keyword is. *)

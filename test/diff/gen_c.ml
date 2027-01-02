@@ -114,7 +114,7 @@ let random_struct seed =
         let constraint_ =
           Option.map
             (fun k ->
-              let f = Wire.Field.v rf.name Wire.uint8 in
+              let f = Wire.Field.make rf.name Wire.uint8 in
               Wire.Expr.(Wire.Field.ref f <= Wire.int k))
             rf.constraint_val
         in
@@ -316,7 +316,7 @@ let generate_test_runner outdir schemas =
 
 let action_schema () =
   let outx = Wire.Param.output "outx" Wire.uint8 in
-  let f_x = Wire.Field.v "x" Wire.uint8 in
+  let f_x = Wire.Field.make "x" Wire.uint8 in
   let s =
     Wire.Private.Everparse.Raw.param_struct "ActionDemo"
       [ Wire.Private.Everparse.Raw.mutable_param "outx" Wire.uint32 ]

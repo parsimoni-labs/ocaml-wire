@@ -5,8 +5,8 @@ let write circuit file =
 let decoder_value () =
   let data = Hardcaml.Signal.input "data" 512 in
   let length = Hardcaml.Signal.input "length" 7 in
-  Wire_hardcaml.v ~capacity:64 ~data ~length
-    (Wire_ocaml.Plan.v Packet_stack.codec)
+  Wire_hardcaml.make ~capacity:64 ~data ~length
+    (Wire_ocaml.Plan.make Packet_stack.codec)
 
 let decoder () =
   Wire_hardcaml.to_circuit ~name:"wire_decoder_64" (decoder_value ())

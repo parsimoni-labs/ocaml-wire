@@ -1,8 +1,8 @@
 (** The corpus of the standalone pipeline's [agree] test: inputs tagged with the
     OCaml codec's verdict, which [agree.c] checks the C validator gives too. *)
 
-val v : count:int -> Format.formatter -> 'a Wire.Codec.t -> unit
-(** [v ~count ppf c] prints [count] inputs of [c] as
+val pp : count:int -> Format.formatter -> 'a Wire.Codec.t -> unit
+(** [pp ~count ppf c] prints [count] inputs of [c] as
     [<codec> <params> <hex> <verdict>] lines, [verdict] [1] when [c] accepts the
     bytes as a whole and [0] otherwise. The inputs are accepting seeds, boundary
     inputs around each constrained field's values, mutants of the seeds and

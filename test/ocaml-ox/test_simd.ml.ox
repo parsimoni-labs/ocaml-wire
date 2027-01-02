@@ -42,7 +42,7 @@ let test_read () =
     let len = Random.State.int rand 40 in
     let buf = Bytes.init len (fun _ -> Char.chr (Random.State.int rand 256)) in
     let off = Random.State.int rand (len + 5) - 2 in
-    let (Buf.Any b) = Buf.v buf in
+    let (Buf.Any b) = Buf.of_bytes buf in
     let got =
       G.X4.with_ b ~off
         ~ok:(fun w -> Some (List.init 4 (lanes w)))
@@ -82,7 +82,7 @@ let test_write () =
       V.v4 f.(0) f.(1) f.(2) f.(3)
     in
     let a = Bytes.make len '\000' and s = Bytes.make len '\000' in
-    let (Buf.Any ba) = Buf.v a in
+    let (Buf.Any ba) = Buf.of_bytes a in
     let got =
       outcome (fun () ->
           G.X4.write_int_at ba ~off (vec 0) (vec 1) (vec 2)
@@ -92,7 +92,7 @@ let test_write () =
       outcome (fun () ->
           for k = 0 to 3 do
             let f i = fields.(i).(k) in
-            let c = Wire_runtime.UInt8.v (f 2) in
+            let c = Wire_runtime.UInt8.of_int (f 2) in
             G.encode
               { G.a = f 0; b = f 1; c; d = f 3; e = f 4; f = f 5; g = f 6 }
               s
@@ -123,13 +123,13 @@ let test_parts () =
         (Array.mapi (fun i f -> f (vec i)) parts)
     in
     let a = Bytes.make len '\000' and s = Bytes.make len '\000' in
-    let (Buf.Any ba) = Buf.v a in
+    let (Buf.Any ba) = Buf.of_bytes a in
     let got = outcome (fun () -> G.X4.store ba ~off part) in
     let want =
       outcome (fun () ->
           for k = 0 to 3 do
             let f i = lanes.(i).(k) land ((1 lsl widths.(i)) - 1) in
-            let c = Wire_runtime.UInt8.v (f 2) in
+            let c = Wire_runtime.UInt8.of_int (f 2) in
             G.encode
               { G.a = f 0; b = f 1; c; d = f 3; e = f 4; f = f 5; g = f 6 }
               s
@@ -174,8 +174,8 @@ let test_fill () =
                (Random.State.int rand 256)))
     in
     let a = Bytes.make len '\000' and s = Bytes.make len '\000' in
-    let (Buf.Any ba) = Buf.v a in
-    let (Buf.Any bs) = Buf.v s in
+    let (Buf.Any ba) = Buf.of_bytes a in
+    let (Buf.Any bs) = Buf.of_bytes s in
     let got =
       outcome (fun () ->
           G.X4.fill ba ~off ~count ~f:(fun k -> parts.(k)))

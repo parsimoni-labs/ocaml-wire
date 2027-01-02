@@ -461,7 +461,7 @@ let check name p =
    is refused here. *)
 let add : type a. string -> a Wire.Codec.t -> unit =
  fun name c ->
-  match check name (P.v c) with
+  match check name (P.make c) with
   | () -> ()
   | exception Invalid_argument why -> refused := (name, why) :: !refused
 
@@ -484,11 +484,11 @@ module Deep = struct
   let big = 144115188075855862
 
   let rec level k : t Codec.t =
-    let slice = Field.v "big" (byte_slice ~size:(int big)) in
+    let slice = Field.make "big" (byte_slice ~size:(int big)) in
     if k = 0 then
-      let len = Field.v "len" uint8 in
-      let data = Field.v "data" (byte_slice ~size:(Field.ref len)) in
-      Codec.v "L0"
+      let len = Field.make "len" uint8 in
+      let data = Field.make "data" (byte_slice ~size:(Field.ref len)) in
+      Codec.make "L0"
         (fun _ _ big -> { inner = None; big })
         Codec.
           [
@@ -497,8 +497,8 @@ module Deep = struct
             (slice $ fun r -> r.big);
           ]
     else
-      let inner = Field.v "inner" (codec (level (k - 1))) in
-      Codec.v (Fmt.str "L%d" k)
+      let inner = Field.make "inner" (codec (level (k - 1))) in
+      Codec.make (Fmt.str "L%d" k)
         (fun inner big -> { inner = Some inner; big })
         Codec.
           [ (inner $ fun r -> Option.get r.inner); (slice $ fun r -> r.big) ]
@@ -506,9 +506,9 @@ module Deep = struct
   type top = { body : t; tail : UInt8.t }
 
   let codec () =
-    let body = Field.v "body" (codec (level 32)) in
-    let tail = Field.v "tail" uint8 in
-    Codec.v "Top"
+    let body = Field.make "body" (codec (level 32)) in
+    let tail = Field.make "tail" uint8 in
+    Codec.make "Top"
       (fun body tail -> { body; tail })
       Codec.[ (body $ fun r -> r.body); (tail $ fun r -> r.tail) ]
 end

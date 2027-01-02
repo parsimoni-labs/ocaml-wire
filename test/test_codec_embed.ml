@@ -19,9 +19,9 @@ let test_codec_embed_decode () =
 let test_codec_embed_encode () =
   let v =
     {
-      header = UInt8.v 0xAA;
-      inner = { tag = UInt8.v 0x42; value = UInt16.v 0x1234 };
-      trailer = UInt8.v 0xBB;
+      header = UInt8.of_int 0xAA;
+      inner = { tag = UInt8.of_int 0x42; value = UInt16.of_int 0x1234 };
+      trailer = UInt8.of_int 0xBB;
     }
   in
   let buf = Bytes.create 5 in
@@ -34,9 +34,9 @@ let test_codec_embed_encode () =
 let test_codec_embed_roundtrip () =
   let original =
     {
-      header = UInt8.v 0x11;
-      inner = { tag = UInt8.v 0x22; value = UInt16.v 0x3344 };
-      trailer = UInt8.v 0x55;
+      header = UInt8.of_int 0x11;
+      inner = { tag = UInt8.of_int 0x22; value = UInt16.of_int 0x3344 };
+      trailer = UInt8.of_int 0x55;
     }
   in
   let buf = Bytes.create 5 in
@@ -67,24 +67,24 @@ let test_codec_embed_size () =
 type bf_inner = { version : int; flags : int }
 
 let bf_inner_codec =
-  Codec.v "BfInner"
+  Codec.make "BfInner"
     (fun version flags -> { version; flags })
     Codec.
       [
-        (Field.v "Version" (bits ~width:4 U8) $ fun r -> r.version);
-        (Field.v "Flags" (bits ~width:4 U8) $ fun r -> r.flags);
+        (Field.make "Version" (bits ~width:4 U8) $ fun r -> r.version);
+        (Field.make "Flags" (bits ~width:4 U8) $ fun r -> r.flags);
       ]
 
 type bf_outer = { id : UInt16.t; bf : bf_inner; checksum : UInt8.t }
 
 let bf_outer_codec =
-  Codec.v "BfOuter"
+  Codec.make "BfOuter"
     (fun id bf checksum -> { id; bf; checksum })
     Codec.
       [
-        (Field.v "Id" uint16be $ fun r -> r.id);
-        (Field.v "Bf" (codec bf_inner_codec) $ fun r -> r.bf);
-        (Field.v "Checksum" uint8 $ fun r -> r.checksum);
+        (Field.make "Id" uint16be $ fun r -> r.id);
+        (Field.make "Bf" (codec bf_inner_codec) $ fun r -> r.bf);
+        (Field.make "Checksum" uint8 $ fun r -> r.checksum);
       ]
 
 let test_codec_embed_bitfield () =
@@ -116,8 +116,8 @@ let test_codec_embed_nested () =
 let test_codec_embed_nested_roundtrip () =
   let original : l0 =
     {
-      inner = { inner = { x = UInt8.v 0x42 }; y = UInt16.v 0xABCD };
-      z = UInt8.v 0xFF;
+      inner = { inner = { x = UInt8.of_int 0x42 }; y = UInt16.of_int 0xABCD };
+      z = UInt8.of_int 0xFF;
     }
   in
   let buf = Bytes.create 4 in
@@ -138,25 +138,25 @@ let test_codec_embed_nested_roundtrip () =
 
 type shadow_inner = { si_x : UInt8.t }
 
-let f_si_x = Field.v "Shared" uint8
+let f_si_x = Field.make "Shared" uint8
 
 let shadow_inner_codec =
-  Codec.v "ShadowInner"
+  Codec.make "ShadowInner"
     (fun x -> { si_x = x })
     Codec.[ (f_si_x $ fun r -> r.si_x) ]
 
 type shadow_outer = { inner : shadow_inner; shared : UInt8.t; data : string }
 
-let f_so_shared = Field.v "Shared" uint8
+let f_so_shared = Field.make "Shared" uint8
 
 let shadow_outer_codec =
-  Codec.v "ShadowOuter"
+  Codec.make "ShadowOuter"
     (fun inner shared data -> { inner; shared; data })
     Codec.
       [
-        (Field.v "Inner" (codec shadow_inner_codec) $ fun r -> r.inner);
+        (Field.make "Inner" (codec shadow_inner_codec) $ fun r -> r.inner);
         (f_so_shared $ fun r -> r.shared);
-        ( Field.v "Data" (byte_array ~size:(Field.ref f_so_shared)) $ fun r ->
+        ( Field.make "Data" (byte_array ~size:(Field.ref f_so_shared)) $ fun r ->
           r.data );
       ]
 
@@ -175,18 +175,19 @@ let test_codec_field_shadow () =
    region, as 3D's [consume-all] does, and behind the gate the rest of the
    buffer. *)
 let tail =
-  Codec.v "Tail"
+  Codec.make "Tail"
     (fun a b -> (a, b))
-    Codec.[ Field.v "a" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+    Codec.[ Field.make "a" uint8 $ fst; Field.make "rest" all_bytes $ snd ]
 
 let framed_tail =
-  Codec.v "FramedTail" Fun.id
-    Codec.[ Field.v "t" (nested_at_most ~size:(int 4) (codec tail)) $ Fun.id ]
+  Codec.make "FramedTail" Fun.id
+    Codec.
+      [ Field.make "t" (nested_at_most ~size:(int 4) (codec tail)) $ Fun.id ]
 
-let tail_gate = Field.v "k" uint8
+let tail_gate = Field.make "k" uint8
 
 let gated_tail =
-  Codec.v "GatedTail"
+  Codec.make "GatedTail"
     (fun k t -> (k, t))
     Codec.
       [
@@ -246,13 +247,15 @@ let test_codec_embed_tail () =
    is built, wherever it appears. A field of the codec's own with that name
    still builds. *)
 let test_sub_codec_field_out_of_scope () =
-  let x8 = Field.v "x8" uint8 in
-  let sub = Codec.v "SubX8" Fun.id Codec.[ x8 $ Fun.id ] in
-  let mid = Codec.v "MidX8" Fun.id Codec.[ Field.v "s" (codec sub) $ Fun.id ] in
+  let x8 = Field.make "x8" uint8 in
+  let sub = Codec.make "SubX8" Fun.id Codec.[ x8 $ Fun.id ] in
+  let mid =
+    Codec.make "MidX8" Fun.id Codec.[ Field.make "s" (codec sub) $ Fun.id ]
+  in
   let with_sub sub last =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun h y -> (h, y))
-      Codec.[ Field.v "h" (codec sub) $ fst; last $ snd ]
+      Codec.[ Field.make "h" (codec sub) $ fst; last $ snd ]
   in
   let refused what f =
     match f () with
@@ -263,34 +266,36 @@ let test_sub_codec_field_out_of_scope () =
   in
   refused "constraint" (fun () ->
       with_sub sub
-        (Field.v "y" uint8 ~where:(fun y -> Expr.(Field.ref x8 = Field.ref y))));
+        (Field.make "y" uint8 ~where:(fun y ->
+             Expr.(Field.ref x8 = Field.ref y))));
   refused "size" (fun () ->
-      with_sub sub (Field.v "y" (byte_array ~size:(Field.ref x8))));
+      with_sub sub (Field.make "y" (byte_array ~size:(Field.ref x8))));
   refused "present" (fun () ->
       with_sub sub
         (Field.optional "y" ~present:Expr.(Field.ref x8 = int 1) uint8));
   refused "where" (fun () ->
       with_sub sub
-        (Field.v "y" uint8 ~where:(fun _ -> Expr.(Field.ref x8 = int 5))));
+        (Field.make "y" uint8 ~where:(fun _ -> Expr.(Field.ref x8 = int 5))));
   refused "two levels" (fun () ->
-      with_sub mid (Field.v "y" (byte_array ~size:(Field.ref x8))));
-  let len = Field.v "len" (bits ~width:4 U8) in
+      with_sub mid (Field.make "y" (byte_array ~size:(Field.ref x8))));
+  let len = Field.make "len" (bits ~width:4 U8) in
   let bf =
-    Codec.v "BfX8"
+    Codec.make "BfX8"
       (fun l f -> (l, f))
-      Codec.[ len $ fst; Field.v "flags" (bits ~width:4 U8) $ snd ]
+      Codec.[ len $ fst; Field.make "flags" (bits ~width:4 U8) $ snd ]
   in
   refused "bitfield" (fun () ->
-      with_sub bf (Field.v "y" (byte_array ~size:(Field.ref len))));
-  let own = Field.v "x8" uint8 in
+      with_sub bf (Field.make "y" (byte_array ~size:(Field.ref len))));
+  let own = Field.make "x8" uint8 in
   ignore
-    (Codec.v "OwnX8"
+    (Codec.make "OwnX8"
        (fun h x d -> (h, x, d))
        Codec.
          [
-           (Field.v "h" (codec sub) $ fun (h, _, _) -> h);
+           (Field.make "h" (codec sub) $ fun (h, _, _) -> h);
            (own $ fun (_, x, _) -> x);
-           (Field.v "d" (byte_array ~size:(Field.ref own)) $ fun (_, _, d) -> d);
+           ( Field.make "d" (byte_array ~size:(Field.ref own)) $ fun (_, _, d) ->
+             d );
          ]
       : _ Codec.t)
 

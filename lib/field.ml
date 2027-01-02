@@ -25,12 +25,12 @@ let reject_refined_der name typ ~refined =
   match typ with
   | Types.Der _ when refined ->
       Fmt.invalid_arg
-        "Wire.Field.v: field %S is an ASN.1 component, which takes no \
+        "Wire.Field.make: field %S is an ASN.1 component, which takes no \
          constraint and no action: DER has no expression over its components"
         name
   | Types.Cbor _ when refined ->
       Fmt.invalid_arg
-        "Wire.Field.v: field %S is a CBOR member, which takes no constraint \
+        "Wire.Field.make: field %S is a CBOR member, which takes no constraint \
          and no action: CDDL has no expression over its members"
         name
   | _ -> ()
@@ -43,7 +43,7 @@ let where_ w f =
   Reduce.outside e;
   e
 
-let v name ?where ?action ?doc typ =
+let make name ?where ?action ?doc typ =
   reject_refined_der name typ
     ~refined:(Option.is_some where || Option.is_some action);
   let id = Atomic.fetch_and_add id_counter 1 in
@@ -57,10 +57,10 @@ let v name ?where ?action ?doc typ =
    presence the bytes decide and no list, so only [optional_or] takes a
    [where]. *)
 let optional name ?action ~present typ =
-  v name ?action (Types.optional present typ)
+  make name ?action (Types.optional present typ)
 
 let optional_or name ?where ?action ~present ~default typ =
-  let f = v name ?action (Types.optional_or present ~default typ) in
+  let f = make name ?action (Types.optional_or present ~default typ) in
   match where with
   | None -> f
   | Some w -> { f with constraint_ = Some (where_ w f) }
@@ -135,14 +135,14 @@ let reject_unprojectable_repeat ~combinator typ =
 
 let repeat name ?action ~size typ =
   reject_unprojectable_repeat ~combinator:"repeat" typ;
-  v name ?action (Types.repeat ~size typ)
+  make name ?action (Types.repeat ~size typ)
 
 let repeat_seq name ?action ~seq ~size typ =
   reject_unprojectable_repeat ~combinator:"repeat_seq" typ;
-  v name ?action (Types.repeat_seq seq ~size typ)
+  make name ?action (Types.repeat_seq seq ~size typ)
 
 let union name ?action ?doc ~on ~casetype cases =
-  v name ?action ?doc
+  make name ?action ?doc
     (Types.union casetype ~tag:on.typ ~on:(Types.Ref (Types.I, on.name)) cases)
 
 let anon typ = { anon_typ = typ }

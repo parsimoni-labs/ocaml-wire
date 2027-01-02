@@ -45,10 +45,11 @@ let scalar_optint typ size value_gen boundaries =
   leaf ~equal:Wire.UInt32.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
 
-let u8_boundaries = List.map Wire.UInt8.v [ 0; 1; 0x7F; 0x80; 0xFE; 0xFF ]
+let u8_boundaries = List.map Wire.UInt8.of_int [ 0; 1; 0x7F; 0x80; 0xFE; 0xFF ]
 
 let u16_boundaries =
-  List.map Wire.UInt16.v [ 0; 1; 0x7F; 0x80; 0x7FFF; 0x8000; 0xFFFE; 0xFFFF ]
+  List.map Wire.UInt16.of_int
+    [ 0; 1; 0x7F; 0x80; 0x7FFF; 0x8000; 0xFFFE; 0xFFFF ]
 
 (* [Int32] literals: [0x8000_0000] and above do not fit the [int] of
    js_of_ocaml or wasm_of_ocaml. *)
@@ -59,23 +60,23 @@ let u32_boundaries =
 let u64_boundaries_i64 =
   Int64.[ zero; one; 0xFFFF_FFFFL; max_int; min_int; -1L; sub max_int 1L ]
 
-let s8_boundaries = List.map Wire.SInt8.v [ -128; -1; 0; 1; 127 ]
-let s16_boundaries = List.map Wire.SInt16.v [ -0x8000; -1; 0; 1; 0x7FFF ]
+let s8_boundaries = List.map Wire.SInt8.of_int [ -128; -1; 0; 1; 127 ]
+let s16_boundaries = List.map Wire.SInt16.of_int [ -0x8000; -1; 0; 1; 0x7FFF ]
 
 let s32_boundaries =
   List.map Wire.SInt32.of_int32 Int32.[ min_int; minus_one; zero; one; max_int ]
 
 let s64_boundaries_i64 = Int64.[ min_int; -1L; zero; one; max_int ]
-let u8_value_gen = Alcobar.map Alcobar.[ Alcobar.uint8 ] Wire.UInt8.v
+let u8_value_gen = Alcobar.map Alcobar.[ Alcobar.uint8 ] Wire.UInt8.of_int
 let uint8 = scalar_uint8 Wire.uint8 1 u8_value_gen u8_boundaries
-let u16_value_gen = Alcobar.map Alcobar.[ Alcobar.uint16 ] Wire.UInt16.v
+let u16_value_gen = Alcobar.map Alcobar.[ Alcobar.uint16 ] Wire.UInt16.of_int
 let uint16 = scalar_uint16 Wire.uint16 2 u16_value_gen u16_boundaries
 let uint16be = scalar_uint16 Wire.uint16be 2 u16_value_gen u16_boundaries
 
 let masked_u32 =
   Alcobar.map
     Alcobar.[ Alcobar.int ]
-    (fun n -> Wire.UInt32.v (n land Wire.Private.UInt32.mask32))
+    (fun n -> Wire.UInt32.of_int (n land Wire.Private.UInt32.mask32))
 
 let uint32 = scalar_optint Wire.uint32 4 masked_u32 u32_boundaries
 let uint32be = scalar_optint Wire.uint32be 4 masked_u32 u32_boundaries
@@ -83,9 +84,9 @@ let u64_value_gen = Alcobar.map Alcobar.[ Alcobar.int64 ] Wire.UInt64.of_int64
 let u64_boundaries = List.map Wire.UInt64.of_int64 u64_boundaries_i64
 let uint64 = scalar_uint64 Wire.uint64 8 u64_value_gen u64_boundaries
 let uint64be = scalar_uint64 Wire.uint64be 8 u64_value_gen u64_boundaries
-let s8_value_gen = Alcobar.map Alcobar.[ Alcobar.int8 ] Wire.SInt8.v
+let s8_value_gen = Alcobar.map Alcobar.[ Alcobar.int8 ] Wire.SInt8.of_int
 let int8 = scalar_sint8 Wire.int8 1 s8_value_gen s8_boundaries
-let s16_value_gen = Alcobar.map Alcobar.[ Alcobar.int16 ] Wire.SInt16.v
+let s16_value_gen = Alcobar.map Alcobar.[ Alcobar.int16 ] Wire.SInt16.of_int
 let int16 = scalar_sint16 Wire.int16 2 s16_value_gen s16_boundaries
 let int16be = scalar_sint16 Wire.int16be 2 s16_value_gen s16_boundaries
 let int32_value_gen = Alcobar.map Alcobar.[ Alcobar.int32 ] Wire.SInt32.of_int32
@@ -536,7 +537,7 @@ let exact_optint typ cases = exact_cases ~typ ~equal:Wire.UInt32.equal cases
 let exact_sint32 typ cases = exact_cases ~typ ~equal:Wire.SInt32.equal cases
 let exact_sint16 typ cases = exact_cases ~typ ~equal:Wire.SInt16.equal cases
 let exact_uint16 typ cases = exact_cases ~typ ~equal:Wire.UInt16.equal cases
-let u16 = Wire.UInt16.v
+let u16 = Wire.UInt16.of_int
 
 let uint16_endian_edges =
   exact_uint16 Wire.uint16
@@ -559,7 +560,7 @@ let uint16be_endian_edges =
 let uint32_endian_edges =
   exact_optint Wire.uint32
     [
-      (Wire.UInt32.v 0x01234567, bytes_of_octets [ 0x67; 0x45; 0x23; 0x01 ]);
+      (Wire.UInt32.of_int 0x01234567, bytes_of_octets [ 0x67; 0x45; 0x23; 0x01 ]);
       ( Wire.UInt32.of_int32 0x8000_0000l,
         bytes_of_octets [ 0x00; 0x00; 0x00; 0x80 ] );
       ( Wire.UInt32.of_int32 0xFFFF_FFFFl,
@@ -569,7 +570,7 @@ let uint32_endian_edges =
 let uint32be_endian_edges =
   exact_optint Wire.uint32be
     [
-      (Wire.UInt32.v 0x01234567, bytes_of_octets [ 0x01; 0x23; 0x45; 0x67 ]);
+      (Wire.UInt32.of_int 0x01234567, bytes_of_octets [ 0x01; 0x23; 0x45; 0x67 ]);
       ( Wire.UInt32.of_int32 0x8000_0000l,
         bytes_of_octets [ 0x80; 0x00; 0x00; 0x00 ] );
       ( Wire.UInt32.of_int32 0xFFFF_FFFFl,
@@ -596,7 +597,7 @@ let uint64be_endian_edges =
         bytes_of_octets [ 0xFF; 0xFF; 0xFF; 0xFF; 0xFF; 0xFF; 0xFF; 0xFE ] );
     ]
 
-let sint16 = Wire.SInt16.v
+let sint16 = Wire.SInt16.of_int
 
 let int16_endian_edges =
   exact_sint16 Wire.int16
@@ -704,7 +705,9 @@ let uint_var7_big_edges =
 
 let optional ?(name = "_opt") ?(present = true) inner =
   let f = Wire.Field.optional ~present:(Wire.Expr.bool present) "v" inner.typ in
-  let codec = Wire.Codec.v name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ] in
+  let codec =
+    Wire.Codec.make name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+  in
   let typ = Wire.codec codec in
   let wrap = if present then fun v -> Some v else fun _ -> None in
   let positive =
@@ -729,7 +732,9 @@ let optional_or ?(name = "_opt_or") ?(present = true) ~default inner =
     Wire.Field.optional_or ~present:(Wire.Expr.bool present) ~default "v"
       inner.typ
   in
-  let codec = Wire.Codec.v name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ] in
+  let codec =
+    Wire.Codec.make name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+  in
   let typ = Wire.codec codec in
   let positive =
     Alcobar.map
@@ -756,22 +761,22 @@ let list_equal eq a b = List.length a = List.length b && List.for_all2 eq a b
 let shape_tag label = Fmt.str "%06x" (Hashtbl.hash label land 0xffffff)
 
 let repeat_sized name make_items ~bytes:total_bytes inner =
-  let f_total = Wire.Field.v "_total" Wire.uint16be in
+  let f_total = Wire.Field.make "_total" Wire.uint16be in
   let f_items = make_items ~size:(Wire.Field.ref f_total) inner.typ in
   let codec =
     (* The length prefix is the encoded items' length: a budget that is not a
        multiple of the element size encodes fewer bytes than the budget. *)
     let items_bytes =
       match Wire.Codec.fixed_size inner.codec with
-      | Some size -> fun xs -> Wire.UInt16.v (size * List.length xs)
+      | Some size -> fun xs -> Wire.UInt16.of_int (size * List.length xs)
       | None ->
           fun xs ->
-            Wire.UInt16.v
+            Wire.UInt16.of_int
               (List.fold_left
                  (fun acc v -> acc + Wire.Codec.size inner.codec v)
                  0 xs)
     in
-    Wire.Codec.v name
+    Wire.Codec.make name
       (fun _ xs -> xs)
       Wire.Codec.[ f_total $ items_bytes; (f_items $ fun xs -> xs) ]
   in
@@ -906,7 +911,7 @@ let enum name cases =
     let n = max 1 (List.length valid_values) in
     Alcobar.map
       Alcobar.[ Alcobar.range ~min:0 n ]
-      (fun i -> Wire.UInt8.v (List.nth valid_values (i mod n)))
+      (fun i -> Wire.UInt8.of_int (List.nth valid_values (i mod n)))
   in
   let encode v =
     let buf = Bytes.create 1 in
@@ -927,7 +932,7 @@ let enum name cases =
       Some
         (Alcobar.map
            Alcobar.[ unlisted_enum_gen ~mask:0xFF valid_values ]
-           Wire.UInt8.v);
+           Wire.UInt8.of_int);
   }
 
 (* [Wire.enum_open] names known codes but accepts any value, so every byte,
@@ -1013,12 +1018,12 @@ let enum_open_base ~typ ~size ~of_int ~equal name cases =
   }
 
 let enum_u16be =
-  enum_base ~typ:Wire.uint16be ~size:2 ~of_int:Wire.UInt16.v
+  enum_base ~typ:Wire.uint16be ~size:2 ~of_int:Wire.UInt16.of_int
     ~equal:Wire.UInt16.equal "WideCode"
     [ ("Zero", 0); ("One", 1); ("High", 0xBEEF) ]
 
 let enum_open_u16be =
-  enum_open_base ~typ:Wire.uint16be ~size:2 ~of_int:Wire.UInt16.v
+  enum_open_base ~typ:Wire.uint16be ~size:2 ~of_int:Wire.UInt16.of_int
     ~equal:Wire.UInt16.equal "OpenWideCode"
     [ ("Zero", 0); ("One", 1); ("High", 0xBEEF) ]
 
@@ -1053,21 +1058,21 @@ let variants_u16be =
    adversarials are boundary samples on both sides of the range. *)
 let bounded_u8 ~min ~max =
   let f =
-    Wire.Field.v "v" Wire.uint8 ~where:(fun r ->
+    Wire.Field.make "v" Wire.uint8 ~where:(fun r ->
         Wire.Expr.(
           Wire.Field.ref r >= Wire.int min && Wire.Field.ref r <= Wire.int max))
   in
   let codec =
     (* Named by its range: two ranges are two shapes, and a projection keys
        its typedefs by name. *)
-    Wire.Codec.v
+    Wire.Codec.make
       (Fmt.str "_bounded_%d_%d" min max)
       (fun v -> v)
       Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let value_gen =
-    Alcobar.map Alcobar.[ Alcobar.range ~min (max - min + 1) ] Wire.UInt8.v
+    Alcobar.map Alcobar.[ Alcobar.range ~min (max - min + 1) ] Wire.UInt8.of_int
   in
   let encode v =
     let buf = Bytes.create 1 in
@@ -1102,7 +1107,7 @@ let bounded_u8 ~min ~max =
       Some
         (Alcobar.choose
            (List.map
-              (fun n -> Alcobar.const (Wire.UInt8.v n))
+              (fun n -> Alcobar.const (Wire.UInt8.of_int n))
               (List.filter
                  (fun n -> n >= 0 && n <= 0xFF && (n < min || n > max))
                  [ min - 1; max + 1; 0; 0xFF ])));
@@ -1113,12 +1118,12 @@ let bounded_u8 ~min ~max =
    type's maximum, are dropped. *)
 let bounded_int ~inner_typ ~size ~set ~max_val ~min ~max ~of_int ~equal =
   let f =
-    Wire.Field.v "v" inner_typ ~where:(fun r ->
+    Wire.Field.make "v" inner_typ ~where:(fun r ->
         Wire.Expr.(
           Wire.Field.ref r >= Wire.int min && Wire.Field.ref r <= Wire.int max))
   in
   let codec =
-    Wire.Codec.v
+    Wire.Codec.make
       (Fmt.str "_bounded_int%d_%d_%d" size min max)
       (fun v -> v)
       Wire.Codec.[ (f $ fun v -> v) ]
@@ -1159,25 +1164,25 @@ let bounded_int ~inner_typ ~size ~set ~max_val ~min ~max ~of_int ~equal =
 
 let bounded_u16be =
   bounded_int ~inner_typ:Wire.uint16be ~size:2 ~set:Bytes.set_uint16_be
-    ~max_val:0xFFFF ~min:1000 ~max:60000 ~of_int:Wire.UInt16.v
+    ~max_val:0xFFFF ~min:1000 ~max:60000 ~of_int:Wire.UInt16.of_int
     ~equal:Wire.UInt16.equal
 
 let bounded_u32be =
   bounded_int ~inner_typ:Wire.uint32be ~size:4
     ~set:(fun b o n -> Bytes.set_int32_be b o (Int32.of_int n))
     ~max_val:(Int64.to_int (Int64.min 0xFFFF_FFFFL (Int64.of_int max_int)))
-    ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.v ~equal:Wire.UInt32.equal
+    ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.of_int ~equal:Wire.UInt32.equal
 
 (* A two-uint8 record whose second field carries [~where:(a < b)]. Adversarials
    sit at the boundary ([a = b], [a = b + 1]). *)
 let codec_where =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
+  let f_a = Wire.Field.make "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+    Wire.Field.make "b" Wire.uint8 ~where:(fun b ->
         Wire.Expr.(Wire.Field.ref f_a < Wire.Field.ref b))
   in
   let codec =
-    Wire.Codec.v "_lt_pair"
+    Wire.Codec.make "_lt_pair"
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -1192,7 +1197,7 @@ let codec_where =
         let buf = Bytes.create 2 in
         Bytes.set_uint8 buf 0 a;
         Bytes.set_uint8 buf 1 b;
-        ((Wire.UInt8.v a, Wire.UInt8.v b), buf))
+        ((Wire.UInt8.of_int a, Wire.UInt8.of_int b), buf))
   in
   let boundary =
     Alcobar.map
@@ -1218,7 +1223,7 @@ let codec_where =
         (Alcobar.map
            Alcobar.[ Alcobar.range ~min:0 0x100 ]
            (fun a ->
-             let a = Wire.UInt8.v a in
+             let a = Wire.UInt8.of_int a in
              (a, a)));
   }
 
@@ -1230,7 +1235,7 @@ let u8_pair_bytes a b =
 
 let u8_pair_positive gen =
   Alcobar.map gen (fun a b ->
-      ((Wire.UInt8.v a, Wire.UInt8.v b), u8_pair_bytes a b))
+      ((Wire.UInt8.of_int a, Wire.UInt8.of_int b), u8_pair_bytes a b))
 
 let u8_pair_adversarial gen = Alcobar.map gen (fun a b -> u8_pair_bytes a b)
 
@@ -1243,7 +1248,7 @@ let u8_pair_hostile bytes_gen =
 
 let u8_pair_record name f_a f_b ~positive ~adversarial =
   let codec =
-    Wire.Codec.v name (fun a b -> (a, b)) Wire.Codec.[ f_a $ fst; f_b $ snd ]
+    Wire.Codec.make name (fun a b -> (a, b)) Wire.Codec.[ f_a $ fst; f_b $ snd ]
   in
   let adversarial_bytes = u8_pair_adversarial adversarial in
   {
@@ -1260,9 +1265,9 @@ let u8_pair_record name f_a f_b ~positive ~adversarial =
 
 (* A field's [~where] may read an earlier field and not the field itself. *)
 let field_constraint =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
+  let f_a = Wire.Field.make "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~where:(fun _ ->
+    Wire.Field.make "b" Wire.uint8 ~where:(fun _ ->
         Wire.Expr.(Wire.Field.ref f_a < Wire.int 4))
   in
   u8_pair_record "_field_constraint" f_a f_b
@@ -1271,9 +1276,9 @@ let field_constraint =
 
 (* A field's [~where] may read the field itself and an earlier field. *)
 let field_sum =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
+  let f_a = Wire.Field.make "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+    Wire.Field.make "b" Wire.uint8 ~where:(fun b ->
         Wire.Expr.(Wire.Field.ref f_a + Wire.Field.ref b < Wire.int 10))
   in
   u8_pair_record "_field_sum" f_a f_b
@@ -1284,12 +1289,12 @@ let field_sum =
    the native-int [Field.ref]. *)
 let self_int64 =
   let f =
-    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+    Wire.Field.make "v" Wire.uint64be ~where:(fun v ->
         Wire.Expr.(
           Wire.Field.int64 v >= int64 0L && Wire.Field.int64 v <= int64 1000L))
   in
   let codec =
-    Wire.Codec.v "_self_int64" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.make "_self_int64" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let positive =

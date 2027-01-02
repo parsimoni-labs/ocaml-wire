@@ -116,7 +116,7 @@ val uint_var : endian:Wire.endian -> int -> Optint.Int63.t t
 (** [uint_var ~endian size] generates for [Wire.uint ~endian size]. *)
 
 val u16 : int -> Wire.UInt16.t
-(** [u16 n] is {!Wire.UInt16.v}[ n]. *)
+(** [u16 n] is {!Wire.UInt16.of_int}[ n]. *)
 
 val uint16_endian_edges : Wire.UInt16.t t
 (** [uint16_endian_edges] pins {!Wire.uint16} to exact byte patterns. *)
@@ -259,13 +259,13 @@ val codec_where : (Wire.UInt8.t * Wire.UInt8.t) t
     [~where:(a < b)]. *)
 
 val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
+(** [field_constraint] exercises [Wire.Field.make ~where] with a constraint
     referencing a previous field. *)
 
 val field_sum : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_sum] exercises [Wire.Field.v ~where] with a constraint over the field
-    and a previous one. *)
+(** [field_sum] exercises [Wire.Field.make ~where] with a constraint over the
+    field and a previous one. *)
 
 val self_int64 : Wire.UInt64.t t
-(** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with
-    [Wire.Field.int64]. *)
+(** [self_int64] exercises [Wire.Field.make ~where] over a 64-bit field read
+    with [Wire.Field.int64]. *)

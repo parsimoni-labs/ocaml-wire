@@ -11,8 +11,8 @@ let contains s sub =
   in
   go 0
 
-let ml ?(target = `OCaml) ?simd c = Wire_ocaml.(to_ml (v ~target ?simd c))
-let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (v ~target c))
+let ml ?(target = `OCaml) ?simd c = Wire_ocaml.(to_ml (make ~target ?simd c))
+let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (make ~target c))
 
 (* The OxCaml target checks the hot paths for allocation, marks the cold ones
    as raising, takes each buffer it does not keep [local], and holds a 32-bit
@@ -83,7 +83,9 @@ let test_oxcaml () =
 let test_simd () =
   let ox ?simd c = ml ~target:`OxCaml ?simd c in
   let lanes = ox ~simd:true Schemas.lanes in
-  let intf = Wire_ocaml.(to_mli (v ~target:`OxCaml ~simd:true Schemas.lanes)) in
+  let intf =
+    Wire_ocaml.(to_mli (make ~target:`OxCaml ~simd:true Schemas.lanes))
+  in
   let lane = Fmt.str "let[@inline] %s (v : Wire_runtime.Vec.t) : %s =\n" in
   let lane n = lane n "Wire_runtime.Vec.t" in
   List.iter
@@ -144,9 +146,9 @@ let test_interfaces () =
   Alcotest.(check bool) "constraint" true (contains stock "where [");
   let lim = Param.input "lim" uint64be in
   let x =
-    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
+    Field.make "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
   in
-  match mli (Codec.v "Param" Fun.id Codec.[ x $ Fun.id ]) with
+  match mli (Codec.make "Param" Fun.id Codec.[ x $ Fun.id ]) with
   | _ -> Alcotest.fail "the interface of a refused codec was generated"
   | exception Invalid_argument _ -> ()
 

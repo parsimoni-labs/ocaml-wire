@@ -26,5 +26,5 @@ module type INDEX = sig
   (** The F* modules of each codec, by its label. *)
 
   val refused : (string * string) list
-  (** The codecs {!Wire_gen.v} refuses, with its reason. *)
+  (** The codecs {!Wire_gen.make} refuses, with its reason. *)
 end

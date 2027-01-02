@@ -1,13 +1,13 @@
 (** The generated form of a codec, declared once for every language.
 
     A generator declares the folds, reductions and maps of a module with
-    {!val-fold}, {!val-reduce} and {!val-map}, which [Wire_ocaml.v] and
-    [Wire_rust.v] both take:
+    {!val-fold}, {!val-reduce} and {!val-map}, which [Wire_ocaml.make] and
+    [Wire_rust.make] both take:
     {v
     let folds = [ Wire_gen.fold Codec.[ Space.apid ] ]
-    let () = Wire_ocaml.(main [ v ~folds Space.packet_codec ])
+    let () = Wire_ocaml.(main [ make ~folds Space.packet_codec ])
     v}
-    {!v} declares the module once for every language, as [Wire_ocaml.gen]
+    {!make} declares the module once for every language, as [Wire_ocaml.gen]
     answers it, for the backends that print it. *)
 
 (** {1:declaring Declaring} *)
@@ -64,7 +64,7 @@ type t
 (** The type for modules: a codec and the folds, reductions and maps it is
     declared with. *)
 
-val v :
+val make :
   ?name:string ->
   ?simd:bool ->
   ?folds:'r fold list ->
@@ -72,10 +72,10 @@ val v :
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~simd ~folds ~reduces ~maps c] is the module of [c] for every
-    language, declared as for [Wire_ocaml.v]. Raises [Invalid_argument], naming
-    the field and the reason, for a codec no backend covers; a backend that
-    covers less refuses when it prints. *)
+(** [make ~name ~simd ~folds ~reduces ~maps c] is the module of [c] for every
+    language, declared as for [Wire_ocaml.make]. Raises [Invalid_argument],
+    naming the field and the reason, for a codec no backend covers; a backend
+    that covers less refuses when it prints. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module. *)

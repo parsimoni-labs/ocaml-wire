@@ -3,9 +3,9 @@ open Leaves
 
 (* {1 Flat records}
 
-   [Codec] picks its fast paths from a record's own field list, and [Codec.v]
+   [Codec] picks its fast paths from a record's own field list, and [Codec.make]
    above wraps every record field as a sub-codec. A flat record lays its
-   columns side by side as the fields of one [Wire.Codec.v], its value one cell
+   columns side by side as the fields of one [Wire.Codec.make], its value one cell
    per column. *)
 
 type cell =
@@ -69,7 +69,7 @@ let int_column name ?where typ ~of_int ~to_int =
   Column
     {
       name;
-      field = Wire.Field.v name ?where typ;
+      field = Wire.Field.make name ?where typ;
       inj = (fun v -> Int (to_int v));
       prj =
         (fun c ->
@@ -81,7 +81,7 @@ let str_column name typ =
   Column
     {
       name;
-      field = Wire.Field.v name typ;
+      field = Wire.Field.make name typ;
       inj = (fun s -> Str s);
       prj =
         (fun c -> match answer_of c with Str s -> s | _ -> not_a_string ());
@@ -92,7 +92,7 @@ let slice_column name typ =
   Column
     {
       name;
-      field = Wire.Field.v name typ;
+      field = Wire.Field.make name typ;
       inj = (fun s -> Str (string_of_slice s));
       prj =
         (fun c ->
@@ -119,23 +119,23 @@ let scalar_group glabel typ ~of_int ~to_int ~lo ~n =
   }
 
 let u8_group =
-  scalar_group "u8" Wire.uint8 ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int
-    ~lo:0 ~n:256
+  scalar_group "u8" Wire.uint8 ~of_int:Wire.UInt8.of_int
+    ~to_int:Wire.UInt8.to_int ~lo:0 ~n:256
 
 let i8_group =
-  scalar_group "i8" Wire.int8 ~of_int:Wire.SInt8.v ~to_int:Wire.SInt8.to_int
-    ~lo:(-128) ~n:256
+  scalar_group "i8" Wire.int8 ~of_int:Wire.SInt8.of_int
+    ~to_int:Wire.SInt8.to_int ~lo:(-128) ~n:256
 
 let u16be_group =
-  scalar_group "u16" Wire.uint16be ~of_int:Wire.UInt16.v
+  scalar_group "u16" Wire.uint16be ~of_int:Wire.UInt16.of_int
     ~to_int:Wire.UInt16.to_int ~lo:0 ~n:0x10000
 
 let u16le_group =
-  scalar_group "u16le" Wire.uint16 ~of_int:Wire.UInt16.v
+  scalar_group "u16le" Wire.uint16 ~of_int:Wire.UInt16.of_int
     ~to_int:Wire.UInt16.to_int ~lo:0 ~n:0x10000
 
 let i16be_group =
-  scalar_group "i16" Wire.int16be ~of_int:Wire.SInt16.v
+  scalar_group "i16" Wire.int16be ~of_int:Wire.SInt16.of_int
     ~to_int:Wire.SInt16.to_int ~lo:(-0x8000) ~n:0x10000
 
 let u32_cells = Alcobar.map Alcobar.[ Alcobar.int32 ] (fun n -> [ Word n ])
@@ -144,7 +144,7 @@ let u32_column name typ =
   Column
     {
       name;
-      field = Wire.Field.v name typ;
+      field = Wire.Field.make name typ;
       inj = (fun v -> Word (Wire.UInt32.to_int32 v));
       prj =
         (fun c ->
@@ -174,7 +174,7 @@ let range8_group ~lo ~hi =
         {
           columns =
             [
-              int_column p Wire.uint8 ~of_int:Wire.UInt8.v
+              int_column p Wire.uint8 ~of_int:Wire.UInt8.of_int
                 ~to_int:Wire.UInt8.to_int ~where:(fun r ->
                   Wire.Expr.(
                     Wire.Field.ref r >= Wire.int lo
@@ -203,7 +203,7 @@ let range16s_group ~lo ~hi =
         {
           columns =
             [
-              int_column p Wire.int16be ~of_int:Wire.SInt16.v
+              int_column p Wire.int16be ~of_int:Wire.SInt16.of_int
                 ~to_int:Wire.SInt16.to_int ~where:(fun r ->
                   Wire.Expr.(
                     Wire.Field.ref r >= Wire.int lo
@@ -231,7 +231,7 @@ let even8_group =
         {
           columns =
             [
-              int_column p Wire.uint8 ~of_int:Wire.UInt8.v
+              int_column p Wire.uint8 ~of_int:Wire.UInt8.of_int
                 ~to_int:Wire.UInt8.to_int ~where:(fun r ->
                   Wire.Expr.(Wire.Field.ref r mod Wire.int 2 = Wire.int 0));
             ];
@@ -259,7 +259,7 @@ let enum8_group cases =
                 (Wire.enum
                    ("E" ^ shape_tag (String.concat ";" (List.map fst cases)))
                    cases Wire.uint8)
-                ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
+                ~of_int:Wire.UInt8.of_int ~to_int:Wire.UInt8.to_int;
             ];
           cells =
             Alcobar.choose (List.map (fun v -> Alcobar.const [ Int v ]) values);
@@ -281,14 +281,14 @@ let where8_group =
             [
               int_column p
                 ~where:(fun _ -> Wire.Expr.bool true)
-                Wire.uint8 ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
+                Wire.uint8 ~of_int:Wire.UInt8.of_int ~to_int:Wire.UInt8.to_int;
             ];
           cells = one_int 0 256;
           hostile = None;
         });
   }
 
-let flip8 v = Wire.UInt8.v (Wire.UInt8.to_int v lxor 0x5a)
+let flip8 v = Wire.UInt8.of_int (Wire.UInt8.to_int v lxor 0x5a)
 
 let map8_group =
   {
@@ -300,7 +300,7 @@ let map8_group =
             [
               int_column p
                 (Wire.map ~decode:flip8 ~encode:flip8 Wire.uint8)
-                ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
+                ~of_int:Wire.UInt8.of_int ~to_int:Wire.UInt8.to_int;
             ];
           cells = one_int 0 256;
           hostile = None;
@@ -414,7 +414,7 @@ type len_kind = { lname : string; len : string -> column * int Wire.expr }
 
 let len_kind lname typ ~of_int ~to_int =
   let len name =
-    let field = Wire.Field.v name typ in
+    let field = Wire.Field.make name typ in
     ( Column
         {
           name;
@@ -464,20 +464,23 @@ let span_group ?(size = Plain) ?(slice = false) lk =
   }
 
 let len_u8 =
-  len_kind "8" Wire.uint8 ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int
+  len_kind "8" Wire.uint8 ~of_int:Wire.UInt8.of_int ~to_int:Wire.UInt8.to_int
 
 let len_u16be =
-  len_kind "16" Wire.uint16be ~of_int:Wire.UInt16.v ~to_int:Wire.UInt16.to_int
+  len_kind "16" Wire.uint16be ~of_int:Wire.UInt16.of_int
+    ~to_int:Wire.UInt16.to_int
 
 let len_u16le =
-  len_kind "16le" Wire.uint16 ~of_int:Wire.UInt16.v ~to_int:Wire.UInt16.to_int
+  len_kind "16le" Wire.uint16 ~of_int:Wire.UInt16.of_int
+    ~to_int:Wire.UInt16.to_int
 
 let len_u32be =
-  len_kind "32" Wire.uint32be ~of_int:Wire.UInt32.v ~to_int:Wire.UInt32.to_int
+  len_kind "32" Wire.uint32be ~of_int:Wire.UInt32.of_int
+    ~to_int:Wire.UInt32.to_int
 
 let len_map8 =
   len_kind "m8"
-    (Wire.map ~decode:Wire.UInt8.to_int ~encode:Wire.UInt8.v Wire.uint8)
+    (Wire.map ~decode:Wire.UInt8.to_int ~encode:Wire.UInt8.of_int Wire.uint8)
     ~of_int:Fun.id ~to_int:Fun.id
 
 (* Everything left: a [Wire.all_bytes] tail, which only ends a record. *)
@@ -545,7 +548,7 @@ let flapping a b phase =
 let flat ?(impure = false) name (groups : group list) : cell array t =
   let columns = List.concat_map (fun g -> g.columns) groups in
   let (N (k, fields, checks)) = nary 0 columns in
-  let codec = Wire.Codec.v name (k []) fields in
+  let codec = Wire.Codec.make name (k []) fields in
   let general = Wire.Private.Testing.general codec in
   let encode v =
     let buf = Bytes.create (Wire.Codec.size general v) in

@@ -11,11 +11,11 @@ let test_3d_bitorder_u8msb_reorder () =
      byte is emitted as [b; a]. *)
   let codec =
     let open Codec in
-    v "ReorderU8"
+    make "ReorderU8"
       (fun a b -> (a, b))
       [
-        Field.v "a" (bits ~width:3 U8) $ fst;
-        Field.v "b" (bits ~width:5 U8) $ snd;
+        Field.make "a" (bits ~width:3 U8) $ fst;
+        Field.make "b" (bits ~width:5 U8) $ snd;
       ]
   in
   let schema = Everparse.project ~mode:`Ffi codec in
@@ -33,11 +33,11 @@ let test_3d_bitorder_u8msb_padding () =
      first in LSB-first order. *)
   let codec =
     let open Codec in
-    v "ReorderU8Pad"
+    make "ReorderU8Pad"
       (fun a b -> (a, b))
       [
-        Field.v "a" (bits ~width:3 U8) $ fst;
-        Field.v "b" (bits ~width:3 U8) $ snd;
+        Field.make "a" (bits ~width:3 U8) $ fst;
+        Field.make "b" (bits ~width:3 U8) $ snd;
       ]
   in
   let schema = Everparse.project ~mode:`Ffi codec in
@@ -53,22 +53,22 @@ let test_3d_bitorder_constraint_collapse () =
   (* Reversed to [b; a], the constraint [a + b <= 10] of [b] would be checked
      before [a] is read, so every constraint of the group moves to the last
      field emitted. *)
-  let f_a_placeholder = Field.v "a" (bits ~width:4 U8) in
-  let f_b_placeholder = Field.v "b" (bits ~width:4 U8) in
+  let f_a_placeholder = Field.make "a" (bits ~width:4 U8) in
+  let f_b_placeholder = Field.make "b" (bits ~width:4 U8) in
   let f_a =
-    Field.v "a"
+    Field.make "a"
       ~where:(fun _ -> Expr.(Field.ref f_a_placeholder <= int 5))
       (bits ~width:4 U8)
   in
   let f_b =
-    Field.v "b"
+    Field.make "b"
       ~where:(fun _ ->
         Expr.(Field.ref f_a_placeholder + Field.ref f_b_placeholder <= int 10))
       (bits ~width:4 U8)
   in
   let codec =
     let open Codec in
-    v "Ranged" (fun a b -> (a, b)) [ f_a $ fst; f_b $ snd ]
+    make "Ranged" (fun a b -> (a, b)) [ f_a $ fst; f_b $ snd ]
   in
   let schema = Wire.Everparse.project ~mode:`Ffi codec in
   let s =
@@ -87,11 +87,11 @@ let test_3d_bitorder_native_noreorder () =
   (* UINT32BE is MSB-first in EverParse. *)
   let codec =
     let open Codec in
-    v "NativeU32Be"
+    make "NativeU32Be"
       (fun a b -> (a, b))
       [
-        Field.v "x" (bits ~width:4 U32be) $ fst;
-        Field.v "y" (bits ~width:28 U32be) $ snd;
+        Field.make "x" (bits ~width:4 U32be) $ fst;
+        Field.make "y" (bits ~width:28 U32be) $ snd;
       ]
   in
   let schema = Everparse.project ~mode:`Ffi codec in
@@ -111,15 +111,15 @@ let test_3d_bitorder_native_noreorder () =
 let msb_group (name, base, bits_word) =
   ( name,
     bits_word,
-    Codec.v name
+    Codec.make name
       (fun a b -> (a, b))
       Codec.
         [
-          Field.v "a"
+          Field.make "a"
             ~where:(fun r -> Expr.(Field.ref r <= int 5))
             (bits ~width:3 base)
           $ fst;
-          Field.v "b"
+          Field.make "b"
             ~where:(fun r -> Expr.(Field.ref r <= int 20))
             (bits ~width:5 base)
           $ snd;
@@ -142,34 +142,37 @@ let msb_group_positions (name, inner) =
     ( Fmt.str "%s in a field" name,
       fun () ->
         Everparse.project ~mode:`Ffi
-          (Codec.v (name ^ "Field")
+          (Codec.make (name ^ "Field")
              (fun g x -> (g, x))
-             Codec.[ Field.v "g" (codec inner) $ fst; Field.v "x" uint8 $ snd ])
-    )
+             Codec.
+               [
+                 Field.make "g" (codec inner) $ fst; Field.make "x" uint8 $ snd;
+               ]) )
   in
   let array =
     ( Fmt.str "%s as an array element" name,
       fun () ->
         Everparse.project ~mode:`Ffi
-          (Codec.v (name ^ "Array")
+          (Codec.make (name ^ "Array")
              (fun v -> v)
              Codec.
-               [ (Field.v "v" (array ~len:(int 2) (codec inner)) $ fun v -> v) ])
-    )
+               [
+                 (Field.make "v" (array ~len:(int 2) (codec inner)) $ fun v -> v);
+               ]) )
   in
   let case =
     ( Fmt.str "%s in a casetype case" name,
       fun () ->
         let body = name ^ "Body" in
         Everparse.project ~mode:`Ffi
-          (Codec.v (name ^ "Case")
+          (Codec.make (name ^ "Case")
              (fun v -> v)
              Codec.
                [
-                 ( Field.v "v"
+                 ( Field.make "v"
                      (casetype body uint8
                         [
-                          case ~index:(UInt8.v 1) (codec inner)
+                          case ~index:(UInt8.of_int 1) (codec inner)
                             ~inject:(fun v -> `G v)
                             ~project:(function `G v -> Some v);
                         ])

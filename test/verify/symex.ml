@@ -1538,7 +1538,7 @@ let parse_expression src =
   Location.init lexbuf "<entry>";
   Parse.expression lexbuf
 
-let v ?disabled ~file src =
+let make ?disabled ~file src =
   let ctx =
     {
       file;

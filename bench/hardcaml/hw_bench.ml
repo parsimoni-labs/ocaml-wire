@@ -72,8 +72,8 @@ let circuit () =
   let data = S.reg data_spec ~enable:advance input_data in
   let length = S.reg data_spec ~enable:advance input_length in
   let decoder =
-    H.v ~pipeline:(data_spec, advance) ~capacity:64 ~data ~length
-      (Wire_ocaml.Plan.v Packet_stack.codec)
+    H.make ~pipeline:(data_spec, advance) ~capacity:64 ~data ~length
+      (Wire_ocaml.Plan.make Packet_stack.codec)
   in
   let decoder = H.register data_spec ~enable:advance decoder in
   let registered value = S.reg data_spec ~enable:advance value in

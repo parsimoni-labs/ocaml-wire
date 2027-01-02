@@ -10,12 +10,12 @@ module Header = struct
   type r = UInt8.t * UInt16.t
 
   let codec =
-    Codec.v "DiffHeader"
+    Codec.make "DiffHeader"
       (fun version length -> (version, length))
       Codec.
         [
-          (Field.v "version" uint8 $ fun (v, _) -> v);
-          (Field.v "length" uint16be $ fun (_, l) -> l);
+          (Field.make "version" uint8 $ fun (v, _) -> v);
+          (Field.make "length" uint16be $ fun (_, l) -> l);
         ]
 end
 
@@ -23,13 +23,13 @@ module Limits = struct
   type r = UInt8.t * UInt16.t
 
   let codec =
-    Codec.v "DiffLimits"
+    Codec.make "DiffLimits"
       (fun x y -> (x, y))
       Codec.
         [
-          Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
+          Field.make "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fst;
-          Field.v "y" ~where:(fun y -> Expr.(Field.ref y >= int 1)) uint16be
+          Field.make "y" ~where:(fun y -> Expr.(Field.ref y >= int 1)) uint16be
           $ snd;
         ]
 end
@@ -38,64 +38,64 @@ module Bits = struct
   type r = int * int * UInt16.t
 
   let codec =
-    Codec.v "DiffBits"
+    Codec.make "DiffBits"
       (fun version ihl total -> (version, ihl, total))
       Codec.
         [
-          ( Field.v "version"
+          ( Field.make "version"
               ~where:(fun v -> Expr.(Field.ref v = int 4))
               (bits ~width:4 U8)
           $ fun (v, _, _) -> v );
-          ( Field.v "ihl"
+          ( Field.make "ihl"
               ~where:(fun v -> Expr.(Field.ref v >= int 5))
               (bits ~width:4 U8)
           $ fun (_, i, _) -> i );
-          (Field.v "total" uint16be $ fun (_, _, t) -> t);
+          (Field.make "total" uint16be $ fun (_, _, t) -> t);
         ]
 end
 
 module Pair = struct
   type r = UInt8.t * UInt8.t
 
-  let f_a = Field.v "a" uint8
+  let f_a = Field.make "a" uint8
 
   let f_b =
-    Field.v "b" uint8 ~where:(fun b ->
+    Field.make "b" uint8 ~where:(fun b ->
         Expr.(Field.ref f_a + Field.ref b <= int 200))
 
   let codec =
-    Codec.v "DiffPair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.make "DiffPair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
 end
 
 module Kind = struct
   type r = UInt8.t * UInt16.t
 
   let codec =
-    Codec.v "DiffKind"
+    Codec.make "DiffKind"
       (fun kind value -> (kind, value))
       Codec.
         [
-          Field.v "kind"
+          Field.make "kind"
             (enum "DiffKindTag" [ ("Ping", 1); ("Pong", 2); ("Data", 7) ] uint8)
           $ fst;
-          Field.v "value" uint16be $ snd;
+          Field.make "value" uint16be $ snd;
         ]
 end
 
 module Sized = struct
   type r = UInt8.t * string * UInt8.t
 
-  let f_len = Field.v "len" uint8
+  let f_len = Field.make "len" uint8
 
   let codec =
-    Codec.v "DiffSized"
+    Codec.make "DiffSized"
       (fun len payload tail -> (len, payload, tail))
       Codec.
         [
           (f_len $ fun (l, _, _) -> l);
-          ( Field.v "payload" (byte_array ~size:(Field.ref f_len))
+          ( Field.make "payload" (byte_array ~size:(Field.ref f_len))
           $ fun (_, p, _) -> p );
-          (Field.v "tail" uint8 $ fun (_, _, t) -> t);
+          (Field.make "tail" uint8 $ fun (_, _, t) -> t);
         ]
 end
 
@@ -103,20 +103,20 @@ module Padded = struct
   type r = UInt8.t * string
 
   let codec =
-    Codec.v "DiffPadded"
+    Codec.make "DiffPadded"
       (fun x pad -> (x, pad))
-      Codec.[ Field.v "x" uint8 $ fst; Field.v "pad" all_zeros $ snd ]
+      Codec.[ Field.make "x" uint8 $ fst; Field.make "pad" all_zeros $ snd ]
 end
 
 (* The codecs of the other end-to-end tests. *)
 
 let named name =
-  Codec.v name
+  Codec.make name
     (fun version length -> (version, length))
     Codec.
       [
-        (Field.v "version" uint8 $ fun (v, _) -> v);
-        (Field.v "length" uint16be $ fun (_, l) -> l);
+        (Field.make "version" uint8 $ fun (v, _) -> v);
+        (Field.make "length" uint16be $ fun (_, l) -> l);
       ]
 
 module Offset_header = struct
@@ -129,11 +129,11 @@ module Constrained = struct
   type r = UInt8.t
 
   let codec =
-    Codec.v "Constrained"
+    Codec.make "Constrained"
       (fun x -> x)
       Codec.
         [
-          ( Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
+          ( Field.make "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fun x -> x );
         ]
 end
@@ -142,13 +142,13 @@ module Refused = struct
   type r = UInt8.t * UInt16.t
 
   let codec =
-    Codec.v "Refused"
+    Codec.make "Refused"
       (fun x y -> (x, y))
       Codec.
         [
-          Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
+          Field.make "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fst;
-          Field.v "y" uint16be $ snd;
+          Field.make "y" uint16be $ snd;
         ]
 end
 
@@ -156,23 +156,23 @@ module Bf_header = struct
   type r = int * int * UInt16.t
 
   let codec =
-    Codec.v "BfHeader"
+    Codec.make "BfHeader"
       (fun version flags length -> (version, flags, length))
       Codec.
         [
-          (Field.v "version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
-          (Field.v "flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
-          (Field.v "length" uint16be $ fun (_, _, l) -> l);
+          (Field.make "version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
+          (Field.make "flags" (bits ~width:4 U8) $ fun (_, f, _) -> f);
+          (Field.make "length" uint16be $ fun (_, _, l) -> l);
         ]
 end
 
 module Gc_quad = struct
   type r = UInt64.t * UInt64.t * UInt64.t * UInt64.t
 
-  let f n = Field.v n uint64be
+  let f n = Field.make n uint64be
 
   let codec =
-    Codec.v "GcQuad"
+    Codec.make "GcQuad"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
@@ -187,32 +187,32 @@ module Test_parse = struct
   type r = UInt32.t * UInt16.t * UInt8.t
 
   let codec =
-    Codec.v "TestParse"
+    Codec.make "TestParse"
       (fun id len tag -> (id, len, tag))
       Codec.
         [
-          (Field.v "Id" uint32be $ fun (id, _, _) -> id);
-          (Field.v "Length" uint16be $ fun (_, l, _) -> l);
-          (Field.v "Tag" uint8 $ fun (_, _, t) -> t);
+          (Field.make "Id" uint32be $ fun (id, _, _) -> id);
+          (Field.make "Length" uint16be $ fun (_, l, _) -> l);
+          (Field.make "Tag" uint8 $ fun (_, _, t) -> t);
         ]
 end
 
 module Spans = struct
   type r = UInt8.t * string * string * string
 
-  let f_len = Field.v "len" uint8
+  let f_len = Field.make "len" uint8
 
   let codec =
-    Codec.v "Spans"
+    Codec.make "Spans"
       (fun len payload name rest -> (len, payload, name, rest))
       Codec.
         [
           (f_len $ fun (l, _, _, _) -> l);
-          ( Field.v "payload" (byte_array ~size:(Field.ref f_len))
+          ( Field.make "payload" (byte_array ~size:(Field.ref f_len))
           $ fun (_, p, _, _) -> p );
-          ( Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun (_, _, n, _) ->
-            n );
-          (Field.v "rest" all_bytes $ fun (_, _, _, r) -> r);
+          ( Field.make "name" (zeroterm_at_most ~size:(int 4))
+          $ fun (_, _, n, _) -> n );
+          (Field.make "rest" all_bytes $ fun (_, _, _, r) -> r);
         ]
 end
 
@@ -220,13 +220,13 @@ module Wide = struct
   type r = UInt8.t * Optint.Int63.t * UInt16.t
 
   let codec =
-    Codec.v "Wide"
+    Codec.make "Wide"
       (fun tag id tail -> (tag, id, tail))
       Codec.
         [
-          (Field.v "tag" uint8 $ fun (t, _, _) -> t);
-          (Field.v "id" (uint 3) $ fun (_, i, _) -> i);
-          (Field.v "tail" uint16be $ fun (_, _, t) -> t);
+          (Field.make "tag" uint8 $ fun (t, _, _) -> t);
+          (Field.make "id" (uint 3) $ fun (_, i, _) -> i);
+          (Field.make "tail" uint16be $ fun (_, _, t) -> t);
         ]
 end
 
@@ -234,14 +234,14 @@ module Folded = struct
   type r = UInt8.t * UInt8.t * UInt8.t * UInt8.t
 
   let codec =
-    Codec.v "Folded"
+    Codec.make "Folded"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
-          (Field.v "X" uint8 $ fun (a, _, _, _) -> a);
-          (Field.v "x" uint8 $ fun (_, b, _, _) -> b);
-          (Field.v "done" uint8 $ fun (_, _, c, _) -> c);
-          (Field.v "done_" uint8 $ fun (_, _, _, d) -> d);
+          (Field.make "X" uint8 $ fun (a, _, _, _) -> a);
+          (Field.make "x" uint8 $ fun (_, b, _, _) -> b);
+          (Field.make "done" uint8 $ fun (_, _, c, _) -> c);
+          (Field.make "done_" uint8 $ fun (_, _, _, d) -> d);
         ]
 end
 
@@ -249,28 +249,29 @@ module Spelled = struct
   type r = (UInt8.t * UInt8.t) * UInt8.t
 
   let ip =
-    Codec.v "SpelledIp"
+    Codec.make "SpelledIp"
       (fun src dst -> (src, dst))
-      Codec.[ Field.v "src" uint8 $ fst; Field.v "dst" uint8 $ snd ]
+      Codec.[ Field.make "src" uint8 $ fst; Field.make "dst" uint8 $ snd ]
 
   let codec =
-    Codec.v "Spelled"
+    Codec.make "Spelled"
       (fun ip src -> (ip, src))
-      Codec.[ Field.v "ip" (codec ip) $ fst; Field.v "ip_src" uint8 $ snd ]
+      Codec.
+        [ Field.make "ip" (codec ip) $ fst; Field.make "ip_src" uint8 $ snd ]
 end
 
 module Absent = struct
   type r = UInt8.t * UInt8.t option * UInt16.t
 
   let codec =
-    Codec.v "Absent"
+    Codec.make "Absent"
       (fun x gone y -> (x, gone, y))
       Codec.
         [
-          (Field.v "x" uint8 $ fun (x, _, _) -> x);
+          (Field.make "x" uint8 $ fun (x, _, _) -> x);
           ( Field.optional "gone" ~present:(Expr.bool false) uint8
           $ fun (_, g, _) -> g );
-          (Field.v "y" uint16be $ fun (_, _, y) -> y);
+          (Field.make "y" uint16be $ fun (_, _, y) -> y);
         ]
 end
 
@@ -278,13 +279,13 @@ module Floats = struct
   type r = float * float * float * float
 
   let codec =
-    Codec.v "Floats"
+    Codec.make "Floats"
       (fun a b c d -> (a, b, c, d))
       Codec.
         [
-          (Field.v "a" float32 $ fun (a, _, _, _) -> a);
-          (Field.v "b" float32be $ fun (_, b, _, _) -> b);
-          (Field.v "c" float64 $ fun (_, _, c, _) -> c);
-          (Field.v "d" float64be $ fun (_, _, _, d) -> d);
+          (Field.make "a" float32 $ fun (a, _, _, _) -> a);
+          (Field.make "b" float32be $ fun (_, b, _, _) -> b);
+          (Field.make "c" float64 $ fun (_, _, c, _) -> c);
+          (Field.make "d" float64be $ fun (_, _, _, d) -> d);
         ]
 end

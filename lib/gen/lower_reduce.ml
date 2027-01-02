@@ -1540,7 +1540,8 @@ let write_one ~buf ~at fields values : Ir.t =
     :: List.map2
          (fun ((f : Plan.field), _) v ->
            match f.store with
-           | Layout.Int _ -> (Ir.Lab f.label, Ir.Rt ("UInt8.v", [ (Pos, v) ]))
+           | Layout.Int _ ->
+               (Ir.Lab f.label, Ir.Rt ("UInt8.of_int", [ (Pos, v) ]))
            | _ -> (Ir.Lab f.label, v))
          fields values)
 

@@ -18,7 +18,7 @@ let env =
     scope = [];
   }
 
-let term src = Symex.term (Symex.v ~file:"<test>" "") env src
+let term src = Symex.term (Symex.make ~file:"<test>" "") env src
 
 (* Whether Z3 proves [a] and [b] equal for every [x] and [y]. *)
 let equal ~z3 a b =

@@ -29,7 +29,7 @@ val fold_leaves :
   Fold_paths.leaf list
 (** [fold_leaves target c selected] is the fields of [c] a fold for [target]
     hands out: every one, or those of the paths [selected], each kept where
-    [Wire_ocaml.v] takes it. *)
+    [Wire_ocaml.make] takes it. *)
 
 type def = { name : string; src : string }
 (** A top-level value of a shard: its name and its source. *)
@@ -83,10 +83,10 @@ module Record : sig
   }
   (** The fields a module's operations read and write. *)
 
-  val v : 'r Wire.Codec.t -> t
-  (** [v c] is the fields of [c]'s record, its accessors named as
+  val make : 'r Wire.Codec.t -> t
+  (** [make c] is the fields of [c]'s record, its accessors named as
       {!Wire_ocaml.Views} names them. Raises [Invalid_argument] where
-      {!Wire_ocaml.Views.v} refuses [c]. *)
+      {!Wire_ocaml.Views.make} refuses [c]. *)
 
   (** The type for the operations of {!Diff_backend.S} on a record. *)
   type op = Validate | Decode | Encode | Check | View | Set

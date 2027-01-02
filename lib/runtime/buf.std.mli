@@ -1,10 +1,10 @@
 (** Buffers named by a type.
 
-    [match Buf.v bytes with Buf.Any b -> ...] gives [bytes] a type ['b Buf.t]
-    that no other buffer has. A check that a record fits in [b] then returns a
-    proof of type ['b ...], which reads accept only together with [b], so a
-    proof made on one buffer does not type with another. Naming costs nothing at
-    run time: [b] is [bytes] and a proof is an [int]. *)
+    [match Buf.of_bytes bytes with Buf.Any b -> ...] gives [bytes] a type
+    ['b Buf.t] that no other buffer has. A check that a record fits in [b] then
+    returns a proof of type ['b ...], which reads accept only together with [b],
+    so a proof made on one buffer does not type with another. Naming costs
+    nothing at run time: [b] is [bytes] and a proof is an [int]. *)
 
 type 'b t = private bytes
 (** The type of a buffer named ['b]. *)
@@ -15,8 +15,8 @@ type 'b length = private int
 (** A buffer under a fresh name. *)
 type any = Any : 'b t -> any [@@unboxed]
 
-val v : bytes -> any
-(** [v buf] is [buf] under a name of its own. *)
+val of_bytes : bytes -> any
+(** [of_bytes buf] is [buf] under a name of its own. *)
 
 val length : 'b t -> 'b length
 (** [length b] is the length of [b]. *)

@@ -1003,7 +1003,7 @@ let standalone_base ?name ~package () =
 let generate_corpus ?(count = 256) ppf codecs =
   if count < 2 then
     Fmt.invalid_arg "Wire_3d.Private.generate_corpus: count must be at least 2";
-  List.iter (fun (Pack c) -> Corpus.v ~count ppf c) codecs;
+  List.iter (fun (Pack c) -> Corpus.pp ~count ppf c) codecs;
   Format.pp_print_flush ppf ()
 
 let emit_agree_preamble ppf base ~has_params =

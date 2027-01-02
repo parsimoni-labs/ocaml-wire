@@ -8,14 +8,14 @@ open Test_helpers
 type zt_rep = { zn : UInt16.t; names : string list }
 
 let zt_rep_codec =
-  let f_n = Field.v "n" uint16be in
+  let f_n = Field.make "n" uint16be in
   let f_names = Field.repeat "names" ~size:(Field.ref f_n) zeroterm in
-  Codec.v "ZtRep"
+  Codec.make "ZtRep"
     (fun zn names -> { zn; names })
     Codec.[ (f_n $ fun r -> r.zn); (f_names $ fun r -> r.names) ]
 
 let test_repeat_zeroterm_element () =
-  let v = { zn = UInt16.v 12; names = [ "abc"; "de"; "fghi" ] } in
+  let v = { zn = UInt16.of_int 12; names = [ "abc"; "de"; "fghi" ] } in
   let sz = Codec.size zt_rep_codec v in
   Alcotest.(check int) "wire size" 14 sz;
   let buf = Bytes.create sz in
@@ -35,14 +35,14 @@ let test_repeat_zeroterm_projection () =
 type opt_var = { gate : UInt8.t; len : UInt8.t; body : string option }
 
 let opt_var_codec =
-  let f_gate = Field.v "gate" uint8 in
-  let f_len = Field.v "len" uint8 in
+  let f_gate = Field.make "gate" uint8 in
+  let f_len = Field.make "len" uint8 in
   let f_body =
     Field.optional "body"
       ~present:Expr.(Field.ref f_gate <> int 0)
       (byte_array ~size:(Field.ref f_len))
   in
-  Codec.v "OptVar"
+  Codec.make "OptVar"
     (fun gate len body -> { gate; len; body })
     Codec.
       [
@@ -60,12 +60,13 @@ let roundtrip codec v =
 let test_optional_var_byte_array () =
   let n, d =
     roundtrip opt_var_codec
-      { gate = UInt8.v 1; len = UInt8.v 3; body = Some "abc" }
+      { gate = UInt8.of_int 1; len = UInt8.of_int 3; body = Some "abc" }
   in
   Alcotest.(check int) "present size" 5 n;
   Alcotest.(check (option string)) "present body" (Some "abc") d.body;
   let n, d =
-    roundtrip opt_var_codec { gate = UInt8.v 0; len = UInt8.v 0; body = None }
+    roundtrip opt_var_codec
+      { gate = UInt8.of_int 0; len = UInt8.of_int 0; body = None }
   in
   Alcotest.(check int) "absent size" 2 n;
   Alcotest.(check (option string)) "absent body" None d.body
@@ -73,32 +74,32 @@ let test_optional_var_byte_array () =
 (* Group B: a self-delimiting sub-codec (its own length prefix) as the optional
    inner. *)
 let sub_string_codec =
-  let f_slen = Field.v "slen" uint8 in
-  Codec.v "OptSub"
+  let f_slen = Field.make "slen" uint8 in
+  Codec.make "OptSub"
     (fun _slen s -> s)
     Codec.
       [
-        (f_slen $ fun x -> UInt8.v (String.length x));
-        Field.v "sdata" (byte_array ~size:(Field.ref f_slen)) $ Fun.id;
+        (f_slen $ fun x -> UInt8.of_int (String.length x));
+        Field.make "sdata" (byte_array ~size:(Field.ref f_slen)) $ Fun.id;
       ]
 
 type opt_sub = { g : UInt8.t; desc : string option }
 
 let opt_sub_codec =
-  let f_g = Field.v "g" uint8 in
+  let f_g = Field.make "g" uint8 in
   let f_desc =
     Field.optional "desc"
       ~present:Expr.(Field.ref f_g <> int 0)
       (codec sub_string_codec)
   in
-  Codec.v "OptSubRec"
+  Codec.make "OptSubRec"
     (fun g desc -> { g; desc })
     Codec.[ (f_g $ fun r -> r.g); (f_desc $ fun r -> r.desc) ]
 
 let test_optional_self_delimiting_codec () =
-  let _, d = roundtrip opt_sub_codec { g = UInt8.v 1; desc = Some "hi" } in
+  let _, d = roundtrip opt_sub_codec { g = UInt8.of_int 1; desc = Some "hi" } in
   Alcotest.(check (option string)) "present desc" (Some "hi") d.desc;
-  let n, d = roundtrip opt_sub_codec { g = UInt8.v 0; desc = None } in
+  let n, d = roundtrip opt_sub_codec { g = UInt8.of_int 0; desc = None } in
   Alcotest.(check int) "absent size" 1 n;
   Alcotest.(check (option string)) "absent desc" None d.desc
 
@@ -108,9 +109,9 @@ let test_optional_self_delimiting_codec () =
 type transfer_extensions = { items_len : UInt8.t; items : UInt8.t list }
 
 let transfer_extensions_codec =
-  let f_len = Field.v "ext_items_len" uint8 in
+  let f_len = Field.make "ext_items_len" uint8 in
   let f_items = Field.repeat "ext_items" ~size:(Field.ref f_len) uint8 in
-  Codec.v "TransferExtensions"
+  Codec.make "TransferExtensions"
     (fun items_len items -> { items_len; items })
     Codec.[ (f_len $ fun r -> r.items_len); (f_items $ fun r -> r.items) ]
 
@@ -122,15 +123,15 @@ type transfer_segment = {
 }
 
 let transfer_segment_codec =
-  let f_start = Field.v "start" uint8 in
+  let f_start = Field.make "start" uint8 in
   let f_extensions =
     Field.optional "extensions"
       ~present:Expr.(Field.ref f_start <> int 0)
       (codec transfer_extensions_codec)
   in
-  let f_data_len = Field.v "data_len" uint8 in
-  let f_data = Field.v "data" (byte_array ~size:(Field.ref f_data_len)) in
-  Codec.v "TransferSegment"
+  let f_data_len = Field.make "data_len" uint8 in
+  let f_data = Field.make "data" (byte_array ~size:(Field.ref f_data_len)) in
+  Codec.make "TransferSegment"
     (fun start extensions data_len data ->
       { start; extensions; data_len; data })
     Codec.
@@ -144,10 +145,14 @@ let transfer_segment_codec =
 let test_optional_length_prefixed_group () =
   let present =
     {
-      start = UInt8.v 1;
+      start = UInt8.of_int 1;
       extensions =
-        Some { items_len = UInt8.v 2; items = [ UInt8.v 0xA1; UInt8.v 0xB2 ] };
-      data_len = UInt8.v 3;
+        Some
+          {
+            items_len = UInt8.of_int 2;
+            items = [ UInt8.of_int 0xA1; UInt8.of_int 0xB2 ];
+          };
+      data_len = UInt8.of_int 3;
       data = "xyz";
     }
   in
@@ -158,7 +163,12 @@ let test_optional_length_prefixed_group () =
     (List.map UInt8.to_int (Option.get decoded.extensions).items);
   Alcotest.(check string) "following data" "xyz" decoded.data;
   let absent =
-    { start = UInt8.zero; extensions = None; data_len = UInt8.v 2; data = "ok" }
+    {
+      start = UInt8.zero;
+      extensions = None;
+      data_len = UInt8.of_int 2;
+      data = "ok";
+    }
   in
   let n, decoded = roundtrip transfer_segment_codec absent in
   Alcotest.(check int) "absent size" 4 n;
@@ -185,16 +195,16 @@ let test_optional_length_prefixed_group () =
 type arr_chunks = { atag : UInt8.t; addrs : string list }
 
 let arr_chunks_codec =
-  let f_tag = Field.v "tag" uint8 in
+  let f_tag = Field.make "tag" uint8 in
   let f_addrs =
-    Field.v "addrs" (array ~len:(int 3) (byte_array ~size:(int 4)))
+    Field.make "addrs" (array ~len:(int 3) (byte_array ~size:(int 4)))
   in
-  Codec.v "ArrChunks"
+  Codec.make "ArrChunks"
     (fun atag addrs -> { atag; addrs })
     Codec.[ (f_tag $ fun r -> r.atag); (f_addrs $ fun r -> r.addrs) ]
 
 let test_array_byte_array_element () =
-  let v = { atag = UInt8.v 7; addrs = [ "aaaa"; "bbbb"; "cccc" ] } in
+  let v = { atag = UInt8.of_int 7; addrs = [ "aaaa"; "bbbb"; "cccc" ] } in
   let sz = Codec.size arr_chunks_codec v in
   Alcotest.(check int) "wire size" 13 sz;
   let buf = Bytes.create sz in
@@ -214,12 +224,12 @@ let test_array_byte_array_projection () =
    can prove the subtraction does not underflow. *)
 let rest_bytes_codec =
   let total = Param.input "msglen" uint16be in
-  Codec.v "RestProj"
+  Codec.make "RestProj"
     (fun h t -> (h, t))
     Codec.
       [
-        (Field.v "hdr" uint8 $ fun (h, _) -> h);
-        (Field.v "rest" (rest_bytes total) $ fun (_, t) -> t);
+        (Field.make "hdr" uint8 $ fun (h, _) -> h);
+        (Field.make "rest" (rest_bytes total) $ fun (_, t) -> t);
       ]
 
 let test_rest_bytes_projection_guard () =
@@ -233,12 +243,12 @@ let test_rest_bytes_projection_guard () =
 
 (* A [Field.repeat] budget longer than the buffer, or pushed past it by an
    earlier variable field, is a decode error and never an exception. *)
-let f_rep_len = Field.v "len" uint16be
+let f_rep_len = Field.make "len" uint16be
 
 (* A sub-codec whose length field overruns the buffer puts the trailing
    [all_zeros] at an offset past the end. *)
 let rep_subcodec =
-  Codec.v "Rep"
+  Codec.make "Rep"
     (fun n xs -> (n, xs))
     Codec.
       [
@@ -249,12 +259,12 @@ let rep_subcodec =
       ]
 
 let oversized_repeat_codec =
-  Codec.v "OverRep"
+  Codec.make "OverRep"
     (fun r z -> (r, z))
     Codec.
       [
-        (Field.v "rep" (codec rep_subcodec) $ fun (r, _) -> r);
-        (Field.v "az" all_zeros $ fun (_, z) -> z);
+        (Field.make "rep" (codec rep_subcodec) $ fun (r, _) -> r);
+        (Field.make "az" all_zeros $ fun (_, z) -> z);
       ]
 
 let test_repeat_oversized_length_rejected () =
@@ -275,17 +285,17 @@ let test_repeat_oversized_length_rejected () =
    record's span the whole buffer, so the field reads have to check their
    bounds. The constrained fields make [View.check] run the populate pass. *)
 let validate_overrun_codec =
-  let f_a = Field.v "a" uint8 in
+  let f_a = Field.make "a" uint8 in
   let f_b =
-    Field.v "b" uint8 ~where:(fun b ->
+    Field.make "b" uint8 ~where:(fun b ->
         Expr.(Field.ref f_a + Field.ref b < int 10))
   in
   let pair =
-    Codec.v "Pair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.make "Pair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
   in
-  let f_total = Field.v "total" uint16be in
+  let f_total = Field.make "total" uint16be in
   let rep =
-    Codec.v "Rep"
+    Codec.make "Rep"
       (fun _ xs -> xs)
       Codec.
         [
@@ -295,33 +305,33 @@ let validate_overrun_codec =
         ]
   in
   let bounded =
-    Codec.v "Bounded"
+    Codec.make "Bounded"
       (fun v -> v)
       Codec.
         [
-          ( Field.v "v" uint8 ~where:(fun r ->
+          ( Field.make "v" uint8 ~where:(fun r ->
                 Expr.(Field.ref r >= int 10 && Field.ref r <= int 100))
           $ fun v -> v );
         ]
   in
   let tail =
-    Codec.v "Tail"
+    Codec.make "Tail"
       (fun x y z -> (x, y, z))
       Codec.
         [
-          (Field.v "bnd" (codec bounded) $ fun (x, _, _) -> x);
-          (Field.v "i16" int16be $ fun (_, y, _) -> y);
-          (Field.v "az" all_zeros $ fun (_, _, z) -> z);
+          (Field.make "bnd" (codec bounded) $ fun (x, _, _) -> x);
+          (Field.make "i16" int16be $ fun (_, y, _) -> y);
+          (Field.make "az" all_zeros $ fun (_, _, z) -> z);
         ]
   in
-  Codec.v "Overrun"
+  Codec.make "Overrun"
     (fun w x y z -> (w, x, y, z))
     Codec.
       [
-        (Field.v "rep" (codec rep) $ fun (w, _, _, _) -> w);
-        (Field.v "i8" int8 $ fun (_, x, _, _) -> x);
-        (Field.v "uv" (uint ~endian:Wire.Little 3) $ fun (_, _, y, _) -> y);
-        (Field.v "tail" (codec tail) $ fun (_, _, _, z) -> z);
+        (Field.make "rep" (codec rep) $ fun (w, _, _, _) -> w);
+        (Field.make "i8" int8 $ fun (_, x, _, _) -> x);
+        (Field.make "uv" (uint ~endian:Wire.Little 3) $ fun (_, _, y, _) -> y);
+        (Field.make "tail" (codec tail) $ fun (_, _, _, z) -> z);
       ]
 
 (* A 0xAA0F byte budget on a 64-byte buffer. *)
@@ -367,9 +377,9 @@ let validating name f =
    the buffer, while a trailing greedy field makes the record's span the whole
    buffer, so the record's bounds check does not see the overrun. *)
 let dynamic_subcodec_before_fixed =
-  let f_gate = Field.v "gate" uint8 in
+  let f_gate = Field.make "gate" uint8 in
   let inner =
-    Codec.v "DynamicInner"
+    Codec.make "DynamicInner"
       (fun gate payload -> (gate, payload))
       Codec.
         [
@@ -380,13 +390,13 @@ let dynamic_subcodec_before_fixed =
           $ snd;
         ]
   in
-  Codec.v "DynamicBeforeFixed"
+  Codec.make "DynamicBeforeFixed"
     (fun inner value tail -> (inner, value, tail))
     Codec.
       [
-        (Field.v "inner" (codec inner) $ fun (inner, _, _) -> inner);
-        (Field.v "value" int32be $ fun (_, value, _) -> value);
-        (Field.v "tail" all_zeros $ fun (_, _, tail) -> tail);
+        (Field.make "inner" (codec inner) $ fun (inner, _, _) -> inner);
+        (Field.make "value" int32be $ fun (_, value, _) -> value);
+        (Field.make "tail" all_zeros $ fun (_, _, tail) -> tail);
       ]
 
 (* The record holds at least 5 bytes, the gate and the value. A shorter buffer
@@ -458,19 +468,19 @@ let test_validate_struct_fixed_field_past_end () =
    puts [opt] at offset 202, [flag = 1] makes it present, and the greedy [z]
    makes the record's span the whole buffer. *)
 let validate_optional_codec =
-  let f_flag = Field.v "flag" uint8 in
-  let f_len = Field.v "len" uint8 in
-  Codec.v "OptOverrun"
+  let f_flag = Field.make "flag" uint8 in
+  let f_len = Field.make "len" uint8 in
+  Codec.make "OptOverrun"
     (fun flag len data opt z -> (flag, len, data, opt, z))
     Codec.
       [
         (f_flag $ fun (flag, _, _, _, _) -> flag);
         (f_len $ fun (_, len, _, _, _) -> len);
-        ( Field.v "data" (byte_array ~size:(Field.ref f_len))
+        ( Field.make "data" (byte_array ~size:(Field.ref f_len))
         $ fun (_, _, data, _, _) -> data );
         ( Field.optional "opt" ~present:Expr.(Field.ref f_flag = int 1) uint16be
         $ fun (_, _, _, opt, _) -> opt );
-        (Field.v "z" all_zeros $ fun (_, _, _, _, z) -> z);
+        (Field.make "z" all_zeros $ fun (_, _, _, _, z) -> z);
       ]
 
 let test_validate_present_optional_past_end () =
@@ -484,21 +494,21 @@ let test_validate_present_optional_past_end () =
 (* The same shape and bytes as [validate_optional_codec], for
    [optional_or]. *)
 let validate_optional_or_codec =
-  let f_flag = Field.v "flag" uint8 in
-  let f_len = Field.v "len" uint8 in
-  Codec.v "OptOrOverrun"
+  let f_flag = Field.make "flag" uint8 in
+  let f_len = Field.make "len" uint8 in
+  Codec.make "OptOrOverrun"
     (fun flag len data opt z -> (flag, len, data, opt, z))
     Codec.
       [
         (f_flag $ fun (flag, _, _, _, _) -> flag);
         (f_len $ fun (_, len, _, _, _) -> len);
-        ( Field.v "data" (byte_array ~size:(Field.ref f_len))
+        ( Field.make "data" (byte_array ~size:(Field.ref f_len))
         $ fun (_, _, data, _, _) -> data );
         ( Field.optional_or "opt"
             ~present:Expr.(Field.ref f_flag = int 1)
             ~default:UInt16.zero uint16be
         $ fun (_, _, _, opt, _) -> opt );
-        (Field.v "z" all_zeros $ fun (_, _, _, _, z) -> z);
+        (Field.make "z" all_zeros $ fun (_, _, _, _, z) -> z);
       ]
 
 let test_validate_present_optional_or_past_end () =
@@ -511,14 +521,14 @@ let test_validate_present_optional_or_past_end () =
    so it checks its span itself. [len] is 7, so [v] claims bytes 1..8 of a
    3-byte buffer. *)
 let validate_uint_var_codec =
-  let f_len = Field.v "len" uint8 in
-  Codec.v "UintOverrun"
+  let f_len = Field.make "len" uint8 in
+  Codec.make "UintOverrun"
     (fun len v z -> (len, v, z))
     Codec.
       [
         (f_len $ fun (len, _, _) -> len);
-        (Field.v "v" (uint_var (Field.ref f_len)) $ fun (_, v, _) -> v);
-        (Field.v "z" all_zeros $ fun (_, _, z) -> z);
+        (Field.make "v" (uint_var (Field.ref f_len)) $ fun (_, v, _) -> v);
+        (Field.make "z" all_zeros $ fun (_, _, z) -> z);
       ]
 
 let test_validate_uint_var_past_end () =
@@ -535,24 +545,24 @@ let repeat_odd_budget =
   "\x00\x0b\x1a\x15\x11\x9d\x47\x90\x0d\xcf\xbd\xa9\x80\xf5\x21\x27\x44\xad\x4d\xa6\xc1\xde\xd7\xf6\x1a\x42\x1a\x51\x9d\x9d\x57\x5c\x2c\x8c\x75\xa1\xba\xfb\xaf\xe3\xd7\xaa\x2b\x1d\x90\xfb\xce\x47\xf9\xa4\x4e\x46\xbe\x2a\xa1\xbb\x18\xfc\x72\xe2\x8e\x47\xf9\x41"
 
 let repeat_budget_codec =
-  let f_total = Field.v "total" uint16be in
-  Codec.v "RepBudget"
+  let f_total = Field.make "total" uint16be in
+  Codec.make "RepBudget"
     (fun _ xs -> xs)
     Codec.
       [
-        (f_total $ fun xs -> UInt16.v (2 * List.length xs));
+        (f_total $ fun xs -> UInt16.of_int (2 * List.length xs));
         (Field.repeat "items" ~size:(Field.ref f_total) uint16be $ fun xs -> xs);
       ]
 
 (* [repeat_seq] builds the same [Repeat] node with another sequence builder,
    and checks its budget the same way. *)
 let repeat_seq_budget_codec =
-  let f_total = Field.v "total" uint16be in
-  Codec.v "RepSeqBudget"
+  let f_total = Field.make "total" uint16be in
+  Codec.make "RepSeqBudget"
     (fun _ xs -> xs)
     Codec.
       [
-        (f_total $ fun xs -> UInt16.v (2 * List.length xs));
+        (f_total $ fun xs -> UInt16.of_int (2 * List.length xs));
         ( Field.repeat_seq "items" ~seq:Wire.Private.Types.seq_list
             ~size:(Field.ref f_total) uint16be
         $ fun xs -> xs );
@@ -603,18 +613,18 @@ let test_eof_counts_are_base_invariant () =
    decode error. A large variable field ahead of it gets the record past its
    bounds check, so the negative size reaches the slice read. *)
 let test_byte_slice_negative_size () =
-  let f_l = Field.v "l" uint8 in
-  let f_n = Field.v "n" uint8 in
+  let f_l = Field.make "l" uint8 in
+  let f_n = Field.make "n" uint8 in
   let c =
-    Codec.v "SliceNeg"
+    Codec.make "SliceNeg"
       (fun l pre n sl -> (l, pre, n, sl))
       Codec.
         [
           (f_l $ fun (l, _, _, _) -> l);
-          ( Field.v "pre" (byte_array ~size:(Field.ref f_l))
+          ( Field.make "pre" (byte_array ~size:(Field.ref f_l))
           $ fun (_, p, _, _) -> p );
           (f_n $ fun (_, _, n, _) -> n);
-          ( Field.v "sl" (byte_slice ~size:Expr.(Field.ref f_n - int 100))
+          ( Field.make "sl" (byte_slice ~size:Expr.(Field.ref f_n - int 100))
           $ fun (_, _, _, s) -> s );
         ]
   in
@@ -634,11 +644,11 @@ type deep = { inner : deep option; big : Bytesrw.Bytes.Slice.t }
 (* [depth + 1] variable-size codecs nested in each other, each ending with a
    slice of [big] bytes. *)
 let rec deep_level big k : deep Codec.t =
-  let slice = Field.v "big" (byte_slice ~size:(int big)) in
+  let slice = Field.make "big" (byte_slice ~size:(int big)) in
   if k = 0 then
-    let len = Field.v "len" uint8 in
-    let data = Field.v "data" (byte_slice ~size:(Field.ref len)) in
-    Codec.v "L0"
+    let len = Field.make "len" uint8 in
+    let data = Field.make "data" (byte_slice ~size:(Field.ref len)) in
+    Codec.make "L0"
       (fun _ _ big -> { inner = None; big })
       Codec.
         [
@@ -647,15 +657,15 @@ let rec deep_level big k : deep Codec.t =
           (slice $ fun r -> r.big);
         ]
   else
-    let inner = Field.v "inner" (codec (deep_level big (k - 1))) in
-    Codec.v (Fmt.str "L%d" k)
+    let inner = Field.make "inner" (codec (deep_level big (k - 1))) in
+    Codec.make (Fmt.str "L%d" k)
       (fun inner big -> { inner = Some inner; big })
       Codec.[ (inner $ fun r -> Option.get r.inner); (slice $ fun r -> r.big) ]
 
 let deep_top big depth =
-  let body = Field.v "body" (codec (deep_level big depth)) in
-  let tail = Field.v "tail" uint8 in
-  Codec.v "Top"
+  let body = Field.make "body" (codec (deep_level big depth)) in
+  let tail = Field.make "tail" uint8 in
+  Codec.make "Top"
     (fun body tail -> (body, tail))
     Codec.[ (body $ fun (b, _) -> b); (tail $ fun (_, t) -> t) ]
 
@@ -674,23 +684,24 @@ let test_nested_codecs_past_largest_buffer () =
     [ 1; 32 ]
 
 let sub_min_inner =
-  let len = Field.v "len" uint8 in
-  Codec.v "SubMinInner"
+  let len = Field.make "len" uint8 in
+  Codec.make "SubMinInner"
     (fun l d t -> (l, d, t))
     Codec.
       [
         (len $ fun (l, _, _) -> l);
-        (Field.v "data" (byte_slice ~size:(Field.ref len)) $ fun (_, d, _) -> d);
-        (Field.v "tag" uint16be $ fun (_, _, t) -> t);
+        ( Field.make "data" (byte_slice ~size:(Field.ref len)) $ fun (_, d, _) ->
+          d );
+        (Field.make "tag" uint16be $ fun (_, _, t) -> t);
       ]
 
 let sub_min_outer =
-  Codec.v "SubMinOuter"
+  Codec.make "SubMinOuter"
     (fun i x -> (i, x))
     Codec.
       [
-        (Field.v "inner" (codec sub_min_inner) $ fun (i, _) -> i);
-        (Field.v "x" uint8 $ fun (_, x) -> x);
+        (Field.make "inner" (codec sub_min_inner) $ fun (i, _) -> i);
+        (Field.make "x" uint8 $ fun (_, x) -> x);
       ]
 
 (* A sub-codec's [min_size] counts in its parent's: the inner record holds at
@@ -707,14 +718,14 @@ let test_sub_codec_min_size () =
    have, so the sizes of a codec's spans cannot sum past [max_int]: such a
    codec is refused when it is built. *)
 let test_spans_past_max_int () =
-  let x = Field.v "x" uint32be in
+  let x = Field.make "x" uint32be in
   match
-    Codec.v "Spans"
+    Codec.make "Spans"
       (fun _ a -> a)
       Codec.
         [
           (x $ fun _ -> UInt32.zero);
-          Field.v "a"
+          Field.make "a"
             (byte_slice ~size:Expr.(Field.ref x * (int 0x4000 * int 0x2_0000)))
           $ Fun.id;
         ]
@@ -726,12 +737,16 @@ let test_spans_past_max_int () =
    the walk [decode] runs and from the general path: its fields in order, each
    against its own bounds and constraint, as 3D checks it. *)
 let test_error_order () =
-  let len = Field.v "len" uint8 ~where:(fun l -> Expr.(Field.ref l <> int 3)) in
+  let len =
+    Field.make "len" uint8 ~where:(fun l -> Expr.(Field.ref l <> int 3))
+  in
   let c =
-    Codec.v "TwoFaults"
+    Codec.make "TwoFaults"
       (fun l d -> (l, d))
       Codec.
-        [ len $ fst; Field.v "data" (byte_array ~size:(Field.ref len)) $ snd ]
+        [
+          len $ fst; Field.make "data" (byte_array ~size:(Field.ref len)) $ snd;
+        ]
   in
   let answer f =
     match f () with
@@ -761,14 +776,14 @@ let test_error_order () =
     "len@0: field constraint violated (value 3)";
   (* A scalar in a region too short for it is measured before it is read: its
      read has no bounds check of its own. *)
-  let len = Field.v "len" uint8 in
+  let len = Field.make "len" uint8 in
   let c =
-    Codec.v "ShortScalarRegion"
+    Codec.make "ShortScalarRegion"
       (fun l v -> (l, v))
       Codec.
         [
           len $ fst;
-          Field.v "v" (nested_at_most ~size:(Field.ref len) uint16be) $ snd;
+          Field.make "v" (nested_at_most ~size:(Field.ref len) uint16be) $ snd;
         ]
   in
   Alcotest.(check (list string))
@@ -787,15 +802,15 @@ let refusal what f =
 (* [Codec.size] holds a repeat to the byte budget its length field declares,
    as [Codec.encode] does. *)
 let budget_repeat_codec =
-  let f_len = Field.v "len" uint8 in
+  let f_len = Field.make "len" uint8 in
   let f_items = Field.repeat "items" ~size:(Field.ref f_len) uint8 in
-  Codec.v "BudgetRepeat"
+  Codec.make "BudgetRepeat"
     (fun len items -> (len, items))
     Codec.[ f_len $ fst; f_items $ snd ]
 
 let test_size_holds_repeat_budget () =
-  let items = [ UInt8.v 1; UInt8.v 2; UInt8.v 3 ] in
-  let v = (UInt8.v 1, items) in
+  let items = [ UInt8.of_int 1; UInt8.of_int 2; UInt8.of_int 3 ] in
+  let v = (UInt8.of_int 1, items) in
   let encoded =
     refusal "encode" (fun () ->
         Codec.encode budget_repeat_codec v (Bytes.create 64) ~off:0)
@@ -804,15 +819,15 @@ let test_size_holds_repeat_budget () =
   Alcotest.(check string) "size refuses as encode does" encoded sized;
   Alcotest.(check int)
     "a record within its budget" 4
-    (Codec.size budget_repeat_codec (UInt8.v 3, items))
+    (Codec.size budget_repeat_codec (UInt8.of_int 3, items))
 
 (* A field after [s] starts where [s] ends, so it shows the size [s] took. *)
 let sized_by_a_field name typ =
-  let f_n = Field.v "n" uint8 in
-  let s = Codec.(Field.v "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s) in
-  let t = Codec.(Field.v "t" uint8 $ fun (_, _, t) -> t) in
+  let f_n = Field.make "n" uint8 in
+  let s = Codec.(Field.make "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s) in
+  let t = Codec.(Field.make "t" uint8 $ fun (_, _, t) -> t) in
   let c =
-    Codec.v name
+    Codec.make name
       (fun n s t -> (n, s, t))
       Codec.[ (f_n $ fun (n, _, _) -> n); s; t ]
   in
@@ -841,7 +856,7 @@ let test_nested_element_sized_by_a_field () =
     sized_by_a_field "NestedBytes" (fun n ->
         nested ~size:n (byte_array ~size:n))
   in
-  let v = (UInt8.v 2, "ab", UInt8.v 9) in
+  let v = (UInt8.of_int 2, "ab", UInt8.of_int 9) in
   Alcotest.(check string)
     "byte_array: encodes" "\x02ab\x09" (Codec.to_string c v);
   let _, s, t = decoded c "\x02ab\x09" in
@@ -857,7 +872,7 @@ let test_nested_element_sized_by_a_field () =
   Alcotest.(check int) "zeroterm_at_most: the field after" 9 (UInt8.to_int t);
   Alcotest.(check string)
     "zeroterm_at_most: encodes" "\x03a\x00\x00\x09"
-    (Codec.to_string c (UInt8.v 3, "a", UInt8.v 9));
+    (Codec.to_string c (UInt8.of_int 3, "a", UInt8.of_int 9));
   let c, _, _ =
     sized_by_a_field "NestedVar" (fun n ->
         nested_at_most ~size:(int 4) (uint_var n))
@@ -867,7 +882,7 @@ let test_nested_element_sized_by_a_field () =
   Alcotest.(check int) "uint_var: the field after" 9 (UInt8.to_int t);
   Alcotest.(check string)
     "uint_var: encodes" "\x02\x01\x02\x00\x00\x09"
-    (Codec.to_string c (UInt8.v 2, s, UInt8.v 9));
+    (Codec.to_string c (UInt8.of_int 2, s, UInt8.of_int 9));
   let c, _, _ =
     sized_by_a_field "NestedVarWhole" (fun n ->
         nested ~size:(int 4) (uint_var n))
@@ -881,7 +896,9 @@ let test_array_counted_by_a_field () =
   let c, f_xs, f_t =
     sized_by_a_field "Counted" (fun n -> array ~len:n uint16be)
   in
-  let v = (UInt8.v 2, [ UInt16.v 1; UInt16.v 2 ], UInt8.v 9) in
+  let v =
+    (UInt8.of_int 2, [ UInt16.of_int 1; UInt16.of_int 2 ], UInt8.of_int 9)
+  in
   Alcotest.(check string)
     "encodes" "\x02\x00\x01\x00\x02\x09" (Codec.to_string c v);
   Alcotest.(check int) "measures" 6 (Codec.size c v);
@@ -895,7 +912,7 @@ let test_array_counted_by_a_field () =
   undecoded "one element short" c "\x03\x00\x01\x00\x02\x09";
   ignore
     (refusal "a count the list does not have" (fun () ->
-         Codec.to_string c (UInt8.v 3, [ UInt16.v 1 ], UInt8.v 9)));
+         Codec.to_string c (UInt8.of_int 3, [ UInt16.of_int 1 ], UInt8.of_int 9)));
   let v = view_of c "\x02\x00\x01\x00\x02\x09" in
   Alcotest.(check (list int))
     "View.get: the elements" [ 1; 2 ]

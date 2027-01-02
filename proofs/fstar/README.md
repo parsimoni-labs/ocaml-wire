@@ -257,7 +257,7 @@ named below without their `Wire_gen.` prefix.
 - The top window lies in the buffer, so adding a window's base cannot
   overflow (`Plan.Frames` proves it for `fold_frames`; a region's window
   lies in the one around it).
-- `Codec.v` refuses a divisor that can be zero where its checks run in
+- `Codec.make` refuses a divisor that can be zero where its checks run in
   order, so the codec's walk, which fails on a zero divisor, divides by
   none: `spec` and `exec` share `ev`, whose quotient by 0 is the 0 the code
   answers.

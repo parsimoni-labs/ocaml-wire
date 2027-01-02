@@ -12,7 +12,7 @@ let has what src sub =
   Alcotest.(check bool) (Fmt.str "%s: %S" what sub) true (contains src sub)
 
 let folds fold = Option.map (fun paths -> [ Wire_gen.fold_paths paths ]) fold
-let rs ?fold c = Wire_rust.(to_rs (v ?folds:(folds fold) c))
+let rs ?fold c = Wire_rust.(to_rs (make ?folds:(folds fold) c))
 
 (* The path of every integer field of [c], as a fold names it. *)
 let paths c =
@@ -25,7 +25,7 @@ let paths c =
         | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
-  go "" (Wire_ocaml.Views.v c)
+  go "" (Wire_ocaml.Views.make c)
 
 (* The module of [c] with a fold of every integer field. *)
 let folded c = rs ~fold:(paths c) c

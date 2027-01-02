@@ -32,8 +32,8 @@ let construction_guard_cases label =
             Wire.casetype "BadEnumTag"
               (Wire.enum "BadTag" [ ("A", 0) ] Wire.uint16be)
               [
-                Wire.case ~index:(Wire.UInt16.v 0) Wire.uint8 ~inject:Fun.id
-                  ~project:(fun v -> Some v);
+                Wire.case ~index:(Wire.UInt16.of_int 0) Wire.uint8
+                  ~inject:Fun.id ~project:(fun v -> Some v);
               ]));
     const_case (label ^ " repeat empty") (fun () ->
         expect_invalid "repeat empty" (fun () ->
@@ -45,13 +45,13 @@ let construction_guard_cases label =
   ]
 
 let check_all_zeros_semantic label () =
-  let pad = Wire.Field.v "Pad" Wire.all_zeros in
+  let pad = Wire.Field.make "Pad" Wire.all_zeros in
   let g =
     {
-      codec = Wire.Codec.v "FuzzZeros" Fun.id Wire.Codec.[ pad $ Fun.id ];
+      codec = Wire.Codec.make "FuzzZeros" Fun.id Wire.Codec.[ pad $ Fun.id ];
       typ =
         Wire.codec
-          (Wire.Codec.v "FuzzZerosTyp" Fun.id Wire.Codec.[ pad $ Fun.id ]);
+          (Wire.Codec.make "FuzzZerosTyp" Fun.id Wire.Codec.[ pad $ Fun.id ]);
       positive = Alcobar.const ("", Bytes.empty);
       random = bytes_any;
       adversarial = bytes_any;
@@ -67,10 +67,12 @@ let check_all_zeros_semantic label () =
    [int8] has no projection that agrees with OCaml, which reads [-1] where the
    C reads 255: the codec is refused when it is built. *)
 let check_negative_byte_slice_semantic label () =
-  let len = Wire.Field.v "Len" Wire.int8 in
-  let data = Wire.Field.v "Data" (Wire.byte_slice ~size:(Wire.Field.ref len)) in
+  let len = Wire.Field.make "Len" Wire.int8 in
+  let data =
+    Wire.Field.make "Data" (Wire.byte_slice ~size:(Wire.Field.ref len))
+  in
   match
-    Wire.Codec.v "FuzzSignedSlice"
+    Wire.Codec.make "FuzzSignedSlice"
       (fun l d -> (l, d))
       Wire.Codec.[ len $ fst; data $ snd ]
   with
@@ -95,16 +97,18 @@ type api_access = {
 }
 
 let api_access_codec () =
-  let f_a = Wire.Field.v "A" Wire.uint8 in
-  let f_hi = Wire.Field.v "Hi" (Wire.bits ~width:3 Wire.U8) in
-  let f_lo = Wire.Field.v "Lo" (Wire.bits ~width:5 Wire.U8) in
-  let f_payload = Wire.Field.v "Payload" (Wire.byte_slice ~size:(Wire.int 3)) in
+  let f_a = Wire.Field.make "A" Wire.uint8 in
+  let f_hi = Wire.Field.make "Hi" (Wire.bits ~width:3 Wire.U8) in
+  let f_lo = Wire.Field.make "Lo" (Wire.bits ~width:5 Wire.U8) in
+  let f_payload =
+    Wire.Field.make "Payload" (Wire.byte_slice ~size:(Wire.int 3))
+  in
   let bf_a = Wire.Codec.(f_a $ fun r -> r.a) in
   let bf_hi = Wire.Codec.(f_hi $ fun r -> r.hi) in
   let bf_lo = Wire.Codec.(f_lo $ fun r -> r.lo) in
   let bf_payload = Wire.Codec.(f_payload $ fun r -> r.payload) in
   let codec =
-    Wire.Codec.v "ApiAccess"
+    Wire.Codec.make "ApiAccess"
       (fun a hi lo payload -> { a; hi; lo; payload })
       Wire.Codec.[ bf_a; bf_hi; bf_lo; bf_payload ]
   in
@@ -170,7 +174,7 @@ let set_ok what v f x =
 let check_api_setters codec bf_a bf_hi bf_lo bf_payload buf base next_a next_hi
     next_lo next_payload_s =
   let v = view codec buf base in
-  set_ok "View.set scalar" v bf_a (Wire.UInt8.v next_a);
+  set_ok "View.set scalar" v bf_a (Wire.UInt8.of_int next_a);
   set_ok "View.set bitfield hi" v bf_hi next_hi;
   set_ok "View.set bitfield lo" v bf_lo next_lo;
   set_ok "View.set slice" v bf_payload (slice_of_string next_payload_s);
@@ -198,7 +202,7 @@ let check_api_accessors a hi lo payload_s next_a next_hi next_lo next_payload_s
   let next_hi = next_hi land 0x7 and next_lo = next_lo land 0x1F in
   let codec, bf_a, bf_hi, bf_lo, bf_payload = api_access_codec () in
   let payload = slice_of_string payload_s in
-  let value = { a = Wire.UInt8.v a; hi; lo; payload } in
+  let value = { a = Wire.UInt8.of_int a; hi; lo; payload } in
   let base = 1 in
   let sz = Wire.Codec.min_size codec in
   let buf = Bytes.make (sz + 2) '\xCC' in
@@ -223,7 +227,7 @@ let u8_array_equal a b =
   Array.length a = Array.length b && Array.for_all2 Wire.UInt8.equal a b
 
 let check_custom_seq a b c d =
-  let values = Array.map Wire.UInt8.v [| a; b; c; d |] in
+  let values = Array.map Wire.UInt8.of_int [| a; b; c; d |] in
   let typ = Wire.array_seq custom_array_seq ~len:(Wire.int 4) Wire.uint8 in
   let value_codec = codec_of_typ typ in
   let encoded = Wire.Codec.to_bytes value_codec values in
@@ -233,17 +237,17 @@ let check_custom_seq a b c d =
         Alcobar.failf "array_seq custom seq mismatch"
   | Error e ->
       Alcobar.failf "array_seq custom seq decode failed: %a" Wire.Error.pp e);
-  let f_len = Wire.Field.v "Len" Wire.uint8 in
+  let f_len = Wire.Field.make "Len" Wire.uint8 in
   let f_items =
     Wire.Field.repeat_seq "Items" ~seq:custom_array_seq
       ~size:(Wire.Field.ref f_len) Wire.uint8
   in
   let codec =
-    Wire.Codec.v "ApiRepeatSeq"
+    Wire.Codec.make "ApiRepeatSeq"
       (fun _ items -> items)
       Wire.Codec.
         [
-          (f_len $ fun xs -> Wire.UInt8.v (Array.length xs));
+          (f_len $ fun xs -> Wire.UInt8.of_int (Array.length xs));
           (f_items $ fun xs -> xs);
         ]
   in
@@ -291,7 +295,7 @@ let check_struct_validator len data_s =
   | exception Invalid_argument e ->
       Alcobar.failf "validate_struct crashed: %s" e
 
-(* [Field.action] reports the action attached via [Field.v]'s [?action] (none on
+(* [Field.action] reports the action attached via [Field.make]'s [?action] (none on
    a plain field, [Some] on an annotated one), and [Action.pp] renders the
    block. *)
 let check_field_action_pp f_plain f_acting action =
@@ -328,22 +332,22 @@ let check_param_metadata () =
 let check_param_codec f_meta =
   let open Wire in
   let p_in, p_out = check_param_metadata () in
-  let f_src = Field.v "Src" uint8 in
+  let f_src = Field.make "Src" uint8 in
   let copy_action =
     Action.on_success [ Action.assign p_out (Field.ref f_src) ]
   in
-  let f_copy = Field.v "Copy" ~action:copy_action uint8 in
+  let f_copy = Field.make "Copy" ~action:copy_action uint8 in
   check_field_action_pp f_meta f_copy copy_action;
   let f_src_in =
-    Field.v "Src" uint8 ~where:(fun src ->
+    Field.make "Src" uint8 ~where:(fun src ->
         Expr.(Field.ref src <= Param.expr p_in))
   in
   let codec =
-    Wire.Codec.v "ApiParam"
+    Wire.Codec.make "ApiParam"
       (fun src copy -> (src, copy))
       Wire.Codec.[ f_src_in $ fst; f_copy $ snd ]
   in
-  let env = Wire.Codec.env codec |> Param.bind p_in (UInt8.v 9) in
+  let env = Wire.Codec.env codec |> Param.bind p_in (UInt8.of_int 9) in
   check_int "Param.get input" 9 (UInt8.to_int (Param.get env p_in));
   let env_by_name =
     Wire.Codec.env codec |> Wire.Private.Param.bind_by_name "Limit" 8
@@ -366,18 +370,20 @@ let check_param_codec f_meta =
      param-gated [Src] of [codec] above cannot satisfy its constraint here;
      print through a [Src] with no constraint. *)
   let pp_codec =
-    Wire.Codec.v "ApiPp"
+    Wire.Codec.make "ApiPp"
       (fun src copy -> (src, copy))
       Wire.Codec.[ f_src $ fst; f_copy $ snd ]
   in
-  let printed = Fmt.str "%a" (Codec.pp pp_codec) (UInt8.v 7, UInt8.v 1) in
+  let printed =
+    Fmt.str "%a" (Codec.pp pp_codec) (UInt8.of_int 7, UInt8.of_int 1)
+  in
   if not (String.contains printed 'S') then
     Alcobar.failf "Codec.pp did not include field output: %S" printed
 
 let check_metadata_helpers () =
   let open Wire in
   let f_meta =
-    Field.v "Meta" ~doc:"metadata"
+    Field.make "Meta" ~doc:"metadata"
       ~where:(fun _ -> Expr.(bool true && not (bool false)))
       uint8
   in
@@ -540,16 +546,16 @@ let check_everparse_helpers () =
    both. *)
 let merged_write_once ~outdir =
   let shared =
-    Wire.Codec.v "FuzzShared" ~doc:"The shared sub-codec." Fun.id
-      Wire.Codec.[ Wire.Field.v "v" Wire.uint8 $ Fun.id ]
+    Wire.Codec.make "FuzzShared" ~doc:"The shared sub-codec." Fun.id
+      Wire.Codec.[ Wire.Field.make "v" Wire.uint8 $ Fun.id ]
   in
   let parent =
-    Wire.Codec.v "FuzzParent"
+    Wire.Codec.make "FuzzParent"
       (fun k s -> (k, s))
       Wire.Codec.
         [
-          Wire.Field.v "k" Wire.uint8 $ fst;
-          Wire.Field.v "s" (Wire.codec shared) $ snd;
+          Wire.Field.make "k" Wire.uint8 $ fst;
+          Wire.Field.make "s" (Wire.codec shared) $ snd;
         ]
   in
   let project c = Wire.Everparse.project ~mode:`Standalone c in

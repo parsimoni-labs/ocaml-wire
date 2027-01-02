@@ -30,7 +30,7 @@ let field_proj (f : _ field) = f.get
 
 type validator = Codec_struct.t
 
-let validator_of_struct = Codec_struct.v
+let validator_of_struct = Codec_struct.make
 
 let validate_struct v buf off =
   match Codec_struct.validate v buf off with
@@ -70,8 +70,8 @@ let check_own codec scope ~user name =
   match List.assoc_opt name scope with
   | Some (Some sub) ->
       Fmt.invalid_arg
-        "Codec.v %S: %s refers to %S, a field of the sub-codec in field %S; 3D \
-         does not see a sub-codec's fields from the struct that embeds it"
+        "Codec.make %S: %s refers to %S, a field of the sub-codec in field %S; \
+         3D does not see a sub-codec's fields from the struct that embeds it"
         codec user name sub
   | Some None | None -> ()
 
@@ -108,7 +108,7 @@ let check_field_refs : type f r. string -> (f, r) fields -> unit =
   in
   go [] flds
 
-let v : type f r. string -> ?doc:string -> f -> (f, r) fields -> r t =
+let make : type f r. string -> ?doc:string -> f -> (f, r) fields -> r t =
  fun name ?doc constructor flds ->
   let rec struct_fields : type g. (g, r) fields -> Types.field list = function
     | [] -> []
@@ -891,7 +891,8 @@ let rec fields_of_defs : type f r. (f, r, r) Defs.t -> (f, r) fields = function
   | Defs.[] -> []
   | Defs.(Def (f, _) :: rest) -> f :: fields_of_defs rest
   | Defs.(Path _ :: _) ->
-      invalid_arg "Codec.v: a path names a field of a layer, not of the record"
+      invalid_arg
+        "Codec.make: a path names a field of a layer, not of the record"
 
 (* {1 Checked views} *)
 

@@ -717,14 +717,14 @@ let to_int typ v = int_view ~fail:int_failed typ v
 let rec of_int : type a. a typ -> int -> a =
  fun typ n ->
   match typ with
-  | Uint8 -> UInt8.v n
-  | Uint16 _ -> UInt16.v n
-  | Uint_var _ -> UInt63.v n
-  | Uint32 _ -> UInt32.v n
-  | Uint64 _ -> UInt64.v n
-  | Int8 -> SInt8.v n
-  | Int16 _ -> SInt16.v n
-  | Int32 _ -> SInt32.v n
+  | Uint8 -> UInt8.of_int n
+  | Uint16 _ -> UInt16.of_int n
+  | Uint_var _ -> UInt63.of_int n
+  | Uint32 _ -> UInt32.of_int n
+  | Uint64 _ -> UInt64.of_int n
+  | Int8 -> SInt8.of_int n
+  | Int16 _ -> SInt16.of_int n
+  | Int32 _ -> SInt32.of_int n
   | Int64 _ -> Int64.of_int n
   | Float32 _ -> not_an_integer ()
   | Float64 _ -> not_an_integer ()
@@ -783,7 +783,7 @@ let reject_decoration ~combinator t =
     Fmt.invalid_arg
       "Wire.%s: [optional]/[optional_or]/[repeat]/[union] are field \
        decorations and cannot appear nested inside [%s] -- attach them as the \
-       field type directly via [Field.v]."
+       field type directly via [Field.make]."
       combinator combinator
 
 let map_ids = Atomic.make 0

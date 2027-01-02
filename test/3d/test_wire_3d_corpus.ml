@@ -6,11 +6,11 @@
 let corpus_magic_codec =
   let open Wire in
   let magic =
-    Field.v "magic" uint32be ~where:(fun self ->
+    Field.make "magic" uint32be ~where:(fun self ->
         Expr.(Field.ref self = int 0x53504F53))
   in
-  let ver = Field.v "ver" uint8 in
-  Codec.v "Super"
+  let ver = Field.make "ver" uint8 in
+  Codec.make "Super"
     (fun m v -> (m, v))
     [ Codec.( $ ) magic fst; Codec.( $ ) ver snd ]
 
@@ -63,7 +63,7 @@ let corpus_casetype_codec =
           ~project:(function `Branch v -> Some v | _ -> None);
       ]
   in
-  Codec.v "Page" Fun.id [ Codec.( $ ) (Field.v "body" body) Fun.id ]
+  Codec.make "Page" Fun.id [ Codec.( $ ) (Field.make "body" body) Fun.id ]
 
 let test_corpus_seeds_a_casetype_tag () =
   let accepted, rejected =
@@ -81,18 +81,18 @@ let test_corpus_seeds_a_casetype_tag () =
    between the tag and the body. *)
 let corpus_union_codec =
   let open Wire in
-  let f_ether = Field.v "ether" uint16be in
-  Codec.v "Frame"
+  let f_ether = Field.make "ether" uint16be in
+  Codec.make "Frame"
     (fun ether id body -> (ether, id, body))
     Codec.
       [
         (f_ether $ fun (e, _, _) -> e);
-        (Field.v "id" uint32be $ fun (_, i, _) -> i);
+        (Field.make "id" uint32be $ fun (_, i, _) -> i);
         ( Field.union "body" ~on:f_ether ~casetype:"FrameBody"
             [
-              case ~index:(UInt16.v 0x0800) uint8 ~inject:Either.left
+              case ~index:(UInt16.of_int 0x0800) uint8 ~inject:Either.left
                 ~project:Either.find_left;
-              case ~index:(UInt16.v 0x86dd) uint16be ~inject:Either.right
+              case ~index:(UInt16.of_int 0x86dd) uint16be ~inject:Either.right
                 ~project:Either.find_right;
             ]
         $ fun (_, _, b) -> b );
@@ -114,13 +114,13 @@ let test_corpus_seeds_a_union_tag () =
    seeder damps the length instead of giving up on the codec. *)
 let corpus_length_codec =
   let open Wire in
-  let len = Field.v "len" uint32be in
-  Codec.v "Load"
+  let len = Field.make "len" uint32be in
+  Codec.make "Load"
     (fun l d -> (l, d))
     [
       Codec.( $ ) len (fun (l, _) -> l);
       Codec.( $ )
-        (Field.v "data" (byte_array ~size:(Field.ref len)))
+        (Field.make "data" (byte_array ~size:(Field.ref len)))
         (fun (_, d) -> d);
     ]
 
@@ -139,13 +139,13 @@ let test_corpus_damps_a_runaway_length () =
    seeder shrinks the lengths and still reaches records with a payload. *)
 let corpus_short_length_codec =
   let open Wire in
-  let len = Field.v "len" uint16be in
-  Codec.v "Short"
+  let len = Field.make "len" uint16be in
+  Codec.make "Short"
     (fun l d -> (l, d))
     [
       Codec.( $ ) len (fun (l, _) -> l);
       Codec.( $ )
-        (Field.v "data" (byte_array ~size:(Field.ref len)))
+        (Field.make "data" (byte_array ~size:(Field.ref len)))
         (fun (_, d) -> d);
     ]
 
@@ -175,11 +175,11 @@ let test_corpus_lines_stay_small () =
 let corpus_param_span_codec =
   let open Wire in
   let size = Param.input "size" uint8 in
-  Codec.v "ParamSpan"
+  Codec.make "ParamSpan"
     (fun k d -> (k, d))
     [
-      Codec.( $ ) (Field.v "kind" uint8) fst;
-      Codec.( $ ) (Field.v "data" (byte_array ~size:(Param.expr size))) snd;
+      Codec.( $ ) (Field.make "kind" uint8) fst;
+      Codec.( $ ) (Field.make "data" (byte_array ~size:(Param.expr size))) snd;
     ]
 
 (* One [name params hex verdict] corpus line, split into the parts a reader
@@ -241,9 +241,9 @@ let test_corpus_verdict_resolves_params () =
 let corpus_unseedable_codec =
   let open Wire in
   let tag =
-    Field.v "tag" uint32be ~where:(fun tag -> Expr.(Field.ref tag < int 0))
+    Field.make "tag" uint32be ~where:(fun tag -> Expr.(Field.ref tag < int 0))
   in
-  Codec.v "Opaque" Fun.id [ Codec.( $ ) tag Fun.id ]
+  Codec.make "Opaque" Fun.id [ Codec.( $ ) tag Fun.id ]
 
 let test_corpus_refuses_when_vacuous () =
   match corpus_verdicts ~count:64 [ Wire_3d.pack corpus_unseedable_codec ] with

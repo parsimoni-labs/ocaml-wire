@@ -5,9 +5,9 @@
 type t
 (** A compiled struct validator. *)
 
-val v : Types.struct_ -> t
-(** [v s] compiles [s] into a reusable validator. Constraints, [where] clauses
-    and per-field actions run over a per-decode int array. *)
+val make : Types.struct_ -> t
+(** [make s] compiles [s] into a reusable validator. Constraints, [where]
+    clauses and per-field actions run over a per-decode int array. *)
 
 val validate : t -> bytes -> int -> unit
 (** [validate t buf off] checks the struct at [off]. Raises {!Types.Parse_error}

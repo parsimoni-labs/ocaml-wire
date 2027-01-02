@@ -66,12 +66,12 @@ let flow =
 let all =
   Wire_ocaml.
     [
-      v ~name:"g_selected" ~folds:[ checksum ] Packet_stack.codec;
-      v ~name:"g_flow" ~folds:[ flow ] Packet_stack.capture;
-      v ~name:"g_capture" Packet_stack.capture;
-      v ~name:"g_eth" Headers.eth;
-      v ~name:"g_ipv4" Headers.ipv4;
-      v ~name:"g_ipv6" Headers.ipv6;
-      v ~name:"g_tcp" Headers.tcp;
-      v ~name:"g_udp" Headers.udp;
+      make ~name:"g_selected" ~folds:[ checksum ] Packet_stack.codec;
+      make ~name:"g_flow" ~folds:[ flow ] Packet_stack.capture;
+      make ~name:"g_capture" Packet_stack.capture;
+      make ~name:"g_eth" Headers.eth;
+      make ~name:"g_ipv4" Headers.ipv4;
+      make ~name:"g_ipv6" Headers.ipv6;
+      make ~name:"g_tcp" Headers.tcp;
+      make ~name:"g_udp" Headers.udp;
     ]

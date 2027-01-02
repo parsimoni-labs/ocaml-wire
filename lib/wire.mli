@@ -3,8 +3,8 @@
     [wire] works in four steps.
 
     + {e Describe.} A {!Codec} is the layout of one record: its fields, the
-      width of each on the wire and the constraints they satisfy ({!Field.v}'s
-      [~where]), bound to an OCaml record type.
+      width of each on the wire and the constraints they satisfy
+      ({!Field.make}'s [~where]), bound to an OCaml record type.
     + {e Check.} {!View.val-check} checks the bytes of a record once and answers
       an {!Error.t} or a view.
     + {e Use.} A view reads ({!View.get}) and writes ({!View.set}) single fields
@@ -105,19 +105,19 @@ module Param : sig
       let out_len = Param.output "out_len" uint16be
 
       let f_length =
-        Field.v "Length"
+        Field.make "Length"
           ~where:(fun len -> Expr.(Field.ref len <= Param.expr max_len))
           uint16be
 
       let f_data =
-        Field.v "Data"
+        Field.make "Data"
           ~action:
             (Action.on_success [ Action.assign out_len (Field.ref f_length) ])
           (byte_slice ~size:(Field.ref f_length))
 
       let codec =
         let open Codec in
-        v "Bounded"
+        make "Bounded"
           (fun len data -> { len; data })
           [ (f_length $ fun r -> r.len); (f_data $ fun r -> r.data) ]
       ]}
@@ -311,9 +311,9 @@ module Expr : sig
   val previous : first:int expr -> int expr -> int expr
   (** [previous ~first e] is [e] over the record before the current one, and
       [first] for the first record: the lag of a {!Wire.Reduce} expression.
-      [first] reads no field. Only a reduction reads it: {!Codec.v},
-      [Field.v ~where] and the actions refuse it, since no backend projects it.
-  *)
+      [first] reads no field. Only a reduction reads it: {!Codec.make},
+      [Field.make ~where] and the actions refuse it, since no backend projects
+      it. *)
 
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value
@@ -338,7 +338,7 @@ end
     A reduction computes a value from each record's fields, as an expression,
     and combines those values across the records in one pass. It is the
     many-records counterpart of a constraint: its expressions are the
-    expressions of {!Field.v}'s [~where], plus {!Expr.previous}, the same
+    expressions of {!Field.make}'s [~where], plus {!Expr.previous}, the same
     expression over the record before. Where a {!View.fold} hands each record to
     an OCaml function, a reduction is data, which a generator compiles: the
     module [Wire_ocaml] writes evaluates it with no closure, and on OxCaml in
@@ -405,16 +405,16 @@ end
 
     A field is a named, typed piece of a wire layout.
 
-    Define each field once with {!Field.v}, then reuse it everywhere: bind it
+    Define each field once with {!Field.make}, then reuse it everywhere: bind it
     into a {!Codec} with [Codec.( $ )], reference it from dependent expressions
     with {!Field.ref}, or project it to EverParse 3D with the codec.
 
     {[
     open Wire
 
-    let f_version = Field.v "Version" (bits ~width:4 U8)
-    let f_length = Field.v "Length" uint16be
-    let f_data = Field.v "Data" (byte_slice ~size:(Field.ref f_length))
+    let f_version = Field.make "Version" (bits ~width:4 U8)
+    let f_length = Field.make "Length" uint16be
+    let f_data = Field.make "Data" (byte_slice ~size:(Field.ref f_length))
     ]}
 
     Fields carry no buffer position: that comes from the {!Codec} they are bound
@@ -427,16 +427,16 @@ module Field : sig
   type 'a anon
   (** The type for anonymous (padding) fields, which no expression reads. *)
 
-  val v :
+  val make :
     string ->
     ?where:('a t -> bool expr) ->
     ?action:Action.t ->
     ?doc:string ->
     'a typ ->
     'a t
-  (** [v name typ] is the field [name] of type [typ]. [doc] is a free-text note,
-      such as an RFC section, that {!Everparse.project} renders as a [/* ... */]
-      comment on the field.
+  (** [make name typ] is the field [name] of type [typ]. [doc] is a free-text
+      note, such as an RFC section, that {!Everparse.project} renders as a
+      [/* ... */] comment on the field.
 
       [where self] is the constraint the field satisfies, the one way to state a
       constraint. [self] is the field being defined, so the predicate reads its
@@ -444,11 +444,11 @@ module Field : sig
       read the fields before it in the record and the codec's parameters:
       {[
       let ihl =
-        Field.v "ihl" (bits ~width:4 U8) ~where:(fun ihl ->
+        Field.make "ihl" (bits ~width:4 U8) ~where:(fun ihl ->
             Expr.(Field.ref ihl >= int 5))
 
       let total_length =
-        Field.v "total_length" uint16be ~where:(fun len ->
+        Field.make "total_length" uint16be ~where:(fun len ->
             Expr.(Field.ref len >= Field.ref ihl lsl int 2))
       ]}
       The constraint travels with the field into every codec it is bound in. It
@@ -459,7 +459,7 @@ module Field : sig
       places it. A failed constraint is {!Error.constructor-Constraint_failed}
       at the field, carrying its value.
 
-      {!Codec.v} raises [Invalid_argument] for a [where] that reads a field
+      {!Codec.make} raises [Invalid_argument] for a [where] that reads a field
       after this one, and for one on a byte span, an array, a sub-codec or a
       casetype, which EverParse does not refine: put the predicate on a scalar
       field it reads instead.
@@ -482,10 +482,10 @@ module Field : sig
       {[
       type ext = { len : UInt8.t; items : UInt8.t list }
 
-      let f_ext_len = Field.v "ExtLen" uint8
+      let f_ext_len = Field.make "ExtLen" uint8
 
       let ext_codec =
-        Codec.v "Ext"
+        Codec.make "Ext"
           (fun len items -> { len; items })
           Codec.
             [
@@ -494,7 +494,7 @@ module Field : sig
               $ fun e -> e.items );
             ]
 
-      let f_gate = Field.v "Gate" uint8
+      let f_gate = Field.make "Gate" uint8
 
       let f_ext =
         Field.optional "Ext"
@@ -593,13 +593,13 @@ module Field : sig
   (** [pp ppf f] prints the name of [f] on [ppf]. *)
 
   val where : 'a t -> bool expr option
-  (** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
+  (** [where f] is the constraint {!make}'s [where] gives [f], if any. *)
 
   val action : 'a t -> Action.t option
-  (** [action f] is the action {!v}'s [?action] attached to [f], if any. *)
+  (** [action f] is the action {!make}'s [?action] attached to [f], if any. *)
 
   val doc : 'a t -> string option
-  (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
+  (** [doc f] is the note {!make}'s [?doc] attached to [f], if any. *)
 end
 
 (** {1:carriers Carriers}
@@ -639,7 +639,7 @@ module SInt32 = SInt32
 
 module SInt8 = SInt8
 (** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
-    reads as the [int] it is and only {!SInt8.v} builds one. *)
+    reads as the [int] it is and only {!SInt8.of_int} builds one. *)
 
 module SInt16 = SInt16
 (** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
@@ -663,7 +663,7 @@ module Float32 = Float32
     A wire type describes how a value lies in the bytes. The primitives are
     integers, floats and byte spans; {!bits}, {!array}, {!enum}, {!casetype} and
     the other combinators build larger types from them. A constraint is not part
-    of a type: it is the [where] of the {!Field.v} that holds it.
+    of a type: it is the [where] of the {!Field.make} that holds it.
 
     A fixed-width integer accepts exactly the range its decoder produces, [0] to
     [2{^n} - 1] unsigned and [-2{^n-1}] to [2{^n-1} - 1] signed, and its carrier
@@ -855,10 +855,10 @@ val byte_array : size:int expr -> string typ
     bytes. {!zeroterm_at_most} holds a shorter value in a fixed-size region.
 
     When [size] contains the simple product of a field and a literal, and that
-    field has a simple [field <= bound] constraint, {!Codec.v} rejects the codec
-    if [bound * literal] can reach [2^32]. EverParse represents byte sizes as
-    [u32] and cannot verify such a schema; tighten the field bound. More complex
-    bounds are left to EverParse.
+    field has a simple [field <= bound] constraint, {!Codec.make} rejects the
+    codec if [bound * literal] can reach [2^32]. EverParse represents byte sizes
+    as [u32] and cannot verify such a schema; tighten the field bound. More
+    complex bounds are left to EverParse.
 
     A [size] of [f - k], with [f] an unsigned field of at most 32 bits and [k] a
     nonnegative constant, needs no constraint on [f]: decoding rejects [f < k],
@@ -979,9 +979,9 @@ val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
 
     A case body may be sized by the fields declared before the casetype and by
     the codec's parameters, which its 3D casetype takes after the tag. Such a
-    casetype is a field of the record: {!Codec.v} raises [Invalid_argument] for
-    one under an optional, in an array or a repeat, or inside another case body.
-*)
+    casetype is a field of the record: {!Codec.make} raises [Invalid_argument]
+    for one under an optional, in an array or a repeat, or inside another case
+    body. *)
 
 val fixed_size : 'a typ -> int option
 (** [fixed_size t] is [Some n] if every value of [t] takes [n] bytes, and [None]
@@ -989,7 +989,7 @@ val fixed_size : 'a typ -> int option
 
 (** {1:codecs Codecs}
 
-    A codec is the layout of one record: {!Codec.v} binds {!module-Field}
+    A codec is the layout of one record: {!Codec.make} binds {!module-Field}
     definitions, each with its width on the wire and its constraint, to the
     fields of an OCaml record. Everything that reads and writes the bytes
     derives from it: the checks and views of {!View}, the copies {!Codec.decode}
@@ -1011,12 +1011,12 @@ module Codec : sig
   type ('a, 'r) field
   (** The type for fields of type ['a] bound to records ['r]: a {!Field.t} and
       how to read its value from a record. A field is bound once, with {!( $ )},
-      and the bound field is what every use of it takes: {!v}, which lays it
+      and the bound field is what every use of it takes: {!make}, which lays it
       out, {!View.get} and {!View.set}, which read and write it in a view, and
       {!View.fold}. One field can be bound into several codecs. *)
 
   (** The type for fields given in order to a function ending in ['k]: the
-      constructor of {!v}, where ['k] is the record ['r], or the visitor of
+      constructor of {!make}, where ['k] is the record ['r], or the visitor of
       {!View.fold}, where ['k] is its accumulator. *)
   type ('f, 'k, 'r) fields =
     | [] : ('k, 'k, 'r) fields
@@ -1026,13 +1026,14 @@ module Codec : sig
   (** [f $ proj] is the field [f] bound to the records ['r], from which [proj]
       reads its value. *)
 
-  val v : string -> ?doc:string -> 'f -> ('f, 'r, 'r) fields -> 'r t
-  (** [v name ~doc make fields] is the codec [name] of the records [make] builds
-      from the values of [fields], given in their order. [doc] is a free-text
-      note, such as an RFC citation, that {!Everparse.project} renders as a
-      [/*++ ... --*/] comment on the codec's 3D typedef.
+  val make : string -> ?doc:string -> 'f -> ('f, 'r, 'r) fields -> 'r t
+  (** [make name ~doc constructor fields] is the codec [name] of the records
+      [constructor] builds from the values of [fields], given in their order.
+      [doc] is a free-text note, such as an RFC citation, that
+      {!Everparse.project} renders as a [/*++ ... --*/] comment on the codec's
+      3D typedef.
 
-      The constraints of the codec are those of its fields ({!Field.v}'s
+      The constraints of the codec are those of its fields ({!Field.make}'s
       [where]); a codec states none of its own.
 
       Raises [Invalid_argument], naming the shape and the reason, on a shape no
@@ -1069,8 +1070,8 @@ module Codec : sig
 
   val ( / ) : ('s, 'r) layer -> ('a, 's) field -> ('a option, 'r) field
   (** [l / f] is the field [f] of the record [l] holds, as a field of ['r]: it
-      is [None] where [l] is absent. {!View.get} and {!View.fold} read it; {!v}
-      and {!View.set} refuse it. *)
+      is [None] where [l] is absent. {!View.get} and {!View.fold} read it;
+      {!make} and {!View.set} refuse it. *)
 
   val ( // ) : ('s, 'r) layer -> ('t, 's) layer -> ('t, 'r) layer
   (** [l // l'] is the layer [l'] of the record [l] holds, absent where [l] or
@@ -1087,7 +1088,7 @@ module Codec : sig
       bytes, its checks, its fields and its views are unchanged. *)
 
   val doc : 'r t -> string option
-  (** [doc c] is the note {!v}'s [doc] attaches to [c], if any. *)
+  (** [doc c] is the note {!make}'s [doc] attaches to [c], if any. *)
 
   val env : 'r t -> Param.env
   (** [env c] is a fresh parameter environment for [c]. *)
@@ -1292,7 +1293,7 @@ module View : sig
   (** {1:folds Folds} *)
 
   (* The visitor takes the fields positionally, in the order of the list,
-     as the constructor of [Codec.v] takes them: the list is a value, and
+     as the constructor of [Codec.make] takes them: the list is a value, and
      cannot carry labels. The generated fold labels them. *)
 
   val fold :
@@ -1448,7 +1449,7 @@ end
 (** {1:asn1 ASN.1 DER}
 
     ASN.1 types describe DER encodings (X.690) in the same description as binary
-    codecs: a SEQUENCE binds {!Field.t} components as {!Codec.v} does,
+    codecs: a SEQUENCE binds {!Field.t} components as {!Codec.make} does,
     {!Asn1.codec} makes any ASN.1 type a {!Codec.t}, a DER value nests in a
     binary codec through {!val-codec} and a binary codec nests in DER through
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
@@ -1793,7 +1794,7 @@ end
 
     CBOR types describe deterministic CBOR encodings (RFC 8949 section 4.2.1) as
     CDDL rules (RFC 8610) do, in the same description as binary and DER codecs:
-    a map or array record binds {!Field.t} members as {!Codec.v} does,
+    a map or array record binds {!Field.t} members as {!Codec.make} does,
     {!Cbor.codec} makes any CBOR type a {!Codec.t}, a CBOR value nests in a
     binary or DER codec through {!val-codec} under {!nested}, and a binary codec
     nests in CBOR through {!Cbor.containing}. A CBOR codec projects to evercddl.
@@ -2062,8 +2063,8 @@ module Private : sig
       | Fold : { init : int; id : int; step : int Types.expr } -> int t
       | Pair : 'a t * 'b t -> ('a * 'b) t
 
-    val v : 'a Reduce.t -> 'a t
-    (** [v r] is [r] as data. *)
+    val of_reduce : 'a Reduce.t -> 'a t
+    (** [of_reduce r] is [r] as data. *)
 
     val pp : Format.formatter -> 'a t -> unit
     (** [pp ppf r] prints [r], each combiner over its expression. *)

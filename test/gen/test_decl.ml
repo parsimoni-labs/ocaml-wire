@@ -1,38 +1,41 @@
 open Wire
 
-let a = Field.v "a" uint8
+let a = Field.make "a" uint8
 let a_f = Codec.(a $ fst)
 
 let ab =
-  Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; Field.v "b" uint8 $ snd ]
+  Codec.make "Pair"
+    (fun a b -> (a, b))
+    Codec.[ a_f; Field.make "b" uint8 $ snd ]
 
 let pair n1 n2 =
-  Codec.v "Pair"
+  Codec.make "Pair"
     (fun a b -> (a, b))
-    Codec.[ Field.v n1 uint8 $ fst; Field.v n2 uint8 $ snd ]
+    Codec.[ Field.make n1 uint8 $ fst; Field.make n2 uint8 $ snd ]
 
 let input name typ =
   let p = Param.input name typ in
-  Codec.v "In" Fun.id
+  Codec.make "In" Fun.id
     Codec.
       [
-        Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr p))
+        Field.make "x" uint8 ~where:(fun x ->
+            Expr.(Field.ref x <= Param.expr p))
         $ Fun.id;
       ]
 
 let with_bytes =
-  Codec.v "Raw"
+  Codec.make "Raw"
     (fun a r -> (a, r))
-    Codec.[ a $ fst; Field.v "raw" (byte_array ~size:(int 2)) $ snd ]
+    Codec.[ a $ fst; Field.make "raw" (byte_array ~size:(int 2)) $ snd ]
 
-(* A module [Wire_gen.v] declares, named [what]. *)
+(* A module [Wire_gen.make] declares, named [what]. *)
 let accepted what f =
   match f () with
   | m -> Alcotest.(check string) what what (Wire_gen.name m)
   | exception Invalid_argument m -> Alcotest.failf "%s: refused: %s" what m
 
-(* A module [Wire_gen.v] refuses, naming the codec [codec] and [why], as
-   [Wire_ocaml.v] does. *)
+(* A module [Wire_gen.make] refuses, naming the codec [codec] and [why], as
+   [Wire_ocaml.make] does. *)
 let refused what f ~codec why =
   match f () with
   | (_ : Wire_gen.t) -> Alcotest.failf "%s: declared" what
@@ -43,25 +46,25 @@ let refused what f ~codec why =
         m
 
 (* Modules test/ocaml/gen.ml declares, with a fold, a reduction, a casetype
-   and maps. [~simd] depends on the target: [Wire_ocaml.v] refuses it but on
-   OxCaml, [Wire_gen.v] takes it. *)
+   and maps. [~simd] depends on the target: [Wire_ocaml.make] refuses it but on
+   OxCaml, [Wire_gen.make] takes it. *)
 let test_accepted () =
   accepted "ipv4" (fun () ->
-      Wire_gen.(v ~folds:[ fold Codec.[ Schemas.ipv4_proto ] ] Schemas.ipv4));
+      Wire_gen.(make ~folds:[ fold Codec.[ Schemas.ipv4_proto ] ] Schemas.ipv4));
   accepted "g_checked" (fun () ->
       Wire_gen.(
-        v ~name:"g_checked"
+        make ~name:"g_checked"
           ~folds:[ fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
           ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
           Schemas.checked));
   accepted "s_cases" (fun () ->
       Wire_gen.(
-        v ~name:"s_cases"
+        make ~name:"s_cases"
           ~folds:[ fold_paths [ "kind"; "body.case_1"; "last" ] ]
           Schemas.cases));
   accepted "g_mapped" (fun () ->
       Wire_gen.(
-        v ~name:"g_mapped"
+        make ~name:"g_mapped"
           ~maps:
             [
               map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
@@ -73,26 +76,27 @@ let test_accepted () =
           Schemas.mapped));
   accepted "mapped" (fun () ->
       Wire_gen.(
-        v
+        make
           ~maps:[ map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int ]
           ~folds:[ fold_paths [ "len" ] ]
           Schemas.mapped));
-  accepted "variable" (fun () -> Wire_gen.(v ~maps:[] Schemas.variable));
+  accepted "variable" (fun () -> Wire_gen.(make ~maps:[] Schemas.variable));
   (* Two names one case fold spells alike: the later field is [x_2]. *)
-  accepted "pair" (fun () -> Wire_gen.v (pair "X" "x"));
+  accepted "pair" (fun () -> Wire_gen.make (pair "X" "x"));
   accepted "pair" (fun () ->
-      Wire_gen.(v ~folds:[ fold_paths [ "a_b"; "a_b_2" ] ] (pair "a_b" "a_B")));
+      Wire_gen.(
+        make ~folds:[ fold_paths [ "a_b"; "a_b_2" ] ] (pair "a_b" "a_B")));
   accepted "lanes" (fun () ->
       Wire_gen.(
-        v ~name:"lanes" ~simd:true
+        make ~name:"lanes" ~simd:true
           ~reduces:[ reduce ~name:"stats" Schemas.lanes_stats ]
           Schemas.lanes))
 
-(* What test/ocaml refuses through [Wire_ocaml.v], refused with the same
+(* What test/ocaml refuses through [Wire_ocaml.make], refused with the same
    reason. *)
 let test_refused () =
-  let paths c paths () = Wire_gen.(v ~folds:[ fold_paths paths ] c) in
-  let named folds () = Wire_gen.v ~folds ab in
+  let paths c paths () = Wire_gen.(make ~folds:[ fold_paths paths ] c) in
+  let named folds () = Wire_gen.make ~folds ab in
   let f = Codec.[ a_f ] in
   refused "an unknown field"
     (paths (pair "a" "b") [ "c" ])
@@ -115,10 +119,10 @@ let test_refused () =
     ~codec:"Cases"
     {|the fold path "body.case_9" names no case "case_9" with a scalar body|};
   refused "a field of another codec"
-    (fun () -> Wire_gen.(v ~folds:[ fold f ] (pair "a" "b")))
+    (fun () -> Wire_gen.(make ~folds:[ fold f ] (pair "a" "b")))
     ~codec:"Pair" {|View.get: field "a" does not belong to codec "Pair"|};
   refused "two fields of one label"
-    (fun () -> Wire_gen.(v ~folds:[ fold Codec.[ a_f; a_f ] ] ab))
+    (fun () -> Wire_gen.(make ~folds:[ fold Codec.[ a_f; a_f ] ] ab))
     ~codec:"Pair" {|the fold paths "a" and "a" define the same label ~a|};
   refused "two folds of one name"
     Wire_gen.(named [ fold f; fold f ])
@@ -142,18 +146,18 @@ let test_refused () =
     Wire_gen.(named [ fold f; fold ~name:"iter" f ])
     ~codec:"Pair" {|the folds "fold" and "iter" both define iter|};
   refused "a parameter of 64 bits"
-    (fun () -> Wire_gen.v (input "lim" uint64be))
+    (fun () -> Wire_gen.make (input "lim" uint64be))
     ~codec:"In" "the parameter lim, which is not an integer of at most 32 bits";
   refused "a fold of a codec with inputs"
     (paths (input "lim" uint8) [ "x" ])
     ~codec:"In" "a fold of a record with input parameters";
   refused "a reduction of a codec with inputs"
     (fun () ->
-      Wire_gen.(v ~reduces:[ reduce Schemas.checked_stats ] Schemas.params))
+      Wire_gen.(make ~reduces:[ reduce Schemas.checked_stats ] Schemas.params))
     ~codec:"Params" "a reduction of a record with input parameters";
   refused "a reduction Wire.Reduce refuses"
     (fun () ->
-      Wire_gen.(v ~reduces:[ reduce Schemas.checked_stats ] Schemas.ipv4))
+      Wire_gen.(make ~reduces:[ reduce Schemas.checked_stats ] Schemas.ipv4))
     ~codec:"IPv4"
     {|the reduction reduce: Wire.Reduce: "IHL" is not an integer field of at most 32 bits at the top of the codec|}
 

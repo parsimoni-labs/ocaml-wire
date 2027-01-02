@@ -287,7 +287,9 @@ let rec boxable : type a. a Types.typ -> bool = function
 let boxed : type a. walk -> path:string -> a Types.typ -> a Types.typ =
  fun w ~path t ->
   let idx = new_slot w path (Types.Pack_typ t) ~bytes:false in
-  let c = Codec.v ("Some_" ^ path) Fun.id Codec.[ Field.v "v" t $ Fun.id ] in
+  let c =
+    Codec.make ("Some_" ^ path) Fun.id Codec.[ Field.make "v" t $ Fun.id ]
+  in
   let s = Codec.to_struct c in
   let calls = setter_call w.schema t "v" idx ~pos:(pos_var s) in
   let codec_struct =
@@ -855,7 +857,7 @@ module Raw = struct
 
   let field name ?constraint_ ?action typ =
     let where = Option.map (fun c _ -> c) constraint_ in
-    Field.Named (Field.v name ?where ?action typ)
+    Field.Named (Field.make name ?where ?action typ)
 
   let anon_field typ = Field.Anon (Field.anon typ)
 

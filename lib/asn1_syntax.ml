@@ -1,7 +1,7 @@
 (* An ASN.1 type is a GADT of its own, [t]: tagging, OPTIONAL and CHOICE need
    the tags of their argument, which a binary [Types.typ] does not carry. A
    SEQUENCE component is still a [Field.t], so that [Codec.( $ )] binds it to a
-   record as [Codec.v] does: its [Types.typ] is the one node [Types.Der], which
+   record as [Codec.make] does: its [Types.typ] is the one node [Types.Der], which
    holds the component's [decorated] here and which no binary path reads. *)
 
 type cls = [ `Universal | `Application | `Private ]
@@ -850,7 +850,9 @@ let oid_value o =
 
 (* Components. *)
 
-let component name decorated = Field.v name (Types.Der (Component_of decorated))
+let component name decorated =
+  Field.make name (Types.Der (Component_of decorated))
+
 let required name t = component name (Required t)
 let optional name t = component name (Optional t)
 

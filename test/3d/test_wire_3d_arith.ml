@@ -1,4 +1,4 @@
-(* Tests for the arithmetic of a projection: what [Codec.v] accepts, 3d.exe
+(* Tests for the arithmetic of a projection: what [Codec.make] accepts, 3d.exe
    verifies, and the generated C computes as the codec does. *)
 
 open Wire
@@ -13,15 +13,15 @@ let assign_codec =
   let size_p = Param.output "size" uint32be in
   let wide = Param.output "wide" uint16be in
   let x =
-    Field.v "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
+    Field.make "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
   in
-  let y = Field.v "y" uint8 in
-  Codec.v "AssignNarrow"
+  let y = Field.make "y" uint8 in
+  Codec.make "AssignNarrow"
     (fun x y -> (x, y))
     Codec.
       [
         x $ fst;
-        Field.v "y" uint8
+        Field.make "y" uint8
           ~action:
             (Action.on_success
                [
@@ -87,11 +87,11 @@ let out64 = Param.output "out64" uint64be
 let outs64 = Param.output "outs64" int64be
 
 let out64_codec =
-  let x = Field.v "x" uint64be in
-  Codec.v "Out64" Fun.id
+  let x = Field.make "x" uint64be in
+  Codec.make "Out64" Fun.id
     Codec.
       [
-        Field.v "x" uint64be
+        Field.make "x" uint64be
           ~action:
             (Action.on_success
                [
@@ -133,14 +133,14 @@ let test_wide_outputs () =
 let this8 = Param.output "this8" uint8
 
 let sizeof_codec =
-  Codec.v "SizeofThis"
+  Codec.make "SizeofThis"
     (fun a d -> (a, d))
     Codec.
       [
-        Field.v "a" uint16be
+        Field.make "a" uint16be
           ~action:(Action.on_success [ Action.assign this8 sizeof_this ])
         $ fst;
-        Field.v "d"
+        Field.make "d"
           (byte_array_where ~size:(int 2)
              ~per_byte:Expr.(fun b -> b <= sizeof_this))
         $ snd;
@@ -174,13 +174,13 @@ let bit_act = Param.output "bit_act" uint8
 let bit_ok = Param.output "bit_ok" uint8
 
 let bits_act_codec =
-  let a = Field.v "a" (bits ~width:4 U8) in
-  let b = Field.v "b" (bits ~width:4 U8) in
-  Codec.v "BitsAct"
+  let a = Field.make "a" (bits ~width:4 U8) in
+  let b = Field.make "b" (bits ~width:4 U8) in
+  Codec.make "BitsAct"
     (fun a b -> (a, b))
     Codec.
       [
-        Field.v "a" (bits ~width:4 U8)
+        Field.make "a" (bits ~width:4 U8)
           ~action:
             (Action.on_act
                [
@@ -189,7 +189,7 @@ let bits_act_codec =
                    [ Action.assign bit_act (Field.ref a) ];
                ])
         $ fst;
-        Field.v "b" (bits ~width:4 U8)
+        Field.make "b" (bits ~width:4 U8)
           ~action:
             (Action.on_act
                [
@@ -223,10 +223,10 @@ let test_bits_act () =
 (* A per-byte condition past the native int, which 3D computes at its [UINT64]
    and the codec on 64 bits: [b + k] reaches [max_int] at [b = 5] only. *)
 let per_byte_codec =
-  Codec.v "PerByteWide" Fun.id
+  Codec.make "PerByteWide" Fun.id
     Codec.
       [
-        Field.v "d"
+        Field.make "d"
           (byte_array_where ~size:(int 4)
              ~per_byte:
                Expr.(fun b -> b + int Stdlib.(max_int - 5) <> int max_int))
@@ -251,9 +251,11 @@ let test_per_byte () =
 (* An optional region sized by [a * 4] over a [uint8]: its declaration reads
    [a] as a [UINT32] and states the [a <= 255] the record proves. *)
 let opt_region_codec =
-  let inner = Codec.v "Word" Fun.id Codec.[ Field.v "x" uint32be $ Fun.id ] in
-  let a = Field.v "a" uint8 in
-  Codec.v "OptRegionMul"
+  let inner =
+    Codec.make "Word" Fun.id Codec.[ Field.make "x" uint32be $ Fun.id ]
+  in
+  let a = Field.make "a" uint8 in
+  Codec.make "OptRegionMul"
     (fun a r -> (a, r))
     Codec.
       [
@@ -267,9 +269,11 @@ let opt_region_codec =
 (* The same region under a [map]: the bound goes around the region, inside
    the map. *)
 let opt_map_codec =
-  let inner = Codec.v "Word2" Fun.id Codec.[ Field.v "x" uint32be $ Fun.id ] in
-  let a = Field.v "a" uint8 in
-  Codec.v "OptRegionMap"
+  let inner =
+    Codec.make "Word2" Fun.id Codec.[ Field.make "x" uint32be $ Fun.id ]
+  in
+  let a = Field.make "a" uint8 in
+  Codec.make "OptRegionMap"
     (fun a r -> (a, r))
     Codec.
       [
@@ -304,16 +308,16 @@ let test_optional_region () =
    variable size, 2 for [SzWhere] and 1 for the others, and the codec gives each
    input the C's verdict. An [optional_or] projects as a plain field, so its
    gate only picks the value and both verdicts are the plain field's. *)
-let sz_a = Field.v "a" uint8
+let sz_a = Field.make "a" uint8
 
 let sz_record name c =
-  Codec.v name
+  Codec.make name
     (fun a c d -> (a, c, d))
     Codec.
       [
         (sz_a $ fun (x, _, _) -> x);
         (c $ fun (_, x, _) -> x);
-        (Field.v "d" uint8 $ fun (_, _, x) -> x);
+        (Field.make "d" uint8 $ fun (_, _, x) -> x);
       ]
 
 let sz_present = Expr.(sizeof_this = Field.ref sz_a)
@@ -322,11 +326,11 @@ let test_sizeof_this_gates () =
   Gate.needs_3d_exe ();
   let where =
     let a =
-      Field.v "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
+      Field.make "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
     in
-    Codec.v "SzWhere"
+    Codec.make "SzWhere"
       (fun a b -> (a, b))
-      Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+      Codec.[ a $ fst; Field.make "b" uint8 $ snd ]
   in
   let opt_fixed =
     sz_record "SzOptFixed" (Field.optional "c" ~present:sz_present uint8)
@@ -377,7 +381,7 @@ let test_sizeof_this_gates () =
 (* A union whose tag is a 64-bit field: 3D's switch compares all 64 bits, so a
    tag the native int does not hold takes the default, or fails with none. *)
 let union_tag64 name tag ~index ~default =
-  let f_tag = Field.v "Tag" tag and casetype = name ^ "Body" in
+  let f_tag = Field.make "Tag" tag and casetype = name ^ "Body" in
   let explicit =
     case ~index uint8 ~inject:Either.left ~project:Either.find_left
   in
@@ -391,7 +395,7 @@ let union_tag64 name tag ~index ~default =
       ]
     else [ explicit ]
   in
-  Codec.v name
+  Codec.make name
     (fun tag body -> (tag, body))
     Codec.[ f_tag $ fst; Field.union "Body" ~on:f_tag ~casetype cases $ snd ]
 

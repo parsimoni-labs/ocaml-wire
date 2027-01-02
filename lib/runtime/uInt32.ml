@@ -64,14 +64,15 @@ let to_int_opt v =
 
 (* Refuses a number the field cannot hold, which masking would turn into
    another legal value. *)
-let v n =
+let of_int n =
   let v = Carrier.of_int (n land mask32) in
   if not (Carrier.equal (Carrier.of_int n) v) then
     invalid_arg
-      ("Wire.UInt32.v: " ^ string_of_int n ^ " is not an unsigned 32-bit value");
+      ("Wire.UInt32.of_int: " ^ string_of_int n
+     ^ " is not an unsigned 32-bit value");
   v
 
-let v_opt n =
+let of_int_opt n =
   let v = Carrier.of_int (n land mask32) in
   if Carrier.equal (Carrier.of_int n) v then Some v else None
 

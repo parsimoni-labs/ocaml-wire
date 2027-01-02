@@ -1416,7 +1416,7 @@ let whole ?maps s =
    functions that plan a codec. *)
 let refusing f = try f () with Unsupported why -> invalid_arg why
 
-let v ?maps c =
+let make ?maps c =
   refusing (fun () ->
       if Sys.int_size < 63 then
         fail_unsupported "a generator running with ints of fewer than 63 bits";

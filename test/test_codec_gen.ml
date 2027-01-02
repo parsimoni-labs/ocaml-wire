@@ -5,7 +5,8 @@
 open Wire
 module Gen = Private.Gen
 
-let codec name typ = Codec.v name Fun.id Codec.[ Field.v "x" typ $ Fun.id ]
+let codec name typ =
+  Codec.make name Fun.id Codec.[ Field.make "x" typ $ Fun.id ]
 
 let test_digest () =
   let a = codec "A" uint8 and a' = codec "A" uint8 and b = codec "A" uint16 in

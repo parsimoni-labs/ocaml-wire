@@ -19,7 +19,9 @@ let codec g = g.codec
 let binds_env (Pack g) = Option.is_some g.env
 
 let registry_record =
-  Codec.v "RegRecord" (fun a b -> (a, b)) Codec.[ uint8 $ fst; uint16be $ snd ]
+  Codec.make "RegRecord"
+    (fun a b -> (a, b))
+    Codec.[ uint8 $ fst; uint16be $ snd ]
 
 (* One closed byte-wide enum, used both on its own and as a list element. *)
 let registry_enum_color = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ]
@@ -28,12 +30,12 @@ let registry_enum_color = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ]
    rewrites the whole word instead of its own bits destroys the neighbour. The
    [bitpack_*] gens seal their codec, so their fields are not addressable. *)
 let registry_bits_u8 =
-  Codec.v "RegBitsU8"
+  Codec.make "RegBitsU8"
     (fun hi lo -> (hi, lo))
     Codec.[ bits ~width:3 Wire.U8 $ fst; bits ~width:5 Wire.U8 $ snd ]
 
 let registry_bits_u16be =
-  Codec.v "RegBitsU16be"
+  Codec.make "RegBitsU16be"
     (fun hi lo -> (hi, lo))
     Codec.[ bits ~width:4 Wire.U16be $ fst; bits ~width:12 Wire.U16be $ snd ]
 
@@ -45,35 +47,35 @@ let registry_bits_u16be =
    width its own contents decide. *)
 
 let registry_subcodec_last =
-  Codec.v "RegSubLast"
+  Codec.make "RegSubLast"
     (fun tag body -> (tag, body))
     Codec.[ uint8 $ fst; registry_record $ snd ]
 
 (* The sub-codec first: its bitfields must not coalesce with the outer field
    after it, and that field starts at the inner struct's width. *)
 let registry_subcodec_first =
-  Codec.v "RegSubFirst"
+  Codec.make "RegSubFirst"
     (fun body tail -> (body, tail))
     Codec.[ registry_bits_u8 $ fst; uint16be $ snd ]
 
 (* The same sub-codec in two slots: one declaration, two references. *)
 let registry_subcodec_twice =
-  Codec.v "RegSubTwice"
+  Codec.make "RegSubTwice"
     (fun a b -> (a, b))
     Codec.[ registry_record $ fst; registry_record $ snd ]
 
 let registry_subcodec_leaf =
-  Codec.v "RegSubLeaf" (fun a b -> (a, b)) Codec.[ uint8 $ fst; uint8 $ snd ]
+  Codec.make "RegSubLeaf" (fun a b -> (a, b)) Codec.[ uint8 $ fst; uint8 $ snd ]
 
 let registry_subcodec_mid =
-  Codec.v "RegSubMid"
+  Codec.make "RegSubMid"
     (fun leaf tail -> (leaf, tail))
     Codec.[ registry_subcodec_leaf $ fst; uint16be $ snd ]
 
 (* Two levels: the leaf has to be declared before the struct that names it, and
    that one before the outer. *)
 let registry_subcodec_deep =
-  Codec.v "RegSubDeep"
+  Codec.make "RegSubDeep"
     (fun tag mid -> (tag, mid))
     Codec.[ uint8 $ fst; registry_subcodec_mid $ snd ]
 
@@ -85,23 +87,23 @@ let registry_subcodec_var_body =
     ~bytes:8 uint8
 
 let registry_subcodec_var =
-  Codec.v "RegSubVar"
+  Codec.make "RegSubVar"
     (fun body tail -> (body, tail))
     Codec.[ registry_subcodec_var_body $ fst; uint8 $ snd ]
 
 (* A NUL-terminated string as the one field of a sub-codec. *)
 let registry_subcodec_zt_only_body =
-  Codec.v "RegSubZtOnlyBody" (fun a -> a) Codec.[ zeroterm $ Fun.id ]
+  Codec.make "RegSubZtOnlyBody" (fun a -> a) Codec.[ zeroterm $ Fun.id ]
 
 let registry_subcodec_zt_only =
-  Codec.v "RegSubZtOnly"
+  Codec.make "RegSubZtOnly"
     (fun tag body -> (tag, body))
     Codec.[ uint8 $ fst; registry_subcodec_zt_only_body $ snd ]
 
 (* A NUL-terminated string between two fields: the one after it starts past the
    zero. *)
 let registry_zt_siblings =
-  Codec.v "RegZtSiblings"
+  Codec.make "RegZtSiblings"
     (fun tag name last -> (tag, name, last))
     Codec.
       [
@@ -113,11 +115,11 @@ let registry_zt_siblings =
 (* A field sized by the length field before it, then a byte that starts where
    that size ends. *)
 let sized_by_len name region ~count data =
-  let len = Wire.Field.v "Len" Wire.uint8 in
-  let body = Wire.Field.v "Body" (region (Wire.Field.ref len)) in
-  let tail = Wire.Field.v "Tail" Wire.uint8 in
+  let len = Wire.Field.make "Len" Wire.uint8 in
+  let body = Wire.Field.make "Body" (region (Wire.Field.ref len)) in
+  let tail = Wire.Field.make "Tail" Wire.uint8 in
   let codec =
-    Wire.Codec.v name
+    Wire.Codec.make name
       (fun l b t -> (l, b, t))
       Wire.Codec.
         [
@@ -136,7 +138,7 @@ let sized_by_len name region ~count data =
         Bytes.set_uint8 wire 0 n;
         Bytes.blit bytes 0 wire 1 k;
         Bytes.set_uint8 wire (k + 1) t;
-        ((Wire.UInt8.v n, v, Wire.UInt8.v t), wire))
+        ((Wire.UInt8.of_int n, v, Wire.UInt8.of_int t), wire))
   in
   {
     codec;
@@ -158,7 +160,7 @@ let registry_array_counted =
       let b = Bytes.create (2 * n) in
       let xs = List.init n (fun i -> (i * 257) + 1) in
       List.iteri (fun i x -> Bytes.set_uint16_be b (2 * i) x) xs;
-      (List.map Wire.UInt16.v xs, b))
+      (List.map Wire.UInt16.of_int xs, b))
 
 let registry_nested_counted =
   sized_by_len "RegNestedCounted"
@@ -212,7 +214,7 @@ let tagged_cases =
 let registry_casetype_enum_tag =
   casetype_tagged "RegEnumTag"
     (Wire.enum "RegEnumTagKind" [ ("A", 1); ("B", 2) ] Wire.uint8)
-    Wire.UInt8.v Wire.UInt8.to_int tagged_cases
+    Wire.UInt8.of_int Wire.UInt8.to_int tagged_cases
 
 let registry_casetype_lookup_tag =
   casetype_tagged "RegLookupTag"
@@ -224,7 +226,7 @@ let registry_casetype_lookup_tag =
 let registry_casetype_u64_tag =
   casetype_tagged "RegU64Tag"
     (Wire.enum "RegU64TagKind" [ ("A", 1); ("B", 2) ] Wire.uint64)
-    Wire.UInt64.v Wire.UInt64.to_int tagged_cases
+    Wire.UInt64.of_int Wire.UInt64.to_int tagged_cases
 
 (* Casetypes whose case tags the native int does not hold, a [uint64] with
    its top bit set and an [int64] near its least value, and one whose tags are
@@ -244,7 +246,7 @@ let registry_casetype_int64_tag =
 
 let registry_casetype_int8_tag =
   casetype_tagged "RegInt8Tag" Wire.int8
-    (fun i -> Wire.SInt8.v (-i))
+    (fun i -> Wire.SInt8.of_int (-i))
     (fun t -> -Wire.SInt8.to_int t)
     tagged_cases
 
@@ -253,7 +255,7 @@ let registry_casetype_int8_tag =
 let registry_casetype_keyword_tag =
   casetype_tagged "RegKeywordTag"
     (Wire.enum "end" [ ("in", 1); ("of", 2) ] Wire.uint8)
-    Wire.UInt8.v Wire.UInt8.to_int tagged_cases
+    Wire.UInt8.of_int Wire.UInt8.to_int tagged_cases
 
 let unsigned_scalar_gens =
   [
@@ -422,7 +424,7 @@ let wrapper_gens =
       Pack
         (map
            ~decode:(fun n -> Wire.UInt8.to_int n * 2)
-           ~encode:(fun n -> Wire.UInt8.v (n / 2))
+           ~encode:(fun n -> Wire.UInt8.of_int (n / 2))
            uint8) );
     ("variants", Pack (variants "Flag" [ ("A", `A); ("B", `B); ("C", `C) ]));
     ("variants_u16be", Pack variants_u16be);
@@ -438,7 +440,7 @@ let wrapper_gens =
     ("optional(false)", Pack (optional ~present:false uint8));
     ("optional_or(uint8)", Pack (optional_or ~default:Wire.UInt8.zero uint8));
     ( "optional_or(false)",
-      Pack (optional_or ~present:false ~default:(Wire.UInt8.v 42) uint8) );
+      Pack (optional_or ~present:false ~default:(Wire.UInt8.of_int 42) uint8) );
     ("optional_dynamic", Pack optional_dynamic);
     ("optional_or_dynamic", Pack optional_or_dynamic);
     ("optional_dyn_after_span", Pack optional_dyn_after_span);

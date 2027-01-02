@@ -24,12 +24,12 @@ let slice_of_string s =
   Bytesrw.Bytes.Slice.make b ~first:0 ~length:(Bytes.length b)
 
 let exact_ba_codec =
-  Codec.v "ExactBa" Fun.id
-    Codec.[ Field.v "B" (byte_array ~size:(int 4)) $ Fun.id ]
+  Codec.make "ExactBa" Fun.id
+    Codec.[ Field.make "B" (byte_array ~size:(int 4)) $ Fun.id ]
 
 let exact_bs_codec =
-  Codec.v "ExactBs" Fun.id
-    Codec.[ Field.v "S" (byte_slice ~size:(int 4)) $ Fun.id ]
+  Codec.make "ExactBs" Fun.id
+    Codec.[ Field.make "S" (byte_slice ~size:(int 4)) $ Fun.id ]
 
 let test_exact_byte_field_literal_size () =
   let buf = Bytes.create 4 in
@@ -48,48 +48,50 @@ let test_exact_byte_field_literal_size () =
 
 (* The same contract on the variable-size encoder, where the declared size is a
    cross-field reference rather than a literal. *)
-let exact_vb_len = Field.v "N" uint8
+let exact_vb_len = Field.make "N" uint8
 
 let exact_vb_codec =
-  Codec.v "ExactVb"
+  Codec.make "ExactVb"
     (fun n b -> (n, b))
     Codec.
       [
         exact_vb_len $ fst;
-        Field.v "B" (byte_array ~size:(Field.ref exact_vb_len)) $ snd;
+        Field.make "B" (byte_array ~size:(Field.ref exact_vb_len)) $ snd;
       ]
 
-let exact_vs_len = Field.v "N" uint8
+let exact_vs_len = Field.make "N" uint8
 
 let exact_vs_codec =
-  Codec.v "ExactVs"
+  Codec.make "ExactVs"
     (fun n s -> (n, s))
     Codec.
       [
         exact_vs_len $ fst;
-        Field.v "S" (byte_slice ~size:(Field.ref exact_vs_len)) $ snd;
+        Field.make "S" (byte_slice ~size:(Field.ref exact_vs_len)) $ snd;
       ]
 
 let test_exact_byte_field_expression_size () =
   let buf = Bytes.create 16 in
   expect_exact_byte_error "byte_array long" ~expected:4 ~actual:6 (fun () ->
-      Codec.encode exact_vb_codec (UInt8.v 4, "abcdef") buf ~off:0);
+      Codec.encode exact_vb_codec (UInt8.of_int 4, "abcdef") buf ~off:0);
   expect_exact_byte_error "byte_array short" ~expected:4 ~actual:2 (fun () ->
-      Codec.encode exact_vb_codec (UInt8.v 4, "ab") buf ~off:0);
+      Codec.encode exact_vb_codec (UInt8.of_int 4, "ab") buf ~off:0);
   expect_exact_byte_error "byte_slice long" ~expected:4 ~actual:6 (fun () ->
       Codec.encode exact_vs_codec
-        (UInt8.v 4, slice_of_string "abcdef")
+        (UInt8.of_int 4, slice_of_string "abcdef")
         buf ~off:0);
   expect_exact_byte_error "byte_slice short" ~expected:4 ~actual:2 (fun () ->
-      Codec.encode exact_vs_codec (UInt8.v 4, slice_of_string "ab") buf ~off:0);
-  Codec.encode exact_vb_codec (UInt8.v 4, "abcd") buf ~off:0;
+      Codec.encode exact_vs_codec
+        (UInt8.of_int 4, slice_of_string "ab")
+        buf ~off:0);
+  Codec.encode exact_vb_codec (UInt8.of_int 4, "abcd") buf ~off:0;
   Alcotest.(check string) "exact string" "\x04abcd" (Bytes.sub_string buf 0 5)
 
 (* A late refusal leaves the fields already written in the buffer. *)
 let test_encode_failure_leaves_partial_record () =
   let buf = Bytes.make 6 '\xcc' in
   expect_exact_byte_error "late byte_array" ~expected:4 ~actual:2 (fun () ->
-      Codec.encode exact_vb_codec (UInt8.v 4, "ab") buf ~off:0);
+      Codec.encode exact_vb_codec (UInt8.of_int 4, "ab") buf ~off:0);
   Alcotest.(check string)
     "earlier field remains written" "\x04\xcc\xcc\xcc\xcc\xcc"
     (Bytes.to_string buf)
@@ -114,32 +116,35 @@ let expect_decode_rejects label codec s =
   | Ok _ -> Alcotest.failf "%s: decode accepted %S" label s
 
 let closed_enum_codec =
-  Codec.v "ClosedEnum" Fun.id
-    Codec.[ Field.v "E" (enum "Code" [ ("A", 1); ("B", 2) ] uint8) $ Fun.id ]
+  Codec.make "ClosedEnum" Fun.id
+    Codec.[ Field.make "E" (enum "Code" [ ("A", 1); ("B", 2) ] uint8) $ Fun.id ]
 
 let open_enum_codec =
-  Codec.v "OpenEnum" Fun.id
+  Codec.make "OpenEnum" Fun.id
     Codec.
-      [ Field.v "E" (enum_open "Code" [ ("A", 1); ("B", 2) ] uint8) $ Fun.id ]
+      [
+        Field.make "E" (enum_open "Code" [ ("A", 1); ("B", 2) ] uint8) $ Fun.id;
+      ]
 
 let test_encode_rejects_unlisted_enum () =
   let buf = Bytes.create 1 in
   expect_encode_rejects "closed enum" ~names:[ "Code"; "got 99" ] (fun () ->
-      Codec.encode closed_enum_codec (UInt8.v 99) buf ~off:0);
+      Codec.encode closed_enum_codec (UInt8.of_int 99) buf ~off:0);
   expect_decode_rejects "closed enum" closed_enum_codec "\099";
-  Codec.encode closed_enum_codec (UInt8.v 2) buf ~off:0;
+  Codec.encode closed_enum_codec (UInt8.of_int 2) buf ~off:0;
   Alcotest.(check string) "listed value" "\002" (Bytes.to_string buf);
   (* An open enum does not restrict its codes, on encode as on decode. *)
-  Codec.encode open_enum_codec (UInt8.v 99) buf ~off:0;
+  Codec.encode open_enum_codec (UInt8.of_int 99) buf ~off:0;
   Alcotest.(check string) "open enum" "\099" (Bytes.to_string buf)
 
 (* An enum, a lookup, variants and a bit field over a base whose carrier is
    not [int] ([uint32], [int32]) decode and encode through a codec's readers,
    writers and accessors, which [decode_typ] does not use. *)
 let carrier_enum_field =
-  Codec.(Field.v "E" (enum "Code32" [ ("A", 1); ("B", 2) ] uint32be) $ Fun.id)
+  Codec.(
+    Field.make "E" (enum "Code32" [ ("A", 1); ("B", 2) ] uint32be) $ Fun.id)
 
-let carrier_enum_codec = Codec.v "CarrierEnum" Fun.id [ carrier_enum_field ]
+let carrier_enum_codec = Codec.make "CarrierEnum" Fun.id [ carrier_enum_field ]
 
 let test_enum_over_carrier_base () =
   let buf = Bytes.of_string "\x00\x00\x00\x02" in
@@ -151,24 +156,24 @@ let test_enum_over_carrier_base () =
   Alcotest.(check int) "get listed code" 2 (UInt32.to_int (get buf 0));
   expect_decode_rejects "unlisted code" carrier_enum_codec "\x00\x00\x00\x63";
   expect_encode_rejects "unlisted code" ~names:[ "Code32"; "got 99" ] (fun () ->
-      Codec.encode carrier_enum_codec (UInt32.v 99) buf ~off:0);
-  Codec.encode carrier_enum_codec (UInt32.v 1) buf ~off:0;
+      Codec.encode carrier_enum_codec (UInt32.of_int 99) buf ~off:0);
+  Codec.encode carrier_enum_codec (UInt32.of_int 1) buf ~off:0;
   Alcotest.(check string)
     "encode listed code" "\x00\x00\x00\x01" (Bytes.to_string buf);
   let set = setter carrier_enum_codec carrier_enum_field in
-  set buf 0 (UInt32.v 2);
+  set buf 0 (UInt32.of_int 2);
   Alcotest.(check string) "set" "\x00\x00\x00\x02" (Bytes.to_string buf)
 
 let carrier_variants_field =
   Codec.(
-    Field.v "V"
+    Field.make "V"
       (variants "Sign"
          [ ("Neg", `Neg); ("Zero", `Zero); ("Pos", `Pos) ]
          int32be)
     $ Fun.id)
 
 let carrier_variants_codec =
-  Codec.v "CarrierVariants" Fun.id [ carrier_variants_field ]
+  Codec.make "CarrierVariants" Fun.id [ carrier_variants_field ]
 
 let test_variants_over_carrier_base () =
   let buf = Bytes.of_string "\x00\x00\x00\x01" in
@@ -184,13 +189,14 @@ let test_variants_over_carrier_base () =
     "\x00\x00\x00\x07"
 
 let carrier_lookup_field =
-  Codec.(Field.v "L" (lookup [ "a"; "b"; "c" ] uint32be) $ Fun.id)
+  Codec.(Field.make "L" (lookup [ "a"; "b"; "c" ] uint32be) $ Fun.id)
 
 let carrier_lookup_codec =
-  Codec.v "CarrierLookup" Fun.id [ carrier_lookup_field ]
+  Codec.make "CarrierLookup" Fun.id [ carrier_lookup_field ]
 
 let carrier_bit_codec =
-  Codec.v "CarrierBit" Fun.id Codec.[ Field.v "B" (bit uint32be) $ Fun.id ]
+  Codec.make "CarrierBit" Fun.id
+    Codec.[ Field.make "B" (bit uint32be) $ Fun.id ]
 
 let test_lookup_and_bit_over_carrier_base () =
   let buf = Bytes.of_string "\x00\x00\x00\x02" in
@@ -233,16 +239,16 @@ let test_enum_over_carrier_base_projects () =
     (contains ~sub:"UINT32BE" out_be && contains ~sub:"== 2" out_be)
 
 let zeros_codec =
-  Codec.v "Padded"
+  Codec.make "Padded"
     (fun tag pad -> (tag, pad))
-    Codec.[ Field.v "Tag" uint8 $ fst; Field.v "Pad" all_zeros $ snd ]
+    Codec.[ Field.make "Tag" uint8 $ fst; Field.make "Pad" all_zeros $ snd ]
 
 let test_encode_rejects_non_zero_padding () =
   let buf = Bytes.create 4 in
   expect_encode_rejects "all_zeros" ~names:[ "all_zeros"; "0x61" ] (fun () ->
-      Codec.encode zeros_codec (UInt8.v 1, "abc") buf ~off:0);
+      Codec.encode zeros_codec (UInt8.of_int 1, "abc") buf ~off:0);
   expect_decode_rejects "all_zeros" zeros_codec "\001abc";
-  Codec.encode zeros_codec (UInt8.v 1, "\000\000\000") buf ~off:0;
+  Codec.encode zeros_codec (UInt8.of_int 1, "\000\000\000") buf ~off:0;
   Alcotest.(check string)
     "zero padding" "\001\000\000\000" (Bytes.to_string buf)
 
@@ -250,20 +256,20 @@ let per_byte_typ =
   byte_array_where ~size:(int 3) ~per_byte:(fun b ->
       Expr.(b >= int 0x20 && b <= int 0x7e))
 
-let per_byte_cf = Codec.(Field.v "B" per_byte_typ $ Fun.id)
-let per_byte_codec = Codec.v "Printable" Fun.id [ per_byte_cf ]
+let per_byte_cf = Codec.(Field.make "B" per_byte_typ $ Fun.id)
+let per_byte_codec = Codec.make "Printable" Fun.id [ per_byte_cf ]
 
 (* Same refinement over a length-prefixed span, which takes the variable-size
    reader rather than the constant-offset one. *)
 let per_byte_var_codec =
   let open Codec in
-  let f_len = Field.v "Len" uint8 in
+  let f_len = Field.make "Len" uint8 in
   let f_b =
-    Field.v "B"
+    Field.make "B"
       (byte_array_where ~size:(Field.ref f_len) ~per_byte:(fun b ->
            Expr.(b >= int 0x20 && b <= int 0x7e)))
   in
-  v "PrintableVar" (fun len b -> (len, b)) [ f_len $ fst; f_b $ snd ]
+  make "PrintableVar" (fun len b -> (len, b)) [ f_len $ fst; f_b $ snd ]
 
 let test_encode_rejects_refined_byte () =
   let buf = Bytes.create 3 in
@@ -346,39 +352,43 @@ let test_refined_byte_decode_validate_agree () =
 (* A field's [~where] reads sibling fields, so it can only be decided against
    the assembled record; encode replays the decode-side check pass over the
    bytes it just wrote. *)
-let where_len = Field.v "Len" uint8
+let where_len = Field.make "Len" uint8
 
 let where_codec =
-  Codec.v "TypWhereEncode"
+  Codec.make "TypWhereEncode"
     (fun len d -> (len, d))
     Codec.
       [
         where_len $ fst;
-        Field.v "D" ~where:(fun _ -> Expr.(Field.ref where_len < int 2)) uint8
+        Field.make "D"
+          ~where:(fun _ -> Expr.(Field.ref where_len < int 2))
+          uint8
         $ snd;
       ]
 
 let codec_where_codec =
-  Codec.v "CodecWhereEncode"
+  Codec.make "CodecWhereEncode"
     (fun len d -> (len, d))
     Codec.
       [
-        Field.v "Len" uint8 ~where:(fun l -> Expr.(Field.ref l < int 2)) $ fst;
-        Field.v "D" uint8 $ snd;
+        Field.make "Len" uint8 ~where:(fun l -> Expr.(Field.ref l < int 2))
+        $ fst;
+        Field.make "D" uint8 $ snd;
       ]
 
 let test_encode_rejects_where_violation () =
   let buf = Bytes.create 2 in
   expect_encode_rejects "typ where" ~names:[ "TypWhereEncode"; "constraint" ]
-    (fun () -> Codec.encode where_codec (UInt8.v 6, UInt8.v 0) buf ~off:0);
+    (fun () ->
+      Codec.encode where_codec (UInt8.of_int 6, UInt8.of_int 0) buf ~off:0);
   expect_decode_rejects "typ where" where_codec "\006\000";
-  Codec.encode where_codec (UInt8.v 1, UInt8.v 0) buf ~off:0;
+  Codec.encode where_codec (UInt8.of_int 1, UInt8.of_int 0) buf ~off:0;
   Alcotest.(check string) "satisfied cond" "\001\000" (Bytes.to_string buf);
   expect_encode_rejects "codec where"
     ~names:[ "CodecWhereEncode"; "constraint" ] (fun () ->
-      Codec.encode codec_where_codec (UInt8.v 6, UInt8.v 0) buf ~off:0);
+      Codec.encode codec_where_codec (UInt8.of_int 6, UInt8.of_int 0) buf ~off:0);
   expect_decode_rejects "codec where" codec_where_codec "\006\000";
-  Codec.encode codec_where_codec (UInt8.v 1, UInt8.v 0) buf ~off:0;
+  Codec.encode codec_where_codec (UInt8.of_int 1, UInt8.of_int 0) buf ~off:0;
   Alcotest.(check string)
     "satisfied codec where" "\001\000" (Bytes.to_string buf)
 
@@ -386,18 +396,19 @@ let test_encode_rejects_where_violation () =
    the first check in the order 3D runs them, here the action of the first
    field rather than the constraint of the second. *)
 let test_encode_rejects_in_decode_order () =
-  let a = Field.v "A" uint8 in
+  let a = Field.make "A" uint8 in
   let codec =
-    Codec.v "EncodeOrder"
+    Codec.make "EncodeOrder"
       (fun a b -> (a, b))
       Codec.
         [
-          Field.v "A" uint8
+          Field.make "A" uint8
             ~action:
               (Action.on_success
                  [ Action.return_bool Expr.(Field.ref a <> int 1) ])
           $ fst;
-          Field.v "B" uint8 ~where:(fun b -> Expr.(Field.ref b < int 10)) $ snd;
+          Field.make "B" uint8 ~where:(fun b -> Expr.(Field.ref b < int 10))
+          $ snd;
         ]
   in
   (match Codec.decode codec (Bytes.of_string "\001\020") ~off:0 with
@@ -408,32 +419,35 @@ let test_encode_rejects_in_decode_order () =
   | Ok _ -> Alcotest.fail "decode accepted a record its checks refuse");
   expect_encode_rejects "two failing checks"
     ~names:[ "EncodeOrder"; "A@0: field action violated" ] (fun () ->
-      Codec.encode codec (UInt8.v 1, UInt8.v 20) (Bytes.create 2) ~off:0)
+      Codec.encode codec
+        (UInt8.of_int 1, UInt8.of_int 20)
+        (Bytes.create 2) ~off:0)
 
 (* A record held two levels down that breaks its own constraint is refused by
    [View.set] with the check's error, the buffer unchanged. *)
 let test_set_nested_record_rejected () =
   let inner =
-    Codec.v "SetInner" Fun.id
+    Codec.make "SetInner" Fun.id
       Codec.
         [
-          Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x < int 10))
+          Field.make "x" uint8 ~where:(fun x -> Expr.(Field.ref x < int 10))
           $ Fun.id;
         ]
   in
   let middle =
-    Codec.v "SetMiddle" Fun.id Codec.[ Field.v "inner" (codec inner) $ Fun.id ]
+    Codec.make "SetMiddle" Fun.id
+      Codec.[ Field.make "inner" (codec inner) $ Fun.id ]
   in
-  let middle_field = Field.v "middle" (codec middle) in
+  let middle_field = Field.make "middle" (codec middle) in
   let outer =
-    Codec.v "SetOuter"
+    Codec.make "SetOuter"
       (fun m t -> (m, t))
-      Codec.[ middle_field $ fst; Field.v "t" uint8 $ snd ]
+      Codec.[ middle_field $ fst; Field.make "t" uint8 $ snd ]
   in
   let cf = Codec.(middle_field $ fst) in
   let buf = Bytes.of_string "\003\007" in
   let v = decode_ok (View.check outer buf ~off:0) in
-  (match View.set v cf (UInt8.v 42) with
+  (match View.set v cf (UInt8.of_int 42) with
   | Error e ->
       Alcotest.(check bool)
         "a constraint violation" true
@@ -452,15 +466,17 @@ let view_set codec cf buf off x =
    run-time size. *)
 let set_var_codec typ =
   let open Codec in
-  let f_len = Field.v "len" uint8 in
-  let cf_data = Field.v "data" (typ (Field.ref f_len)) $ fun (_, d, _) -> d in
+  let f_len = Field.make "len" uint8 in
+  let cf_data =
+    Field.make "data" (typ (Field.ref f_len)) $ fun (_, d, _) -> d
+  in
   let codec =
-    v "SetVarBytes"
+    make "SetVarBytes"
       (fun len data trailer -> (len, data, trailer))
       [
         (f_len $ fun (n, _, _) -> n);
         cf_data;
-        (Field.v "trailer" uint8 $ fun (_, _, t) -> t);
+        (Field.make "trailer" uint8 $ fun (_, _, t) -> t);
       ]
   in
   (codec, cf_data)
@@ -469,21 +485,21 @@ let set_var_codec typ =
    run-time size. *)
 let set_dyn_codec typ =
   let open Codec in
-  let f_plen = Field.v "plen" uint8 in
-  let f_len = Field.v "len" uint8 in
+  let f_plen = Field.make "plen" uint8 in
+  let f_len = Field.make "len" uint8 in
   let cf_data =
-    Field.v "data" (typ (Field.ref f_len)) $ fun (_, _, _, d, _) -> d
+    Field.make "data" (typ (Field.ref f_len)) $ fun (_, _, _, d, _) -> d
   in
   let codec =
-    v "SetDynBytes"
+    make "SetDynBytes"
       (fun plen pre len data trailer -> (plen, pre, len, data, trailer))
       [
         (f_plen $ fun (n, _, _, _, _) -> n);
-        ( Field.v "pre" (byte_array ~size:(Field.ref f_plen))
+        ( Field.make "pre" (byte_array ~size:(Field.ref f_plen))
         $ fun (_, p, _, _, _) -> p );
         (f_len $ fun (_, _, n, _, _) -> n);
         cf_data;
-        (Field.v "trailer" uint8 $ fun (_, _, _, _, t) -> t);
+        (Field.make "trailer" uint8 $ fun (_, _, _, _, t) -> t);
       ]
   in
   (codec, cf_data)
@@ -554,12 +570,12 @@ let test_set_dyn_byte_field_refused () =
 (* A byte field with a literal size takes the fixed-offset writer, which shares
    the encoder's exact-size blit. *)
 let test_set_exact_fixed_byte_array () =
-  let cf = Codec.(Field.v "B" (byte_array ~size:(int 2)) $ fst) in
+  let cf = Codec.(Field.make "B" (byte_array ~size:(int 2)) $ fst) in
   let codec =
     Codec.(
-      v "SetFixedBytes"
+      make "SetFixedBytes"
         (fun b t -> (b, t))
-        [ cf; Field.v "trailer" uint8 $ snd ])
+        [ cf; Field.make "trailer" uint8 $ snd ])
   in
   check_set_exact ~fixed:true "byte_array at a literal size"
     ~before:"ab\xff\xee\xee" ~after:"XY\xff\xee\xee" ~oversized:"ABCD"
@@ -578,8 +594,8 @@ let expect_exact_width_error label ~sub f =
         true (contains ~sub msg)
 
 let uint_width_codec ~endian n =
-  let cf = Codec.(Field.v "v" (uint ~endian n) $ Fun.id) in
-  (Codec.v (Fmt.str "ExactUint%d" n) Fun.id Codec.[ cf ], cf)
+  let cf = Codec.(Field.make "v" (uint ~endian n) $ Fun.id) in
+  (Codec.make (Fmt.str "ExactUint%d" n) Fun.id Codec.[ cf ], cf)
 
 (* A hostile value needs one bit more than the field it overflows, so a width is
    only testable where the host [int] holds that extra bit. [Sys.int_size] is 31
@@ -608,7 +624,7 @@ let test_encode_exact_uint_width () =
           let codec, _ = uint_width_codec ~endian n in
           let label = Fmt.str "uint(%d,%s) <- 0x%X" n ename over in
           let sub = Fmt.str "does not fit an unsigned %d-byte field" n in
-          let value = Wire.UInt63.v over in
+          let value = Wire.UInt63.of_int over in
           expect_exact_width_error (label ^ " encode_typ") ~sub (fun () ->
               encode_typ typ value);
           expect_exact_width_error (label ^ " Codec.encode") ~sub (fun () ->
@@ -617,7 +633,7 @@ let test_encode_exact_uint_width () =
               Bytes.sub_string buf 0 n);
           (* The widest value the field holds encodes the same through both
              entry points. *)
-          let widest = Wire.UInt63.v max_v in
+          let widest = Wire.UInt63.of_int max_v in
           let buf = Bytes.make 8 '\x00' in
           Codec.encode codec widest buf ~off:0;
           Alcotest.(check string)
@@ -637,12 +653,12 @@ let test_set_exact_uint_width () =
           let label = Fmt.str "set uint(%d,%s) <- 0x%X" n ename over in
           expect_exact_width_error label
             ~sub:(Fmt.str "does not fit an unsigned %d-byte field" n) (fun () ->
-              set buf 0 (Wire.UInt63.v over);
+              set buf 0 (Wire.UInt63.of_int over);
               Bytes.sub_string buf 0 n);
           Alcotest.(check string)
             (label ^ ": rejected set left the buffer alone")
             (String.make 8 '\x00') (Bytes.to_string buf);
-          let widest = Wire.UInt63.v max_v in
+          let widest = Wire.UInt63.of_int max_v in
           set buf 0 widest;
           Alcotest.(check string)
             (label ^ ": widest legal value writes")
@@ -688,8 +704,8 @@ let bits_width_bases =
 let bits_orders = [ (Msb_first, "Msb"); (Lsb_first, "Lsb") ]
 
 let bits_width_codec ~bit_order ~width base =
-  let cf = Codec.(Field.v "v" (bits ~bit_order ~width base) $ Fun.id) in
-  (Codec.v "ExactBits" Fun.id Codec.[ cf ], cf)
+  let cf = Codec.(Field.make "v" (bits ~bit_order ~width base) $ Fun.id) in
+  (Codec.make "ExactBits" Fun.id Codec.[ cf ], cf)
 
 let iter_bits_widths f =
   List.iter
@@ -751,8 +767,8 @@ let test_set_exact_bits_width () =
 
 (* 0xFF into a 3-bit field raises rather than write 7. *)
 let test_set_bits_no_silent_truncation () =
-  let cf = Codec.(Field.v "v" (bits ~width:3 U8) $ Fun.id) in
-  let codec = Codec.v "SetBits3" Fun.id Codec.[ cf ] in
+  let cf = Codec.(Field.make "v" (bits ~width:3 U8) $ Fun.id) in
+  let codec = Codec.make "SetBits3" Fun.id Codec.[ cf ] in
   let set = setter codec cf in
   let buf = Bytes.make 1 '\x00' in
   (match set buf 0 0xFF with
@@ -765,8 +781,8 @@ let test_set_bits_no_silent_truncation () =
    typ, so the width checks have to reach through it. *)
 let test_map_inherits_exact_width () =
   let typ = map ~decode:Fun.id ~encode:Fun.id (bits ~width:3 U8) in
-  let cf = Codec.(Field.v "v" typ $ Fun.id) in
-  let codec = Codec.v "MapBits3" Fun.id Codec.[ cf ] in
+  let cf = Codec.(Field.make "v" typ $ Fun.id) in
+  let codec = Codec.make "MapBits3" Fun.id Codec.[ cf ] in
   let set = setter codec cf in
   expect_exact_width_error "map(bits(3,U8)) encode_typ"
     ~sub:"does not fit an unsigned 3-bit field" (fun () -> encode_typ typ 0xFF);
@@ -781,7 +797,7 @@ let test_map_inherits_exact_width () =
       set buf 0 0xFF;
       Bytes.to_string buf)
 
-(* [SInt32.v] refuses a number outside the signed 32-bit range, so no encoder
+(* [SInt32.of_int] refuses a number outside the signed 32-bit range, so no encoder
    is handed one. *)
 let test_sint32_of_int_range () =
   (* Only a native [int] wider than 32 bits holds a number outside it. *)
@@ -789,8 +805,8 @@ let test_sint32_of_int_range () =
     let limit = 1 lsl 31 in
     List.iter
       (fun n ->
-        match SInt32.v n with
-        | v -> Alcotest.failf "SInt32.v %d built %a" n SInt32.pp v
+        match SInt32.of_int n with
+        | v -> Alcotest.failf "SInt32.of_int %d built %a" n SInt32.pp v
         | exception Invalid_argument _ -> ())
       [ limit; -limit - 1 ]
   end;
@@ -798,8 +814,8 @@ let test_sint32_of_int_range () =
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int32) msg (Int32.of_int n))
-        "SInt32.v %d round-trips" n
-        (SInt32.to_int32 (SInt32.v n)))
+        "SInt32.of_int %d round-trips" n
+        (SInt32.to_int32 (SInt32.of_int n)))
     [ -1; 0; 1 ];
   (* [of_int32] is total, including at the two ends a native [int] may not
      hold. *)
@@ -811,7 +827,7 @@ let test_sint32_of_int_range () =
         (SInt32.to_int32 (SInt32.of_int32 n)))
     Int32.[ min_int; minus_one; zero; one; max_int ]
 
-(* [UInt32.v] refuses a number outside the unsigned 32-bit range, which only a
+(* [UInt32.of_int] refuses a number outside the unsigned 32-bit range, which only a
    native [int] wider than 32 bits holds. Every [int32] pattern is a legal
    [uint32], so [of_int32] is total. *)
 let test_uint32_of_int_range () =
@@ -819,16 +835,16 @@ let test_uint32_of_int_range () =
   if width_is_testable 32 then
     List.iter
       (fun n ->
-        match UInt32.v n with
-        | v -> Alcotest.failf "UInt32.v %d built %a" n UInt32.pp v
+        match UInt32.of_int n with
+        | v -> Alcotest.failf "UInt32.of_int %d built %a" n UInt32.pp v
         | exception Invalid_argument _ -> ())
       [ mask + 1; -1; min_int ];
   List.iter
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int) msg n)
-        "UInt32.v %d round-trips" n
-        (UInt32.to_int (UInt32.v n)))
+        "UInt32.of_int %d round-trips" n
+        (UInt32.to_int (UInt32.of_int n)))
     [ 0; 1; 0xFFFF ];
   List.iter
     (fun n ->
@@ -842,8 +858,8 @@ let test_uint32_of_int_range () =
    bytes, as the generated C validator keeps all 2^64 patterns. *)
 let check_eight_byte_unsigned name typ =
   let wire = String.make 8 '\xff' in
-  let cf = Codec.(Field.v "v" typ $ Fun.id) in
-  let codec = Codec.v "EightByteUnsigned" Fun.id Codec.[ cf ] in
+  let cf = Codec.(Field.make "v" typ $ Fun.id) in
+  let codec = Codec.make "EightByteUnsigned" Fun.id Codec.[ cf ] in
   match Codec.decode codec (Bytes.of_string wire) ~off:0 with
   | Error _ -> ()
   | Ok v ->
@@ -861,8 +877,8 @@ let test_eight_byte_unsigned_preserves_wire () =
    {!SInt32.t} is a boxed [int32] where the native [int] is narrower than the
    field. *)
 let check_four_byte_signed name typ wire =
-  let cf = Codec.(Field.v "v" typ $ Fun.id) in
-  let codec = Codec.v "FourByteSigned" Fun.id Codec.[ cf ] in
+  let cf = Codec.(Field.make "v" typ $ Fun.id) in
+  let codec = Codec.make "FourByteSigned" Fun.id Codec.[ cf ] in
   match Codec.decode codec (Bytes.of_string wire) ~off:0 with
   | Error _ -> ()
   | Ok v ->
@@ -930,7 +946,9 @@ let test_constant_size_expression_folds () =
   | T.Add (T.Int _, T.Int 1) -> ()
   | e -> Alcotest.failf "overflowing size was folded: %a" T.pp_expr e);
   (* 1. the encode contract *)
-  let codec name typ = Codec.v name Fun.id Codec.[ Field.v "B" typ $ Fun.id ] in
+  let codec name typ =
+    Codec.make name Fun.id Codec.[ Field.make "B" typ $ Fun.id ]
+  in
   let lit = codec "FoldLiteral" (byte_array ~size:(int 4)) in
   let folded = codec "FoldConstant" (byte_array ~size:Expr.(int 2 + int 2)) in
   let buf = Bytes.create 4 in
@@ -969,14 +987,14 @@ type uint_rec = { tag : UInt8.t; value : UInt63.t }
 let test_uint_3byte_be () =
   let codec =
     let open Codec in
-    v "U3BE"
+    make "U3BE"
       (fun tag value -> { tag; value })
       [
-        (Field.v "Tag" uint8 $ fun r -> r.tag);
-        (Field.v "Value" (uint 3) $ fun r -> r.value);
+        (Field.make "Tag" uint8 $ fun r -> r.tag);
+        (Field.make "Value" (uint 3) $ fun r -> r.value);
       ]
   in
-  let original = { tag = UInt8.v 0x42; value = UInt63.v 0x1A2B3C } in
+  let original = { tag = UInt8.of_int 0x42; value = UInt63.of_int 0x1A2B3C } in
   let buf = Bytes.create 4 in
   Codec.encode codec original buf ~off:0;
   Alcotest.(check int) "tag byte" 0x42 (Bytes.get_uint8 buf 0);
@@ -993,20 +1011,20 @@ let test_uint_3byte_be () =
 let test_uint_1byte () =
   let codec =
     let open Codec in
-    v "U1" (fun v -> v) [ (Field.v "V" (uint 1) $ fun v -> v) ]
+    make "U1" (fun v -> v) [ (Field.make "V" (uint 1) $ fun v -> v) ]
   in
   let buf = Bytes.create 1 in
-  Codec.encode codec (UInt63.v 0xAB) buf ~off:0;
+  Codec.encode codec (UInt63.of_int 0xAB) buf ~off:0;
   Alcotest.(check int) "byte" 0xAB (Bytes.get_uint8 buf 0);
   let decoded = decode_ok (Codec.decode codec buf ~off:0) in
-  Alcotest.check u63 "roundtrip" (UInt63.v 0xAB) decoded
+  Alcotest.check u63 "roundtrip" (UInt63.of_int 0xAB) decoded
 
 let test_uint_5byte_le () =
   let codec =
     let open Codec in
-    v "U5LE"
+    make "U5LE"
       (fun v -> v)
-      [ (Field.v "V" (uint ~endian:Wire.Little 5) $ fun v -> v) ]
+      [ (Field.make "V" (uint ~endian:Wire.Little 5) $ fun v -> v) ]
   in
   (* 40 bits: holds on every platform because the value lives in a
      [Optint.Int63.t], not a native int. *)
@@ -1022,14 +1040,14 @@ let test_uint_5byte_le () =
   Alcotest.check u63 "roundtrip" value decoded
 
 let test_uint_var_dynamic () =
-  let f_n = Field.v "N" uint8 in
+  let f_n = Field.make "N" uint8 in
   let codec =
     let open Codec in
-    v "UDyn"
+    make "UDyn"
       (fun n value -> (n, value))
       [
         (f_n $ fun (n, _) -> n);
-        (Field.v "Value" (uint_var (Field.ref f_n)) $ fun (_, v) -> v);
+        (Field.make "Value" (uint_var (Field.ref f_n)) $ fun (_, v) -> v);
       ]
   in
   (* n=2 -> 2-byte BE uint_var = 0x1234, layout: [02] [12 34] *)
@@ -1039,7 +1057,7 @@ let test_uint_var_dynamic () =
   Bytes.set_uint8 buf 2 0x34;
   let n, value = decode_ok (Codec.decode codec buf ~off:0) in
   Alcotest.(check int) "n" 2 (UInt8.to_int n);
-  Alcotest.check u63 "value" (UInt63.v 0x1234) value
+  Alcotest.check u63 "value" (UInt63.of_int 0x1234) value
 
 (* Encoding a fixed-size record of integers and bitfields allocates nothing in
    native code. The fields are at most 16 bits wide: a 32-bit store boxes an
@@ -1049,16 +1067,16 @@ let test_fixed_encode_allocates_nothing () =
   | Sys.Bytecode | Sys.Other _ -> ()
   | Sys.Native ->
       let codec =
-        Codec.v "Ints"
+        Codec.make "Ints"
           (fun a b c d e f -> (a, b, c, d, e, f))
           Codec.
             [
-              (Field.v "A" uint8 $ fun (a, _, _, _, _, _) -> a);
-              (Field.v "B" uint16be $ fun (_, b, _, _, _, _) -> b);
-              (Field.v "C" uint16 $ fun (_, _, c, _, _, _) -> c);
-              (Field.v "D" uint16be $ fun (_, _, _, d, _, _) -> d);
-              (Field.v "E" (bits ~width:4 U8) $ fun (_, _, _, _, e, _) -> e);
-              (Field.v "F" (bits ~width:4 U8) $ fun (_, _, _, _, _, f) -> f);
+              (Field.make "A" uint8 $ fun (a, _, _, _, _, _) -> a);
+              (Field.make "B" uint16be $ fun (_, b, _, _, _, _) -> b);
+              (Field.make "C" uint16 $ fun (_, _, c, _, _, _) -> c);
+              (Field.make "D" uint16be $ fun (_, _, _, d, _, _) -> d);
+              (Field.make "E" (bits ~width:4 U8) $ fun (_, _, _, _, e, _) -> e);
+              (Field.make "F" (bits ~width:4 U8) $ fun (_, _, _, _, _, f) -> f);
             ]
       in
       let buf = Bytes.of_string "\x01\x02\x03\x04\x05\x06\x07\x5a" in
@@ -1086,23 +1104,23 @@ let region_roundtrip label codec input =
   Alcotest.(check string) (label ^ ": encode") input (Bytes.to_string out)
 
 let region_pair =
-  Codec.v "RegionPair"
+  Codec.make "RegionPair"
     (fun a b -> (a, b))
-    Codec.[ Field.v "a" uint8 $ fst; Field.v "b" uint8 $ snd ]
+    Codec.[ Field.make "a" uint8 $ fst; Field.make "b" uint8 $ snd ]
 
-let f_rn = Field.v "n" uint8
+let f_rn = Field.make "n" uint8
 
 let region_codec name field =
-  Codec.v name
+  Codec.make name
     (fun n r t -> (n, r, t))
     Codec.
       [
         (f_rn $ fun (n, _, _) -> n);
         (field $ fun (_, r, _) -> r);
-        (Field.v "t" uint8 $ fun (_, _, t) -> t);
+        (Field.make "t" uint8 $ fun (_, _, t) -> t);
       ]
 
-let region name typ = region_codec name (Field.v "r" typ)
+let region name typ = region_codec name (Field.make "r" typ)
 
 let test_field_sized_region () =
   let pair = codec region_pair in
@@ -1127,12 +1145,12 @@ let test_field_sized_region () =
   region_roundtrip "optional, present" gated "\004\x0a\x0b\x00\x00\x0c";
   region_roundtrip "optional, absent" gated "\000\x0c";
   let outer =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun x i -> (x, i))
       Codec.
         [
-          Field.v "x" uint8 $ fst;
-          Field.v "i"
+          Field.make "x" uint8 $ fst;
+          Field.make "i"
             (codec (region "Inner" (nested ~size:(Field.ref f_rn) pair)))
           $ snd;
         ]
@@ -1162,7 +1180,7 @@ let suite =
         test_set_bits_no_silent_truncation;
       Alcotest.test_case "exact width: map reaches the inner typ" `Quick
         test_map_inherits_exact_width;
-      Alcotest.test_case "exact width: UInt32.v range" `Quick
+      Alcotest.test_case "exact width: UInt32.of_int range" `Quick
         test_uint32_of_int_range;
       Alcotest.test_case "exact width: int64 carrier has no range" `Quick
         test_encode_int64_carrier_has_no_range;
@@ -1172,7 +1190,7 @@ let suite =
         test_fixed_encode_allocates_nothing;
       Alcotest.test_case "4-byte signed fields preserve the wire" `Quick
         test_four_byte_signed_preserves_wire;
-      Alcotest.test_case "exact width: SInt32.v range" `Quick
+      Alcotest.test_case "exact width: SInt32.of_int range" `Quick
         test_sint32_of_int_range;
       Alcotest.test_case "exact byte field: literal size" `Quick
         test_exact_byte_field_literal_size;

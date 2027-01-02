@@ -27,18 +27,18 @@ reads at a constant offset, and that shape is what makes the module fast
 | Step | Values |
 |---|---|
 | Describe: types | `uint8` ... `uint64be`, `int8` ... `int64be`, `float32` ... `float64be`, `uint`, `uint_var`, `bits`, `bit`, `map`, `lookup`, `enum`, `enum_open`, `variants`, `casetype`, `case`, `default`, `array`, `array_seq`, `byte_array`, `byte_array_where`, `byte_slice`, `rest_bytes`, `zeroterm`, `zeroterm_at_most`, `all_bytes`, `all_zeros`, `empty`, `nested`, `nested_at_most`, `codec`, `fixed_size` |
-| Describe: fields | `Field.v`, `Field.optional`, `Field.optional_or`, `Field.repeat`, `Field.repeat_seq`, `Field.union`, `Field.anon`, `Field.ref`, `Field.int64`, `Field.name`, `Field.typ`, `Field.where`, `Field.action`, `Field.doc` |
-| Describe: constraints and sizes | `Field.v ~where`, `Expr.*`, `int`, `sizeof`, `sizeof_this`, `is_finite`, `is_nan`, `Param.input`, `Param.output`, `Param.expr`, `Action.*` |
-| Describe: the record | `Codec.( $ )`, `Codec.v`, `Codec.layer`, `Codec.opt_layer`, `Codec.( / )`, `Codec.( // )`, `Codec.name`, `Codec.rename`, `Codec.doc`, `Codec.min_size`, `Codec.fixed_size`, `Ascii.of_codec` |
+| Describe: fields | `Field.make`, `Field.optional`, `Field.optional_or`, `Field.repeat`, `Field.repeat_seq`, `Field.union`, `Field.anon`, `Field.ref`, `Field.int64`, `Field.name`, `Field.typ`, `Field.where`, `Field.action`, `Field.doc` |
+| Describe: constraints and sizes | `Field.make ~where`, `Expr.*`, `int`, `sizeof`, `sizeof_this`, `is_finite`, `is_nan`, `Param.input`, `Param.output`, `Param.expr`, `Action.*` |
+| Describe: the record | `Codec.( $ )`, `Codec.make`, `Codec.layer`, `Codec.opt_layer`, `Codec.( / )`, `Codec.( // )`, `Codec.name`, `Codec.rename`, `Codec.doc`, `Codec.min_size`, `Codec.fixed_size`, `Ascii.of_codec` |
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |
 | Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp`, `Param.get` |
 | Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.fold`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
-| Generate | `Wire_gen.fold`, `Wire_gen.reduce`, `Wire_gen.map`, `Wire_ocaml.v`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
+| Generate | `Wire_gen.fold`, `Wire_gen.reduce`, `Wire_gen.map`, `Wire_ocaml.make`, `Wire_ocaml.main`, `Wire_rust.make`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
 ```ocaml
-let apid = Codec.(Field.v "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
-let packet = Codec.v "SpacePacket" make Codec.[ ...; apid; ... ]
+let apid = Codec.(Field.make "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
+let packet = Codec.make "SpacePacket" make Codec.[ ...; apid; ... ]
 
 let reroute buf ~off ~from ~to_ =
   match View.check packet buf ~off with
@@ -53,10 +53,10 @@ field itself:
 
 ```ocaml
 let ihl =
-  Field.v "ihl" (bits ~width:4 U8) ~where:(fun ihl -> Expr.(Field.ref ihl >= int 5))
+  Field.make "ihl" (bits ~width:4 U8) ~where:(fun ihl -> Expr.(Field.ref ihl >= int 5))
 
 let total_length =
-  Field.v "total_length" uint16be ~where:(fun len ->
+  Field.make "total_length" uint16be ~where:(fun len ->
       Expr.(Field.ref len >= (Field.ref ihl lsl int 2)))
 ```
 
@@ -78,7 +78,7 @@ refines no array. `enum` membership is a property of the type too.
 `Field.optional`, `Field.repeat` and `Field.repeat_seq` take no `~where`,
 since EverParse refines no list and no field whose presence the bytes decide.
 A constraint on an optional value goes on a field of the sub-codec it holds.
-`Codec.v` raises `Invalid_argument` on a `~where` on a byte span, an array, a
+`Codec.make` raises `Invalid_argument` on a `~where` on a byte span, an array, a
 sub-codec or a casetype, and on one that reads a field after its own.
 
 ## Views and writes
@@ -88,7 +88,7 @@ sub-codec or a casetype, and on one that reads a field after its own.
 buffer, the offset or the window.
 
 `View.get v f` and `View.set v f x` take the field `f` bound with `$`, the
-same value `Codec.v` and `View.fold` take. The view finds `f` in its own
+same value `Codec.make` and `View.fold` take. The view finds `f` in its own
 codec by the `Field.t` it binds, so a field bound in another codec of the
 same record type reads its place in this one. A field the codec does not
 hold is a misuse and raises. The view holds its parameters, so a field that
@@ -181,23 +181,23 @@ The expressions are checked when the reduction is applied to a codec. Every
 value computed from the fields stays inside (-2^61, 2^61), so OCaml's `int`
 and Rust's `i64` compute the same, and a division or a remainder by zero is
 0. `Expr.previous` reads
-a record the check has passed. It has no 3D form, so `Codec.v`,
-`Field.v ~where` and the actions refuse it, and the codec's projection does
+a record the check has passed. It has no 3D form, so `Codec.make`,
+`Field.make ~where` and the actions refuse it, and the codec's projection does
 not change when a reduction is declared over it. An action cannot hold the
 previous value either, since an action's expression never reads an output,
 which 3D holds as a pointer ([projection.md](projection.md#arithmetic)).
 
-Because a reduction is data, the generator compiles it. `Wire_ocaml.v
+Because a reduction is data, the generator compiles it. `Wire_ocaml.make
 ~reduces:[ Wire_gen.reduce ~name:"frame_loss" frame_loss ]` gives the
 module `frame_loss : ?stride:int -> ?offs:int array -> ?lens:int array ->
 ?off:int -> ?len:int -> ?init:int -> bytes -> (int, Error.t * int) result`. It runs on the walks of a fold of the
 fields the expressions read, and evaluates them as straight-line code with
-no closure of the caller's. `Wire_rust.v ~reduces` gives
+no closure of the caller's. `Wire_rust.make ~reduces` gives
 `frame_loss(buf, Records::Slots(1115), None)`, a plain loop over
 `chunks_exact`. Its last argument is the starting value, and it takes no
 region: a Rust caller passes the slice of the region as `buf`.
 
-On OxCaml, `Wire_ocaml.v ~simd:true` reads `frame_loss`'s records sixteen at
+On OxCaml, `Wire_ocaml.make ~simd:true` reads `frame_loss`'s records sixteen at
 a time, the master channel frame count of each in an 8-bit lane of one SIMD
 register. Its fields share a byte and its values lie in a byte, so the lanes
 compute modulo 256 and compare exactly. A reduction whose fields span the
@@ -223,7 +223,7 @@ name, its generated OCaml and Rust forms, and the reason where they differ:
 | `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
-| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records, init)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64`, and a slice of `buf` is the region `~off ~len` |
+| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records, init)`, declared by `Wire_rust.make ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64`, and a slice of `buf` is the region `~off ~len` |
 | `Codec.decode ~len c buf ~off` | `M.decode ~len buf ~off` for a codec of variable size, `M.decode buf ~off` otherwise | `decode(buf, off, len)` for a codec of variable size, `decode(buf, off)` otherwise | `decode` takes the window `check` takes |
 | `Codec.encode c r buf ~off : unit` | `M.encode r buf ~off : unit` | `encode(&r, buf, off) -> Result<(), Error>` | OCaml raises `Invalid_argument` on a record the decoder would refuse, as `Codec.encode` does. Rust answers that error as an `Err`: no input makes the Rust module panic, and a record the caller builds is input |
 | `Codec.size c r : int` | `M.size r : int` | `size(&r) -> Result<usize, Error>` | as `encode`: OCaml raises `Invalid_argument` where `encode` does, Rust answers the `Err` |

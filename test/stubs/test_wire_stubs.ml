@@ -1122,11 +1122,11 @@ let check_kinds_follow_visitor codec =
    and action codecs. *)
 
 let scalars_codec =
-  let f_a = Field.v "a" uint8 in
-  let f_b = Field.v "b" uint16be in
-  let f_c = Field.v "c" uint32be in
+  let f_a = Field.make "a" uint8 in
+  let f_b = Field.make "b" uint16be in
+  let f_c = Field.make "c" uint32be in
   let open Codec in
-  v "PureUint"
+  make "PureUint"
     (fun a b c -> (a, b, c))
     [
       (f_a $ fun (a, _, _) -> a);
@@ -1135,19 +1135,19 @@ let scalars_codec =
     ]
 
 let bitfields_codec =
-  let f_hi = Field.v "hi" (bits ~width:4 U8) in
-  let f_lo = Field.v "lo" (bits ~width:4 U8) in
+  let f_hi = Field.make "hi" (bits ~width:4 U8) in
+  let f_lo = Field.make "lo" (bits ~width:4 U8) in
   let open Codec in
-  v "PureBitfield"
+  make "PureBitfield"
     (fun hi lo -> (hi, lo))
     [ (f_hi $ fun (h, _) -> h); (f_lo $ fun (_, l) -> l) ]
 
 let mixed_codec =
-  let f_version = Field.v "version" (bits ~width:4 U8) in
-  let f_flags = Field.v "flags" (bits ~width:4 U8) in
-  let f_length = Field.v "length" uint16be in
+  let f_version = Field.make "version" (bits ~width:4 U8) in
+  let f_flags = Field.make "flags" (bits ~width:4 U8) in
+  let f_length = Field.make "length" uint16be in
   let open Codec in
-  v "MixedOutput"
+  make "MixedOutput"
     (fun v f l -> (v, f, l))
     [
       (f_version $ fun (v, _, _) -> v);
@@ -1156,27 +1156,29 @@ let mixed_codec =
     ]
 
 let byte_array_codec =
-  let f_tag = Field.v "tag" uint8 in
-  let f_payload = Field.v "payload" (byte_array ~size:(int 4)) in
+  let f_tag = Field.make "tag" uint8 in
+  let f_payload = Field.make "payload" (byte_array ~size:(int 4)) in
   let open Codec in
-  v "ByteArrayOut"
+  make "ByteArrayOut"
     (fun tag payload -> (tag, payload))
     [ (f_tag $ fun (t, _) -> t); (f_payload $ fun (_, p) -> p) ]
 
 let constrained_codec =
-  let f_x = Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8 in
+  let f_x =
+    Field.make "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
+  in
   let open Codec in
-  v "ConstrainedOut" (fun x -> x) [ (f_x $ fun x -> x) ]
+  make "ConstrainedOut" (fun x -> x) [ (f_x $ fun x -> x) ]
 
 let with_existing_action_codec =
   let out_len = Param.output "out_len" uint16be in
-  let f_len = Field.v "len" uint16be in
+  let f_len = Field.make "len" uint16be in
   let f_data =
-    Field.v "data" uint8
+    Field.make "data" uint8
       ~action:(Action.on_success [ Action.assign out_len (Field.ref f_len) ])
   in
   let open Codec in
-  v "WithAction"
+  make "WithAction"
     (fun len data -> (len, data))
     [ (f_len $ fun (l, _) -> l); (f_data $ fun (_, d) -> d) ]
 
@@ -1355,14 +1357,14 @@ let test_e2e_nested_wide () =
   else begin
     let wide = map ~decode:Fun.id ~encode:Fun.id uint64be in
     let inner =
-      Codec.v "WideIn"
+      Codec.make "WideIn"
         (fun w g -> (w, g))
-        Codec.[ Field.v "w" wide $ fst; Field.v "g" uint8 $ snd ]
+        Codec.[ Field.make "w" wide $ fst; Field.make "g" uint8 $ snd ]
     in
     let codec =
-      Codec.v "WideTop"
+      Codec.make "WideTop"
         (fun t i -> (t, i))
-        Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+        Codec.[ Field.make "t" uint8 $ fst; Field.make "i" (codec inner) $ snd ]
     in
     let frame = Bytes.of_string "\001\x81\x23\x45\x67\x89\xab\xcd\xef\007" in
     let expected =
@@ -1422,20 +1424,20 @@ let hex s =
 let test_e2e_nested_bytes () =
   if not has_3d then ()
   else begin
-    let f_len = Field.v "len" uint16be in
+    let f_len = Field.make "len" uint16be in
     let inner =
-      Codec.v "SpanIn"
+      Codec.make "SpanIn"
         (fun len key -> (len, key))
         Codec.
           [
             f_len $ fst;
-            Field.v "key" (byte_array ~size:(Field.ref f_len)) $ snd;
+            Field.make "key" (byte_array ~size:(Field.ref f_len)) $ snd;
           ]
     in
     let codec =
-      Codec.v "SpanTop"
+      Codec.make "SpanTop"
         (fun t i -> (t, i))
-        Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+        Codec.[ Field.make "t" uint8 $ fst; Field.make "i" (codec inner) $ snd ]
     in
     let frame = Bytes.of_string "\007\000\003\xab\xcd\xef" in
     let expected =
@@ -1551,27 +1553,28 @@ int main(void) {
 let test_e2e_bytes_after_variable () =
   if not has_3d then ()
   else begin
-    let f_len = Field.v "len" uint16be in
+    let f_len = Field.make "len" uint16be in
     let inner =
-      Codec.v "VarIn"
+      Codec.make "VarIn"
         (fun len key -> (len, key))
         Codec.
           [
             f_len $ fst;
-            Field.v "key" (byte_array ~size:(Field.ref f_len)) $ snd;
+            Field.make "key" (byte_array ~size:(Field.ref f_len)) $ snd;
           ]
     in
-    let f_n = Field.v "n" uint8 in
+    let f_n = Field.make "n" uint8 in
     let codec =
-      Codec.v "VarTop"
+      Codec.make "VarTop"
         (fun n pre i tail -> (n, pre, i, tail))
         Codec.
           [
             (f_n $ fun (n, _, _, _) -> n);
-            ( Field.v "pre" (byte_array ~size:(Field.ref f_n))
+            ( Field.make "pre" (byte_array ~size:(Field.ref f_n))
             $ fun (_, p, _, _) -> p );
-            (Field.v "i" (codec inner) $ fun (_, _, i, _) -> i);
-            (Field.v "tail" (byte_array ~size:(int 2)) $ fun (_, _, _, t) -> t);
+            (Field.make "i" (codec inner) $ fun (_, _, i, _) -> i);
+            ( Field.make "tail" (byte_array ~size:(int 2)) $ fun (_, _, _, t) ->
+              t );
           ]
     in
     let buf =

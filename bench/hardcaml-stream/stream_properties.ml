@@ -25,17 +25,17 @@ let keep_equivalence () =
 
 let plan () =
   let open Wire in
-  let size_f = Field.v "size" uint8 in
+  let size_f = Field.make "size" uint8 in
   let codec =
-    Codec.v "StreamProof"
+    Codec.make "StreamProof"
       (fun n payload -> (n, payload))
       Codec.
         [
           size_f $ fst;
-          Field.v "payload" (byte_slice ~size:(Field.ref size_f)) $ snd;
+          Field.make "payload" (byte_slice ~size:(Field.ref size_f)) $ snd;
         ]
   in
-  Wire_ocaml.Plan.v codec
+  Wire_ocaml.Plan.make codec
 
 let counter_population spec finish deliver =
   let stage1 = S.reg spec finish in
@@ -311,7 +311,7 @@ let circuit packing =
   let output_ready = S.input "output_ready" 1 in
   let keep = S.input "input_keep" 2 and error = S.input "input_error" 1 in
   let stream =
-    H.Stream.v ~packing ~capacity:1 ~max_length:3 ~clock ~reset ~valid ~last
+    H.Stream.make ~packing ~capacity:1 ~max_length:3 ~clock ~reset ~valid ~last
       ~output_ready ~data:(S.input "input_data" 16) ~keep ~error (plan ())
   in
   let output_valid = H.Stream.output_valid stream in

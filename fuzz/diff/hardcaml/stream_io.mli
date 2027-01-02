@@ -30,7 +30,7 @@ val statistics : t -> statistics
 (** Completed inputs awaiting metadata at the peak, and completed inputs
     cancelled by reset, during the most recent run. *)
 
-val v :
+val make :
   packing:Wire_hardcaml.Stream.packing ->
   bytes:int ->
   capacity:int ->

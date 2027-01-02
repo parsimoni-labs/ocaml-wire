@@ -65,11 +65,11 @@ let codecs =
   @ List.map (fun (label, Any c, _) -> (label, Codec c)) schemas
 
 (* The declaration of [c] whose fold hands out every field the references
-   name that [Wire_gen.v] takes in a fold. Raises [Invalid_argument] where
-   [Wire_gen.v] refuses [c]. *)
+   name that [Wire_gen.make] takes in a fold. Raises [Invalid_argument] where
+   [Wire_gen.make] refuses [c]. *)
 let declared c =
   let declare paths =
-    Wire_gen.v ~name:"m" ~folds:[ Wire_gen.fold_paths paths ] c
+    Wire_gen.make ~name:"m" ~folds:[ Wire_gen.fold_paths paths ] c
   in
   let leaves = Fold_paths.accepted declare (Fold_paths.leaves c) in
   declare (List.map (fun (l : Fold_paths.leaf) -> l.path) leaves)
@@ -155,7 +155,7 @@ let proof ~ox ~held ~coverage r op : Fstar_case.proof =
 
 (* The fields of [c]'s records, or why the glue cannot name its accessors. *)
 let record c =
-  match Record.v c with
+  match Record.make c with
   | r -> Ok r
   | exception Invalid_argument why ->
       Error ("the glue names no accessor of the codec: " ^ why)
@@ -215,7 +215,7 @@ let fstar_case ~id ~label c m =
       }
   | _ -> assert false
 
-(* The case of every codec [Wire_gen.v] declares, its trees all checked, and
+(* The case of every codec [Wire_gen.make] declares, its trees all checked, and
    the refusal of every other. *)
 let cases () =
   List.partition_map

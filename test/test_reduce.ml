@@ -8,14 +8,14 @@ let error = Alcotest.testable Error.pp ( = )
 
 (* A two-byte record: a sequence number and a flag byte that must be below
    16. *)
-let f_seq = Field.v "seq" uint8
+let f_seq = Field.make "seq" uint8
 
 let f_flags =
-  Field.v "flags" uint8 ~where:(fun f -> Expr.(Field.ref f < int 16))
+  Field.make "flags" uint8 ~where:(fun f -> Expr.(Field.ref f < int 16))
 
 let seq = Codec.(f_seq $ fst)
 let flags = Codec.(f_flags $ snd)
-let codec = Codec.v "Rec" (fun s f -> (s, f)) Codec.[ seq; flags ]
+let codec = Codec.make "Rec" (fun s f -> (s, f)) Codec.[ seq; flags ]
 
 let records l =
   let buf = Bytes.create (2 * List.length l) in
@@ -142,7 +142,7 @@ let raises msg f =
 let test_refused_expressions () =
   let reduce e () = View.reduce codec (Reduce.sum e) Bytes.empty in
   raises "lnot" (reduce Expr.(lnot (Field.ref f_seq)));
-  raises "a field of another codec" (reduce (Field.ref (Field.v "x" uint8)));
+  raises "a field of another codec" (reduce (Field.ref (Field.make "x" uint8)));
   raises "a first value that reads a field"
     (reduce (Expr.previous ~first:(Field.ref f_seq) (Field.ref f_seq)));
   raises "a previous under another"
@@ -156,8 +156,8 @@ let test_refused_expressions () =
   raises "a subtraction then a mask"
     (reduce Expr.((Field.ref f_seq - int 1) land int 0xFF));
   raises "sizeof_this" (reduce sizeof_this);
-  let wide = Field.v "w" uint64 in
-  let c = Codec.v "W" Fun.id Codec.[ wide $ Fun.id ] in
+  let wide = Field.make "w" uint64 in
+  let c = Codec.make "W" Fun.id Codec.[ wide $ Fun.id ] in
   raises "a 64-bit field" (fun () ->
       View.reduce c (Reduce.sum (Field.ref wide)) Bytes.empty)
 
@@ -179,15 +179,16 @@ let test_refusal_text () =
 (* Expr.previous is read only in a reduction. *)
 let test_previous_elsewhere () =
   let lag = Expr.previous ~first:(int 0) (Field.ref f_seq) in
-  raises "Field.v ~where" (fun () ->
-      Field.v "y" uint8 ~where:(fun y -> Expr.(Field.ref y = lag)));
+  raises "Field.make ~where" (fun () ->
+      Field.make "y" uint8 ~where:(fun y -> Expr.(Field.ref y = lag)));
   let out = Param.output "out" uint8 in
   raises "Action.assign" (fun () -> Action.assign out lag);
   raises "Action.var" (fun () -> Action.var "v" lag);
   raises "Action.if_" (fun () -> Action.if_ Expr.(lag = int 0) []);
   raises "Action.return_bool" (fun () -> Action.return_bool Expr.(lag = int 0));
-  raises "Codec.v, a size" (fun () ->
-      Codec.v "S" Fun.id Codec.[ Field.v "d" (byte_array ~size:lag) $ Fun.id ])
+  raises "Codec.make, a size" (fun () ->
+      Codec.make "S" Fun.id
+        Codec.[ Field.make "d" (byte_array ~size:lag) $ Fun.id ])
 
 (* {1 Folds} *)
 
@@ -210,8 +211,8 @@ let test_fold_order () =
   check "in order" 7123 [ (1, 0); (2, 0); (3, 0) ];
   check "the other way" 7321 [ (3, 0); (2, 0); (1, 0) ]
 
-let byte = Field.v "b" uint8
-let byte_codec = Codec.v "Byte" Fun.id Codec.[ byte $ Fun.id ]
+let byte = Field.make "b" uint8
+let byte_codec = Codec.make "Byte" Fun.id Codec.[ byte $ Fun.id ]
 
 (* The published FNV-1a hashes of "foobar": the 32-bit one, masked at each
    byte, and the low 63 bits of the 64-bit one, which the product wraps at. *)
@@ -359,12 +360,12 @@ let test_fold_expressions () =
   raises "a sum of the running value" (reduce (Reduce.sum !leaked));
   raises "a count of the running value"
     (reduce (Reduce.count Expr.(!leaked = int 0)));
-  raises "Field.v ~where" (fun () ->
-      Field.v "y" uint8 ~where:(fun y -> Expr.(Field.ref y = !leaked)));
+  raises "Field.make ~where" (fun () ->
+      Field.make "y" uint8 ~where:(fun y -> Expr.(Field.ref y = !leaked)));
   raises "Action.var" (fun () -> Action.var "v" !leaked);
-  raises "Codec.v, a size" (fun () ->
-      Codec.v "S" Fun.id
-        Codec.[ Field.v "d" (byte_array ~size:!leaked) $ Fun.id ])
+  raises "Codec.make, a size" (fun () ->
+      Codec.make "S" Fun.id
+        Codec.[ Field.make "d" (byte_array ~size:!leaked) $ Fun.id ])
 
 (* {1 Starting values and regions} *)
 

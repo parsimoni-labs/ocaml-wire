@@ -130,8 +130,8 @@ val type_name : value -> string
 
 (** {1 Modules} *)
 
-val v : ?disabled:string -> file:string -> string -> ctx
-(** [v ?disabled ~file src] is a walk of the module [src], read from [file],
+val make : ?disabled:string -> file:string -> string -> ctx
+(** [make ?disabled ~file src] is a walk of the module [src], read from [file],
     taking the check [disabled] as never failing. *)
 
 val load_reference : ctx -> file:string -> string -> unit

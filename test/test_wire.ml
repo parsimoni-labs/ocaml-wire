@@ -116,7 +116,9 @@ let test_byte_slice_zero () =
         "decode_typ zero slice length" 0
         (Bytesrw.Bytes.Slice.length s)
   | Error e -> Alcotest.failf "decode_typ rejected zero slice: %a" Error.pp e);
-  let c = Codec.v "BS0" (fun s -> s) Codec.[ (Field.v "s" t $ fun s -> s) ] in
+  let c =
+    Codec.make "BS0" (fun s -> s) Codec.[ (Field.make "s" t $ fun s -> s) ]
+  in
   match Codec.decode c (Bytes.create 0) ~off:0 with
   | Ok s ->
       Alcotest.(check int)
@@ -155,7 +157,7 @@ let test_int8_negative () =
 
 let test_int8_full_range () =
   for i = -128 to 127 do
-    let s = encode_typ int8 (SInt8.v i) in
+    let s = encode_typ int8 (SInt8.of_int i) in
     Alcotest.(check int)
       (Fmt.str "%d" i) i
       (SInt8.to_int (decode_ok (decode_typ int8 s)))
@@ -231,18 +233,18 @@ let test_float32_bits_roundtrip () =
     ]
 
 let finite_field name typ =
-  let template = Field.v name typ in
-  Field.v name ~where:(fun _ -> is_finite template) typ
+  let template = Field.make name typ in
+  Field.make name ~where:(fun _ -> is_finite template) typ
 
 let finite_codec () =
   let f_v = finite_field "v" float64be in
-  Codec.v "Tel" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
+  Codec.make "Tel" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
 
 let test_finite_refuses_mapped () =
   let scaled =
     map ~decode:(fun x -> x *. 2.) ~encode:(fun x -> x /. 2.) float64
   in
-  let f = Field.v "scaled" scaled in
+  let f = Field.make "scaled" scaled in
   Alcotest.check_raises "is_finite"
     (Invalid_argument
        "Wire.is_finite: field \"scaled\" is not a float32 or a float64")
@@ -278,12 +280,12 @@ let test_finite_rejects_inf () =
    lies in the record. *)
 let test_float_constraint_offset () =
   let codec typ =
-    Codec.v "At"
+    Codec.make "At"
       (fun n f -> (n, f))
       Codec.
         [
-          Field.v "n" uint8 $ fst;
-          Field.v "f" typ ~where:(fun f -> Expr.(Field.ref f <> int 0)) $ snd;
+          Field.make "n" uint8 $ fst;
+          Field.make "f" typ ~where:(fun f -> Expr.(Field.ref f <> int 0)) $ snd;
         ]
   in
   let check name typ size =
@@ -306,13 +308,15 @@ let test_float_constraint_offset () =
 
 let test_rest_of_buffer_codec () =
   let total = Param.input "total" int32be in
-  let f_h = Field.v "Header" uint8 in
-  let f_d = Field.v "Data" (rest_bytes total) in
+  let f_h = Field.make "Header" uint8 in
+  let f_d = Field.make "Data" (rest_bytes total) in
   let codec =
-    Codec.v "RestDemo" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
+    Codec.make "RestDemo" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
   in
   let buf = Bytes.of_string "\x01HELLO" in
-  let env = Codec.env codec |> Param.bind total (SInt32.v (Bytes.length buf)) in
+  let env =
+    Codec.env codec |> Param.bind total (SInt32.of_int (Bytes.length buf))
+  in
   match Codec.decode ~env codec buf ~off:0 with
   | Ok (h, d) ->
       Alcotest.(check int) "header" 1 (UInt8.to_int h);
@@ -321,10 +325,10 @@ let test_rest_of_buffer_codec () =
 
 let test_all_bytes_in_codec () =
   (* The buffer length bounds an [all_bytes] field, with no length param. *)
-  let f_h = Field.v "Header" uint8 in
-  let f_d = Field.v "Data" all_bytes in
+  let f_h = Field.make "Header" uint8 in
+  let f_d = Field.make "Data" all_bytes in
   let codec =
-    Codec.v "Trailing" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
+    Codec.make "Trailing" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
   in
   let buf = Bytes.of_string "\x2AHello" in
   match Codec.decode codec buf ~off:0 with
@@ -336,15 +340,17 @@ let test_all_bytes_in_codec () =
 (* An embedded codec ending in [all_bytes] encodes to the size of its value,
    whether the tail is shorter or longer than the encoder's scratch buffer. *)
 let test_codec_all_bytes_tail () =
-  let f_h = Field.v "Header" uint8 in
-  let f_d = Field.v "Data" all_bytes in
+  let f_h = Field.make "Header" uint8 in
+  let f_d = Field.make "Data" all_bytes in
   let inner =
-    Codec.v "Inner" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
+    Codec.make "Inner" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
   in
-  let f_payload = Field.v "Payload" (codec inner) in
-  let outer = Codec.v "Outer" (fun p -> p) Codec.[ (f_payload $ fun p -> p) ] in
+  let f_payload = Field.make "Payload" (codec inner) in
+  let outer =
+    Codec.make "Outer" (fun p -> p) Codec.[ (f_payload $ fun p -> p) ]
+  in
   let roundtrip label tail =
-    let v = (UInt8.v 0x42, tail) in
+    let v = (UInt8.of_int 0x42, tail) in
     let sz = 1 + String.length tail in
     let buf = Bytes.create sz in
     Codec.encode outer v buf ~off:0;
@@ -361,10 +367,10 @@ let test_codec_all_bytes_tail () =
   roundtrip ">4096" (String.make 8192 'C')
 
 let test_all_zeros_in_codec () =
-  let f_h = Field.v "Tag" uint8 in
-  let f_p = Field.v "Pad" all_zeros in
+  let f_h = Field.make "Tag" uint8 in
+  let f_p = Field.make "Pad" all_zeros in
   let codec =
-    Codec.v "Padded" (fun h p -> (h, p)) Codec.[ f_h $ fst; f_p $ snd ]
+    Codec.make "Padded" (fun h p -> (h, p)) Codec.[ f_h $ fst; f_p $ snd ]
   in
   let ok_buf = Bytes.of_string "\x55\x00\x00\x00" in
   (match Codec.decode codec ok_buf ~off:0 with
@@ -384,20 +390,23 @@ let test_all_zeros_in_codec () =
    field after it, so it must be last, as a bare greedy field must. *)
 let test_reject_greedy_embedded_not_last () =
   let inner =
-    Codec.v "Inner"
+    Codec.make "Inner"
       (fun f z -> (f, z))
-      Codec.[ Field.v "f" float64be $ fst; Field.v "z" all_zeros $ snd ]
+      Codec.[ Field.make "f" float64be $ fst; Field.make "z" all_zeros $ snd ]
   in
   Alcotest.check_raises "greedy embedded sub-codec not last"
     (Invalid_argument
-       "Codec.v Outer: a field that consumes the rest of the buffer (all_bytes \
-        / all_zeros, or a sub-codec ending in one) must be the last field, but \
-        n is followed by more fields") (fun () ->
+       "Codec.make Outer: a field that consumes the rest of the buffer \
+        (all_bytes / all_zeros, or a sub-codec ending in one) must be the last \
+        field, but n is followed by more fields") (fun () ->
       ignore
-        (Codec.v "Outer"
+        (Codec.make "Outer"
            (fun n b -> (n, b))
            Codec.
-             [ Field.v "n" (codec inner) $ fst; Field.v "b" (bit uint8) $ snd ]))
+             [
+               Field.make "n" (codec inner) $ fst;
+               Field.make "b" (bit uint8) $ snd;
+             ]))
 
 let printable_byte b = Expr.(b >= int 0x20 && b <= int 0x7e)
 
@@ -574,23 +583,23 @@ let test_parse_param_with_params () =
   let out_len = Param.output "out_len" uint16be in
   let f_length_c = field "Length" uint16be in
   let f_length =
-    Field.v "Length"
+    Field.make "Length"
       ~where:(fun l -> Expr.(Field.ref l <= Param.expr max_len))
       ~action:
         (Action.on_success [ Action.assign out_len (field_ref f_length_c) ])
       uint16be
   in
   let c =
-    Codec.v "BoundedPayload"
+    Codec.make "BoundedPayload"
       (fun length data -> { length; data })
       Codec.
         [
           (f_length $ fun r -> r.length);
-          ( Field.v "Data" (byte_array ~size:(Field.ref f_length)) $ fun r ->
+          ( Field.make "Data" (byte_array ~size:(Field.ref f_length)) $ fun r ->
             r.data );
         ]
   in
-  let env = Codec.env c |> Param.bind max_len (UInt16.v 3) in
+  let env = Codec.env c |> Param.bind max_len (UInt16.of_int 3) in
   let buf = Bytes.of_string "\x00\x03abc" in
   match Codec.decode ~env c buf ~off:0 with
   | Ok _ ->
@@ -604,11 +613,11 @@ type param_payload = { payload : string }
 let param_codec () =
   let p_len = Param.input "len" uint8 in
   let c =
-    Codec.v "ParamPayload"
+    Codec.make "ParamPayload"
       (fun b -> { payload = b })
       Codec.
         [
-          ( Field.v "Data" (byte_array ~size:(Param.expr p_len)) $ fun r ->
+          ( Field.make "Data" (byte_array ~size:(Param.expr p_len)) $ fun r ->
             r.payload );
         ]
   in
@@ -618,7 +627,7 @@ let test_param_size_encode () =
   let c, p_len = param_codec () in
   List.iter
     (fun n ->
-      let env = Codec.env c |> Param.bind p_len (UInt8.v n) in
+      let env = Codec.env c |> Param.bind p_len (UInt8.of_int n) in
       let payload = String.make n 'A' in
       let buf = Bytes.create 32 in
       Codec.encode ~env c { payload } buf ~off:0;
@@ -632,7 +641,7 @@ let test_param_size_encode () =
 
 let test_param_encode_length_mismatch () =
   let c, p_len = param_codec () in
-  let env = Codec.env c |> Param.bind p_len (UInt8.v 4) in
+  let env = Codec.env c |> Param.bind p_len (UInt8.of_int 4) in
   let buf = Bytes.create 16 in
   match Codec.encode ~env c { payload = "ab" } buf ~off:0 with
   | () -> Alcotest.fail "expected Invalid_argument"
@@ -666,23 +675,23 @@ let test_parse_param_where_fail () =
   let out_len = Param.output "out_len" uint16be in
   let f_length_c = field "Length" uint16be in
   let f_length =
-    Field.v "Length"
+    Field.make "Length"
       ~where:(fun l -> Expr.(Field.ref l <= Param.expr max_len))
       ~action:
         (Action.on_success [ Action.assign out_len (field_ref f_length_c) ])
       uint16be
   in
   let c =
-    Codec.v "BoundedPayload"
+    Codec.make "BoundedPayload"
       (fun length data -> { length; data })
       Codec.
         [
           (f_length $ fun r -> r.length);
-          ( Field.v "Data" (byte_array ~size:(Field.ref f_length)) $ fun r ->
+          ( Field.make "Data" (byte_array ~size:(Field.ref f_length)) $ fun r ->
             r.data );
         ]
   in
-  let env = Codec.env c |> Param.bind max_len (UInt16.v 2) in
+  let env = Codec.env c |> Param.bind max_len (UInt16.of_int 2) in
   let buf = Bytes.of_string "\x00\x03abc" in
   match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected a constraint failure"
@@ -800,13 +809,13 @@ let test_sizeof_this_with_action () =
   (* An action reads [sizeof_this] as the size of the fixed prefix. *)
   let out = Param.output "out" uint32be in
   let c =
-    Codec.v "SizeofThisAction"
+    Codec.make "SizeofThisAction"
       (fun a b c -> { a; b; c })
       Codec.
         [
-          (Field.v "a" uint8 $ fun r -> r.a);
-          (Field.v "b" uint16be $ fun r -> r.b);
-          ( Field.v "c"
+          (Field.make "a" uint8 $ fun r -> r.a);
+          (Field.make "b" uint16be $ fun r -> r.b);
+          ( Field.make "c"
               ~action:(Action.on_success [ Action.assign out sizeof_this ])
               uint8
           $ fun r -> r.c );
@@ -824,28 +833,28 @@ let test_sizeof_this_with_action () =
 (* Encoding tests *)
 
 let test_encode_uint8 () =
-  let encoded = encode_typ uint8 (UInt8.v 0x42) in
+  let encoded = encode_typ uint8 (UInt8.of_int 0x42) in
   Alcotest.(check string) "uint8 encoding" "\x42" encoded
 
 let test_encode_uint16_le () =
-  let encoded = encode_typ uint16 (UInt16.v 0x0201) in
+  let encoded = encode_typ uint16 (UInt16.of_int 0x0201) in
   Alcotest.(check string) "uint16 le encoding" "\x01\x02" encoded
 
 let test_encode_uint16_be () =
-  let encoded = encode_typ uint16be (UInt16.v 0x0102) in
+  let encoded = encode_typ uint16be (UInt16.of_int 0x0102) in
   Alcotest.(check string) "uint16 be encoding" "\x01\x02" encoded
 
 let test_encode_uint32_le () =
-  let encoded = encode_typ uint32 (UInt32.v 0x04030201) in
+  let encoded = encode_typ uint32 (UInt32.of_int 0x04030201) in
   Alcotest.(check string) "uint32 le encoding" "\x01\x02\x03\x04" encoded
 
 let test_encode_uint32_be () =
-  let encoded = encode_typ uint32be (UInt32.v 0x01020304) in
+  let encoded = encode_typ uint32be (UInt32.of_int 0x01020304) in
   Alcotest.(check string) "uint32 be encoding" "\x01\x02\x03\x04" encoded
 
 let test_encode_array () =
   let t = array ~len:(int 3) uint8 in
-  let encoded = encode_typ t (List.map UInt8.v [ 1; 2; 3 ]) in
+  let encoded = encode_typ t (List.map UInt8.of_int [ 1; 2; 3 ]) in
   Alcotest.(check string) "array encoding" "\x01\x02\x03" encoded
 
 let seq_array : ('a, 'a array) seq_map =
@@ -872,17 +881,17 @@ let expect_direct_array_cardinality label typ value expected actual =
 let test_encode_array_cardinality () =
   let list = array ~len:(int 3) uint8 in
   expect_direct_array_cardinality "short list" list
-    (List.map UInt8.v [ 1; 2 ])
+    (List.map UInt8.of_int [ 1; 2 ])
     3 2;
   expect_direct_array_cardinality "long list" list
-    (List.map UInt8.v [ 1; 2; 3; 4 ])
+    (List.map UInt8.of_int [ 1; 2; 3; 4 ])
     3 4;
   let custom = array_seq seq_array ~len:(int 3) uint8 in
   expect_direct_array_cardinality "short custom sequence" custom
-    (Array.map UInt8.v [| 1; 2 |])
+    (Array.map UInt8.of_int [| 1; 2 |])
     3 2;
   expect_direct_array_cardinality "long custom sequence" custom
-    (Array.map UInt8.v [| 1; 2; 3; 4 |])
+    (Array.map UInt8.of_int [| 1; 2; 3; 4 |])
     3 4
 
 let expect_direct_repeat_encode_error label typ value =
@@ -897,7 +906,7 @@ let test_repeat_exact_budget_direct () =
   let fixed = Field.typ (Field.repeat "items" ~size:(int 2) uint16be) in
   expect_direct_repeat_encode_error "fixed underrun" fixed [];
   expect_direct_repeat_encode_error "fixed overshoot" fixed
-    [ UInt16.v 1; UInt16.v 2 ];
+    [ UInt16.of_int 1; UInt16.of_int 2 ];
   let fixed_remainder =
     Field.typ (Field.repeat "items" ~size:(int 1) uint16be)
   in
@@ -990,29 +999,30 @@ let check_invariant_encoding ~equal label typ codec value =
 let test_region_cardinality_contract () =
   let array_typ = array ~len:(int 3) uint8 in
   let array_codec =
-    Codec.v "InvariantArray" Fun.id Codec.[ Field.v "items" array_typ $ Fun.id ]
+    Codec.make "InvariantArray" Fun.id
+      Codec.[ Field.make "items" array_typ $ Fun.id ]
   in
   for n = 0 to 5 do
-    let values = List.init n UInt8.v in
+    let values = List.init n UInt8.of_int in
     check_invariant_encoding ~equal:(List.equal UInt8.equal)
       (Fmt.str "array count %d" n)
       array_typ array_codec values
   done;
   let repeat_typ = Field.typ (Field.repeat "items" ~size:(int 4) uint16be) in
   let repeat_codec =
-    Codec.v "InvariantRepeat" Fun.id
-      Codec.[ Field.v "items" repeat_typ $ Fun.id ]
+    Codec.make "InvariantRepeat" Fun.id
+      Codec.[ Field.make "items" repeat_typ $ Fun.id ]
   in
   for n = 0 to 4 do
-    let values = List.init n UInt16.v in
+    let values = List.init n UInt16.of_int in
     check_invariant_encoding ~equal:(List.equal UInt16.equal)
       (Fmt.str "repeat count %d" n)
       repeat_typ repeat_codec values
   done;
   let nested_typ = nested ~size:(int 4) zeroterm in
   let nested_codec =
-    Codec.v "InvariantNested" Fun.id
-      Codec.[ Field.v "item" nested_typ $ Fun.id ]
+    Codec.make "InvariantNested" Fun.id
+      Codec.[ Field.make "item" nested_typ $ Fun.id ]
   in
   List.iter
     (fun value ->
@@ -1074,21 +1084,21 @@ let test_bits_roundtrip_all_combos () =
 (* Roundtrip tests *)
 
 let test_roundtrip_uint8 () =
-  roundtrip "roundtrip uint8" uint8 uint8_testable (UInt8.v 0x42)
+  roundtrip "roundtrip uint8" uint8 uint8_testable (UInt8.of_int 0x42)
 
 let test_roundtrip_uint16 () =
-  roundtrip "roundtrip uint16" uint16 uint16_testable (UInt16.v 0x1234)
+  roundtrip "roundtrip uint16" uint16 uint16_testable (UInt16.of_int 0x1234)
 
 let test_roundtrip_uint32 () =
   roundtrip "roundtrip uint32" uint32
     (Alcotest.testable UInt32.pp UInt32.equal)
-    (UInt32.v 0x12345678)
+    (UInt32.of_int 0x12345678)
 
 let test_roundtrip_array () =
   roundtrip "roundtrip array"
     (array ~len:(int 5) uint8)
     (Alcotest.list uint8_testable)
-    (List.map UInt8.v [ 1; 2; 3; 4; 5 ])
+    (List.map UInt8.of_int [ 1; 2; 3; 4; 5 ])
 
 let test_roundtrip_byte_array () =
   roundtrip "roundtrip byte_array"
@@ -1118,10 +1128,14 @@ let test_encode_rejects_unlisted_enum () =
   let closed = enum "Code" [ ("A", 1); ("B", 2) ] uint8 in
   let open_ = enum_open "Code" [ ("A", 1); ("B", 2) ] uint8 in
   expect_typ_encode_rejects "closed enum" ~names:[ "Code"; "got 99" ] (fun () ->
-      encode_typ closed (UInt8.v 99));
+      encode_typ closed (UInt8.of_int 99));
   expect_typ_decode_rejects "closed enum" closed "\099";
-  Alcotest.(check string) "listed value" "\002" (encode_typ closed (UInt8.v 2));
-  Alcotest.(check string) "open enum" "\099" (encode_typ open_ (UInt8.v 99))
+  Alcotest.(check string)
+    "listed value" "\002"
+    (encode_typ closed (UInt8.of_int 2));
+  Alcotest.(check string)
+    "open enum" "\099"
+    (encode_typ open_ (UInt8.of_int 99))
 
 let test_encode_rejects_non_zero_padding () =
   expect_typ_encode_rejects "all_zeros" ~names:[ "all_zeros"; "0x61" ]
@@ -1133,24 +1147,26 @@ let test_encode_rejects_non_zero_padding () =
 
 let test_encode_rejects_where_violation () =
   let c cond =
-    Codec.v "Where" Fun.id
-      Codec.[ Field.v "x" uint8 ~where:(fun _ -> cond) $ Fun.id ]
+    Codec.make "Where" Fun.id
+      Codec.[ Field.make "x" uint8 ~where:(fun _ -> cond) $ Fun.id ]
   in
   let refused = c Expr.(int 3 = int 7) in
   expect_typ_encode_rejects "where" ~names:[ "constraint" ] (fun () ->
-      Codec.to_string refused (UInt8.v 3));
+      Codec.to_string refused (UInt8.of_int 3));
   (match Codec.decode refused (Bytes.of_string "\003") ~off:0 with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "where: decode accepted \"\\003\"");
   Alcotest.(check string)
     "satisfied cond" "\003"
-    (Codec.to_string (c Expr.(int 7 = int 7)) (UInt8.v 3))
+    (Codec.to_string (c Expr.(int 7 = int 7)) (UInt8.of_int 3))
 
 (* [decode_typ] and [Codec.decode] both accept a code an open enum does not
    name. *)
 let test_enum_open_of_string_accepts_unlisted () =
   let typ = enum_open "Code" [ ("A", 1); ("B", 2); ("C", 3) ] uint8 in
-  let c = Codec.v "EO" (fun v -> v) Codec.[ (Field.v "v" typ $ fun v -> v) ] in
+  let c =
+    Codec.make "EO" (fun v -> v) Codec.[ (Field.make "v" typ $ fun v -> v) ]
+  in
   let unlisted = "\x32" in
   (match Codec.decode c (Bytes.of_string unlisted) ~off:0 with
   | Ok v ->
@@ -1200,10 +1216,10 @@ let test_enum_over_carrier_base () =
   | Error e -> Alcotest.failf "%a" Error.pp e);
   expect_typ_decode_rejects "unlisted code" closed "\x00\x00\x00\x63";
   expect_typ_encode_rejects "unlisted code" ~names:[ "Code32"; "got 99" ]
-    (fun () -> encode_typ closed (UInt32.v 99));
+    (fun () -> encode_typ closed (UInt32.of_int 99));
   Alcotest.(check string)
     "encode listed code" "\x00\x00\x00\x01"
-    (encode_typ closed (UInt32.v 1));
+    (encode_typ closed (UInt32.of_int 1));
   let open_ = enum_open "Code32" [ ("A", 1); ("B", 2) ] uint32be in
   match decode_typ open_ "\x00\x00\x00\x63" with
   | Ok v ->
@@ -1223,9 +1239,11 @@ let test_variants_over_carrier_base () =
 (* [decode_typ] of a truncated variable-size codec returns [Error], even when
    the length field it sizes the span from is missing. *)
 let test_of_string_truncated_variable_codec () =
-  let len = Field.v "len" uint8 in
-  let data = Field.v "data" (byte_array ~size:(Field.ref len)) in
-  let c = Codec.v "Sized" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ] in
+  let len = Field.make "len" uint8 in
+  let data = Field.make "data" (byte_array ~size:(Field.ref len)) in
+  let c =
+    Codec.make "Sized" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
+  in
   let typ = codec c in
   List.iter
     (fun s ->
@@ -1240,10 +1258,10 @@ let test_of_string_truncated_variable_codec () =
 (* [View.check] returns [Error] on a buffer too short for the fields a
    [~where] reads. *)
 let test_validate_short_buffer_no_crash () =
-  let len = Field.v "Len" ~where:(fun _ -> Expr.bool true) uint8 in
-  let data = Field.v "Data" (byte_array ~size:(Field.ref len)) in
+  let len = Field.make "Len" ~where:(fun _ -> Expr.bool true) uint8 in
+  let data = Field.make "Data" (byte_array ~size:(Field.ref len)) in
   let c =
-    Codec.v "VShort" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
+    Codec.make "VShort" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
   in
   match View.check c (Bytes.create 0) ~off:0 with
   | Ok _ -> Alcotest.fail "validate accepted an empty buffer"
@@ -1252,8 +1270,8 @@ let test_validate_short_buffer_no_crash () =
       Alcotest.failf "validate crashed on a short buffer: %s" m
 
 let test_validate_rejects_all_zeros_failure () =
-  let pad = Field.v "Pad" all_zeros in
-  let c = Codec.v "Zeros" Fun.id Codec.[ pad $ Fun.id ] in
+  let pad = Field.make "Pad" all_zeros in
+  let c = Codec.make "Zeros" Fun.id Codec.[ pad $ Fun.id ] in
   let bad = Bytes.of_string "\x00\x01\x00" in
   (match Codec.decode c bad ~off:0 with
   | Error _ -> ()
@@ -1269,10 +1287,10 @@ let test_validate_rejects_all_zeros_failure () =
 (* 3D reads a signed size as its unsigned bit pattern ([-1] is 255), so a
    span sized by an [int8] is refused when the codec is built. *)
 let test_validate_rejects_negative_byte_slice () =
-  let len = Field.v "Len" int8 in
-  let data = Field.v "Data" (byte_slice ~size:(Field.ref len)) in
+  let len = Field.make "Len" int8 in
+  let data = Field.make "Data" (byte_slice ~size:(Field.ref len)) in
   match
-    Codec.v "SignedSlice" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
+    Codec.make "SignedSlice" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
   with
   | _ -> Alcotest.fail "a span sized by an int8 was accepted"
   | exception Invalid_argument _ -> ()
@@ -1290,23 +1308,25 @@ let check_decode_and_validate_reject label c bad =
       Alcotest.failf "validate crashed on %s: %s" label m
 
 let test_validate_rejects_short_byte_array () =
-  let data = Field.v "Data" (byte_array ~size:(int 5)) in
-  let c = Codec.v "FixedBytes" Fun.id Codec.[ data $ Fun.id ] in
+  let data = Field.make "Data" (byte_array ~size:(int 5)) in
+  let c = Codec.make "FixedBytes" Fun.id Codec.[ data $ Fun.id ] in
   check_decode_and_validate_reject "short byte_array" c (Bytes.of_string "abcd")
 
 let test_validate_rejects_short_byte_slice () =
-  let data = Field.v "Data" (byte_slice ~size:(int 3)) in
-  let c = Codec.v "FixedSlice" Fun.id Codec.[ data $ Fun.id ] in
+  let data = Field.make "Data" (byte_slice ~size:(int 3)) in
+  let c = Codec.make "FixedSlice" Fun.id Codec.[ data $ Fun.id ] in
   check_decode_and_validate_reject "short byte_slice" c (Bytes.of_string "ab")
 
 let test_validate_rejects_unknown_enum () =
-  let code = Field.v "Code" (enum "Code" [ ("A", 1); ("B", 2) ] uint8) in
-  let c = Codec.v "EnumCode" Fun.id Codec.[ code $ Fun.id ] in
+  let code = Field.make "Code" (enum "Code" [ ("A", 1); ("B", 2) ] uint8) in
+  let c = Codec.make "EnumCode" Fun.id Codec.[ code $ Fun.id ] in
   check_decode_and_validate_reject "unknown enum" c (Bytes.of_string "\xee")
 
 let test_validate_rejects_unknown_variant () =
-  let flag = Field.v "Flag" (variants "Flag" [ ("A", `A); ("B", `B) ] uint8) in
-  let c = Codec.v "VariantCode" Fun.id Codec.[ flag $ Fun.id ] in
+  let flag =
+    Field.make "Flag" (variants "Flag" [ ("A", `A); ("B", `B) ] uint8)
+  in
+  let c = Codec.make "VariantCode" Fun.id Codec.[ flag $ Fun.id ] in
   check_decode_and_validate_reject "unknown variant" c (Bytes.of_string "\xee")
 
 (* Suite *)

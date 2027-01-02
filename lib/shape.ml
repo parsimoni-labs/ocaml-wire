@@ -8,7 +8,7 @@ let reject_greedy_not_last name fields =
     | Types.Field f :: rest ->
         if Types.ends_greedy f.field_typ then
           Fmt.invalid_arg
-            "Codec.v %s: a field that consumes the rest of the buffer \
+            "Codec.make %s: a field that consumes the rest of the buffer \
              (all_bytes / all_zeros, or a sub-codec ending in one) must be the \
              last field, but %s is followed by more fields"
             name
@@ -38,7 +38,7 @@ let rec any_real_where : type a. a Types.typ -> bool = function
 let reject_nested_where name fields =
   let fail fname =
     Fmt.invalid_arg
-      "Codec.v %s: field %s puts a Wire.where inside a container element; a \
+      "Codec.make %s: field %s puts a Wire.where inside a container element; a \
        where projects to 3D only as a top-level field refinement, so this \
        shape has no verified validator. Move the constraint to the field \
        itself or a codec ~where."
@@ -116,7 +116,7 @@ let reject_refined_non_scalar name fields =
         && refinement_rejected f.field_typ
       then
         Fmt.invalid_arg
-          "Codec.v %s: field %s carries a constraint, but EverParse refines \
+          "Codec.make %s: field %s carries a constraint, but EverParse refines \
            only scalar fields: a byte span, array, sub-codec or casetype field \
            has no verified validator with one. Put the constraint on a scalar \
            field the expression reads."
@@ -131,7 +131,7 @@ let reject_duplicate_field_names name fields =
       match f.field_name with
       | None -> ()
       | Some field when Hashtbl.mem seen field ->
-          Fmt.invalid_arg "Codec.v %S: duplicate field name %S" name field
+          Fmt.invalid_arg "Codec.make %S: duplicate field name %S" name field
       | Some field -> Hashtbl.add seen field ())
     fields
 
@@ -172,15 +172,15 @@ let reject_der_fields name fields =
       | None -> ()
       | Some `Der ->
           Fmt.invalid_arg
-            "Codec.v %s: field %s holds an ASN.1 component, which only \
+            "Codec.make %s: field %s holds an ASN.1 component, which only \
              Asn1.sequence and Asn1.set read; a DER value enters a binary \
              record as nested ~size (codec (Asn1.codec t))"
             name field
       | Some `Cbor ->
           Fmt.invalid_arg
-            "Codec.v %s: field %s holds a CBOR member, which only Cbor.record \
-             and Cbor.tuple read; a CBOR value enters a binary record as \
-             nested ~size (codec (Cbor.codec t))"
+            "Codec.make %s: field %s holds a CBOR member, which only \
+             Cbor.record and Cbor.tuple read; a CBOR value enters a binary \
+             record as nested ~size (codec (Cbor.codec t))"
             name field)
     fields
 
@@ -223,15 +223,15 @@ let reject_outside_nested name fields =
       | None -> ()
       | Some `Der ->
           Fmt.invalid_arg
-            "Codec.v %s: field %s holds a DER codec outside nested ~size; a \
+            "Codec.make %s: field %s holds a DER codec outside nested ~size; a \
              DER value enters a binary record as nested ~size (codec \
              (Asn1.codec t)), which hands its validator exactly the region it \
              must consume"
             name field
       | Some `Cbor ->
           Fmt.invalid_arg
-            "Codec.v %s: field %s holds a CBOR codec outside nested ~size; a \
-             CBOR value enters a binary record as nested ~size (codec \
+            "Codec.make %s: field %s holds a CBOR codec outside nested ~size; \
+             a CBOR value enters a binary record as nested ~size (codec \
              (Cbor.codec t)), which hands its validator exactly the region it \
              must consume"
             name field)
@@ -275,7 +275,7 @@ let reject_misplaced_case_read name fields =
     (fun (Types.Field f) ->
       if misplaced_case_read f.field_typ then
         Fmt.invalid_arg
-          "Codec.v %s: field %s holds a casetype or union whose case bodies \
+          "Codec.make %s: field %s holds a casetype or union whose case bodies \
            read a field of the record or a parameter, under an optional, in an \
            array, a repeat or a sized region, or inside another case body; \
            such a body is read with the record's values only where its \
@@ -293,4 +293,4 @@ let reject_invalid_codec_shape ?where name fields =
   reject_refined_non_scalar name fields;
   reject_misplaced_case_read name fields;
   try check_fields where (bound_regions where fields)
-  with Invalid_argument msg -> Fmt.invalid_arg "Codec.v %S: %s" name msg
+  with Invalid_argument msg -> Fmt.invalid_arg "Codec.make %S: %s" name msg

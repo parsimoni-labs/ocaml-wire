@@ -291,8 +291,8 @@ let lists =
       ]
 
 let payload_codec =
-  let len = Field.v "len" uint16be in
-  Codec.v "Payload" Fun.id Codec.[ len $ Fun.id ]
+  let len = Field.make "len" uint16be in
+  Codec.make "Payload" Fun.id Codec.[ len $ Fun.id ]
 
 let kept =
   let whole = Asn1.required "whole" (Asn1.keep_bytes inner) in
@@ -508,24 +508,24 @@ let times =
 type framed = UInt16.t * spki
 
 let framed : framed Codec.t =
-  let len = Field.v "len" uint16be in
+  let len = Field.make "len" uint16be in
   let key =
-    Field.v "key" (nested ~size:(Field.ref len) (codec (Asn1.codec spki)))
+    Field.make "key" (nested ~size:(Field.ref len) (codec (Asn1.codec spki)))
   in
-  Codec.v "Framed" (fun len key -> (len, key)) Codec.[ len $ fst; key $ snd ]
+  Codec.make "Framed" (fun len key -> (len, key)) Codec.[ len $ fst; key $ snd ]
 
 (* The same, held only when its flag is set. *)
 type opt_framed = UInt8.t * UInt16.t * spki option
 
 let opt_framed : opt_framed Codec.t =
-  let flag = Field.v "flag" uint8 in
-  let len = Field.v "len" uint16be in
+  let flag = Field.make "flag" uint8 in
+  let len = Field.make "len" uint16be in
   let key =
     Field.optional "key"
       ~present:Expr.(Field.ref flag <> int 0)
       (nested ~size:(Field.ref len) (codec (Asn1.codec spki)))
   in
-  Codec.v "OptFramed"
+  Codec.make "OptFramed"
     (fun flag len key -> (flag, len, key))
     Codec.
       [

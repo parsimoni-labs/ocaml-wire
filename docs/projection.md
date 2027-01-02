@@ -17,7 +17,7 @@ express each of them.
 | Bytes of a constant size, of a size an earlier field gives, or up to a zero byte, copied or as a slice of the buffer | `byte_array`, `byte_slice`, `zeroterm` |
 | Arrays, byte-budgeted lists and nested codecs | `array`, `Field.repeat`, `nested`, `codec` |
 | Optional fields and tagged unions | `Field.optional`, `casetype`, `Field.union` |
-| Constraints on a field, and actions | `Field.v ~where`, `Action` |
+| Constraints on a field, and actions | `Field.make ~where`, `Action` |
 | Parameters a caller passes to the codec | `Param` |
 
 Building a codec with a shape outside this table raises `Invalid_argument`,
@@ -108,7 +108,7 @@ expression as follows:
   constant one too (`[:byte-size 4294967296]` is an error: "has type UINT64
   instead of UInt32").
 
-`Wire.Codec.v` computes the type and the range of every subexpression by
+`Wire.Codec.make` computes the type and the range of every subexpression by
 these rules, in a constraint, a `where` clause, a size, a presence
 condition, a `byte_array_where` per-byte condition and an action. The
 projection emits what it computed, so the two cannot differ. An addition,

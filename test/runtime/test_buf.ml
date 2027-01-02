@@ -12,7 +12,7 @@ let pp_of (Buf.Any b) = Fmt.str "%a" Buf.pp b
    write through either is seen by the other. *)
 let test_same_bytes () =
   let raw = Bytes.of_string "abc" in
-  let named = Buf.v raw in
+  let named = Buf.of_bytes raw in
   Alcotest.(check bool) "physically equal" true (bytes_of named == raw);
   Bytes.set raw 0 'z';
   Alcotest.(check string)
@@ -27,13 +27,13 @@ let test_length () =
       Alcotest.(check int)
         (Fmt.str "length of %d bytes" (Bytes.length raw))
         (Bytes.length raw)
-        (length_of (Buf.v raw)))
+        (length_of (Buf.of_bytes raw)))
     [ Bytes.empty; Bytes.make 1 '\000'; Bytes.make 6 '\255'; Bytes.create 4096 ]
 
 (* Two names for one buffer are two values of [any]; each keeps the bytes. *)
 let test_two_names () =
   let raw = Bytes.of_string "xy" in
-  let a = Buf.v raw and b = Buf.v raw in
+  let a = Buf.of_bytes raw and b = Buf.of_bytes raw in
   Alcotest.(check bool)
     "both name the same bytes" true
     (bytes_of a == bytes_of b)
@@ -41,9 +41,9 @@ let test_two_names () =
 (* A buffer may hold a secret or a packet an attacker chose, so the printer
    shows its length and never its bytes. *)
 let test_pp_hides_contents () =
-  Alcotest.(check string) "empty" "<0 bytes>" (pp_of (Buf.v Bytes.empty));
+  Alcotest.(check string) "empty" "<0 bytes>" (pp_of (Buf.of_bytes Bytes.empty));
   let secret = Bytes.of_string "password" in
-  let s = pp_of (Buf.v secret) in
+  let s = pp_of (Buf.of_bytes secret) in
   Alcotest.(check string) "length only" "<8 bytes>" s;
   Alcotest.(check bool)
     "no byte of the contents" false

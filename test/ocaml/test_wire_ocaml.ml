@@ -26,9 +26,9 @@ let outcome f =
 
 (* [ml ?target c] is the module of [c] for [target] (defaults to [`OCaml]). *)
 let ml ?(target = `OCaml) ?simd ?maps c =
-  Wire_ocaml.(to_ml (v ~target ?simd ?maps c))
+  Wire_ocaml.(to_ml (make ~target ?simd ?maps c))
 
-let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (v ~target c))
+let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (make ~target c))
 
 (* The path of every integer field of [c], as a fold names it. *)
 let paths c =
@@ -41,13 +41,14 @@ let paths c =
         | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
-  go "" (Wire_ocaml.Views.v c)
+  go "" (Wire_ocaml.Views.make c)
 
 (* [scanner ?target ?fields c] is the module of [c] with a fold of [fields]
    (defaults to {!paths}). *)
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.to_ml (Wire_ocaml.v ~target ~folds:[ Wire_gen.fold_paths fold ] c)
+  Wire_ocaml.to_ml
+    (Wire_ocaml.make ~target ~folds:[ Wire_gen.fold_paths fold ] c)
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -187,9 +188,9 @@ let test_checked () =
   let wild () =
     ( Random.State.int rand 20,
       Random.State.int rand 20,
-      UInt16.v (Random.State.int rand 80),
-      UInt8.v (Random.State.int rand 3),
-      UInt8.v (List.nth [ 1; 6; 17; 9 ] (Random.State.int rand 4)) )
+      UInt16.of_int (Random.State.int rand 80),
+      UInt8.of_int (Random.State.int rand 3),
+      UInt8.of_int (List.nth [ 1; 6; 17; 9 ] (Random.State.int rand 4)) )
   in
   writes Schemas.checked
     ~write:(fun (a, b, c, d, e) buf off ->
@@ -235,7 +236,7 @@ let test_eth () =
     @ List.init 100 (fun _ ->
         ( str (4 + Random.State.int rand 4),
           str (5 + Random.State.int rand 3),
-          UInt16.v (Random.State.int rand 0x10000) )))
+          UInt16.of_int (Random.State.int rand 0x10000) )))
 
 (* [write] takes the values a record holds: on any, after converting each
    integer to its field's type in field order, it stores what encoding would
@@ -255,17 +256,17 @@ let test_write_values () =
           Bytes.to_string buf)
     in
     let typed buf off =
-      let c = UInt16.v c in
-      let d = UInt8.v d in
-      let e = UInt8.v e in
+      let c = UInt16.of_int c in
+      let d = UInt8.of_int d in
+      let e = UInt8.of_int e in
       Codec.encode Schemas.checked (a, b, c, d, e) buf ~off
     in
     Alcotest.(check string)
       "checked" (run typed)
       (run (fun buf off ->
-           let c = UInt16.v c in
-           let d = UInt8.v d in
-           let e = UInt8.v e in
+           let c = UInt16.of_int c in
+           let d = UInt8.of_int d in
+           let e = UInt8.of_int e in
            G_checked.encode
              { G_checked.version = a; ihl = b; length = c; ttl = d; proto = e }
              buf ~off))
@@ -286,10 +287,10 @@ let test_write_values () =
           Bytes.to_string buf)
     in
     let typed buf off =
-      let a = UInt16.v a in
-      let b = SInt16.v b in
-      let c = SInt8.v c in
-      let d = SInt16.v d in
+      let a = UInt16.of_int a in
+      let b = SInt16.of_int b in
+      let c = SInt8.of_int c in
+      let d = SInt16.of_int d in
       let e = UInt32.of_int32 e in
       let f = SInt32.of_int32 f in
       Codec.encode Schemas.mixed (a, b, c, d, e, f, g, h) buf ~off
@@ -297,10 +298,10 @@ let test_write_values () =
     Alcotest.(check string)
       "mixed" (run typed)
       (run (fun buf off ->
-           let a = UInt16.v a in
-           let b = SInt16.v b in
-           let c = SInt8.v c in
-           let d = SInt16.v d in
+           let a = UInt16.of_int a in
+           let b = SInt16.of_int b in
+           let c = SInt8.of_int c in
+           let d = SInt16.of_int d in
            let e = UInt32.of_int32 e in
            let f = SInt32.of_int32 f in
            G_mixed.encode { G_mixed.a; b; c; d; e; f; g; h } buf ~off))
@@ -324,30 +325,35 @@ let test_wide () =
 let test_digest () =
   let differ msg a b = Alcotest.(check bool) msg false (String.equal a b) in
   let signed_vs_unsigned =
-    let u = Codec.v "D" (fun x -> x) Codec.[ Field.v "x" uint16 $ Fun.id ] in
-    let i = Codec.v "D" (fun x -> x) Codec.[ Field.v "x" int16 $ Fun.id ] in
+    let u =
+      Codec.make "D" (fun x -> x) Codec.[ Field.make "x" uint16 $ Fun.id ]
+    in
+    let i =
+      Codec.make "D" (fun x -> x) Codec.[ Field.make "x" int16 $ Fun.id ]
+    in
     (Wire.Private.Gen.digest u, Wire.Private.Gen.digest i)
   in
   differ "signed and unsigned" (fst signed_vs_unsigned) (snd signed_vs_unsigned);
   let enum cases =
     Wire.Private.Gen.digest
-      (Codec.v "D" Fun.id Codec.[ Field.v "x" (enum "E" cases uint8) $ Fun.id ])
+      (Codec.make "D" Fun.id
+         Codec.[ Field.make "x" (enum "E" cases uint8) $ Fun.id ])
   in
   differ "enum cases"
     (enum [ ("a", 1); ("b", 2) ])
     (enum [ ("a", 1); ("b", 3) ]);
   let bits order =
     Wire.Private.Gen.digest
-      (Codec.v "D" Fun.id
-         Codec.[ Field.v "x" (bits ~bit_order:order ~width:3 U8) $ Fun.id ])
+      (Codec.make "D" Fun.id
+         Codec.[ Field.make "x" (bits ~bit_order:order ~width:3 U8) $ Fun.id ])
   in
   differ "bit order" (bits Msb_first) (bits Lsb_first);
   (* Operators and references the 3D printer spells alike. *)
   let two x y where =
-    let x = Field.v "x" x in
-    let y = Field.v "y" y ~where:(fun y -> where x y) in
+    let x = Field.make "x" x in
+    let y = Field.make "y" y ~where:(fun y -> where x y) in
     Wire.Private.Gen.digest
-      (Codec.v "D" (fun a b -> (a, b)) Codec.[ x $ fst; y $ snd ])
+      (Codec.make "D" (fun a b -> (a, b)) Codec.[ x $ fst; y $ snd ])
   in
   differ "lsr and lsr64"
     (two uint64 uint64 (fun x y ->
@@ -414,33 +420,33 @@ let test_packed () =
           Bytes.to_string buf)
     in
     let typed buf off =
-      let a = SInt8.v a in
-      let b = UInt8.v b in
-      let c = SInt16.v c in
-      let d = UInt16.v d in
+      let a = SInt8.of_int a in
+      let b = UInt8.of_int b in
+      let c = SInt16.of_int c in
+      let d = UInt16.of_int d in
       let f = SInt32.of_int32 f in
-      let g = SInt8.v g in
-      let h = UInt8.v h in
-      let i = SInt16.v i in
-      let j = UInt16.v j in
-      let k = SInt8.v k in
-      let l = UInt8.v l in
+      let g = SInt8.of_int g in
+      let h = UInt8.of_int h in
+      let i = SInt16.of_int i in
+      let j = UInt16.of_int j in
+      let k = SInt8.of_int k in
+      let l = UInt8.of_int l in
       Codec.encode packed (packed_make a b c d e f g h i j k l) buf ~off
     in
     Alcotest.(check string)
       "packed" (run typed)
       (run (fun buf off ->
-           let a = SInt8.v a in
-           let b = UInt8.v b in
-           let c = SInt16.v c in
-           let d = UInt16.v d in
+           let a = SInt8.of_int a in
+           let b = UInt8.of_int b in
+           let c = SInt16.of_int c in
+           let d = UInt16.of_int d in
            let f = SInt32.of_int32 f in
-           let g = SInt8.v g in
-           let h = UInt8.v h in
-           let i = SInt16.v i in
-           let j = UInt16.v j in
-           let k = SInt8.v k in
-           let l = UInt8.v l in
+           let g = SInt8.of_int g in
+           let h = UInt8.of_int h in
+           let i = SInt16.of_int i in
+           let j = UInt16.of_int j in
+           let k = SInt8.of_int k in
+           let l = UInt8.of_int l in
            G_packed.encode
              { G_packed.a; b; c; d; e; f; g; h; i; j; k; l }
              buf ~off))
@@ -461,8 +467,8 @@ let test_refined () =
   let wild () =
     ( Random.State.int rand 18,
       Random.State.int rand 18,
-      UInt8.v (List.nth [ 0; 1; 2; 5; 7 ] (Random.State.int rand 5)),
-      UInt8.v (List.nth [ 5; 10; 20; 40 ] (Random.State.int rand 4)) )
+      UInt8.of_int (List.nth [ 0; 1; 2; 5; 7 ] (Random.State.int rand 5)),
+      UInt8.of_int (List.nth [ 5; 10; 20; 40 ] (Random.State.int rand 4)) )
   in
   writes Schemas.refined
     ~write:(fun (a, b, c, d) buf off ->
@@ -502,7 +508,7 @@ let test_remainder () =
     ~decode:
       (encoded G_remainder.fixed_size G_remainder.encode G_remainder.decode)
     ~check:G_remainder.check;
-  let u16 = UInt16.v and u32 = UInt32.of_int32 in
+  let u16 = UInt16.of_int and u32 = UInt32.of_int32 in
   writes Schemas.remainder
     ~write:(fun (even, word, lo, hi) buf off ->
       G_remainder.encode { G_remainder.even; word; lo; hi } buf ~off)
@@ -526,10 +532,10 @@ let test_refused () =
   Alcotest.(check bool)
     "a variable-size codec: its field of bytes" true
     (contains src "let[@inline] rest ");
-  let n = Field.v "n" uint8 in
+  let n = Field.make "n" uint8 in
   let decorated name field =
     let c =
-      Codec.v "Decorated" (fun n x -> (n, x)) Codec.[ n $ fst; field $ snd ]
+      Codec.make "Decorated" (fun n x -> (n, x)) Codec.[ n $ fst; field $ snd ]
     in
     match scanner c with
     | _ -> Alcotest.failf "%s: generated" name
@@ -542,9 +548,9 @@ let test_refused () =
     (Field.repeat "xs" ~size:(Field.ref n) zeroterm);
   (* An element that holds a repeat its own field sizes has no constant
      size, which the slots of its elements need. *)
-  let k = Field.v "k" uint8 in
+  let k = Field.make "k" uint8 in
   let row =
-    Codec.v "Row"
+    Codec.make "Row"
       (fun k ys -> (k, ys))
       Codec.[ k $ fst; Field.repeat "ys" ~size:(Field.ref k) uint8 $ snd ]
   in
@@ -557,12 +563,12 @@ let test_refused () =
 *)
 let test_bytes_where () =
   let c =
-    Codec.v "Printable"
+    Codec.make "Printable"
       (fun n x -> (n, x))
       Codec.
         [
-          Field.v "n" uint8 $ fst;
-          Field.v "x"
+          Field.make "n" uint8 $ fst;
+          Field.make "x"
             (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
                  Expr.(b >= int 32 && b <= int 126)))
           $ snd;
@@ -575,8 +581,8 @@ let test_bytes_where () =
   has "the accessor" (mli c) "val x : t -> string";
   has "the loop" (ml c) "(while (!ok && ((!i : int) <";
   has "the codec's error" (ml c) "Per_byte";
-  let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
-  let xs = Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ] in
+  let xs = Field.make "xs" (array ~len:(int 2) (codec c)) in
+  let xs = Codec.make "Xs" Fun.id Codec.[ xs $ Fun.id ] in
   has "the elements' accessor" (mli xs) "val xs : t -> Printable.t list";
   has "the element's loop" (ml xs) "Per_byte"
 
@@ -585,15 +591,15 @@ let test_bytes_where () =
    tests the divisor, so that bytes changed after their check divide nothing
    by zero; [sizeof] is the constant of its struct. *)
 let test_quotients () =
-  let n = Field.v "n" uint8 in
+  let n = Field.make "n" uint8 in
   let src x =
-    ml (Codec.v "Quotient" (fun n x -> (n, x)) Codec.[ n $ fst; x $ snd ])
+    ml (Codec.make "Quotient" (fun n x -> (n, x)) Codec.[ n $ fst; x $ snd ])
   in
   let has what src needle =
     if not (contains src needle) then
       Alcotest.failf "%s: %S is not in the module" what needle
   in
-  let field c = Field.v "x" uint8 ~where:(fun x -> c (Field.ref x)) in
+  let field c = Field.make "x" uint8 ~where:(fun x -> c (Field.ref x)) in
   has "a quotient by a positive divisor"
     (src (field (fun x -> Expr.(x / (Field.ref n + int 1) = int 0))))
     "(f2_x / (f1_n + 1))";
@@ -614,11 +620,11 @@ let test_quotients () =
    profile. *)
 let test_fold_rejects_nothing () =
   let c =
-    Codec.v "Nothing" Fun.id
-      Codec.[ Field.v "x" (byte_array ~size:(int 0)) $ Fun.id ]
+    Codec.make "Nothing" Fun.id
+      Codec.[ Field.make "x" (byte_array ~size:(int 0)) $ Fun.id ]
   in
   let src =
-    Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths [] ] c))
+    Wire_ocaml.(to_ml (make ~target:`OCaml ~folds:[ Wire_gen.fold_paths [] ] c))
   in
   let needle =
     "fold_step_frames (type a) (buf : bytes) (off : int) (len : int) ~(stride \
@@ -661,9 +667,9 @@ let test_tails () =
    for itself: a later definition would silently shadow the first. *)
 let test_clash () =
   let pair n1 t1 n2 t2 =
-    Codec.v "C"
+    Codec.make "C"
       (fun a b -> (a, b))
-      Codec.[ Field.v n1 t1 $ fst; Field.v n2 t2 $ snd ]
+      Codec.[ Field.make n1 t1 $ fst; Field.make n2 t2 $ snd ]
   in
   let apart what c l1 l2 =
     let src = ml c and intf = mli c in
@@ -682,20 +688,22 @@ let test_clash () =
   in
   (* A module with no walk, one with a field under a map, has an accessor per
      field, named apart from the module's own values. *)
-  let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
+  let m = map ~decode:UInt8.to_int ~encode:UInt8.of_int uint8 in
   let maps = [ Wire_gen.map "M" ~typ:"int" m ] in
-  let mapped = Codec.(Field.v "m" m $ fun () -> 0) in
+  let mapped = Codec.(Field.make "m" m $ fun () -> 0) in
   let one n =
-    Codec.v "C"
+    Codec.make "C"
       (fun _ _ -> ())
-      Codec.[ (Field.v n (bits ~width:8 U8) $ fun () -> 0); mapped ]
+      Codec.[ (Field.make n (bits ~width:8 U8) $ fun () -> 0); mapped ]
   in
   apart "X and x" (pair "X" uint8 "x" uint8) "x" "x_2";
   apart "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) "a_b" "a_b_2";
   apart "1 and f_1" (pair "1" uint8 "f_1" uint8) "f_1" "f_1_2";
   (* The view of a record a field [x] holds is [sub_x], which a field of that
      name would define twice. *)
-  let inner = Codec.v "Inner" Fun.id Codec.[ Field.v "a" uint8 $ Fun.id ] in
+  let inner =
+    Codec.make "Inner" Fun.id Codec.[ Field.make "a" uint8 $ Fun.id ]
+  in
   (match ml (pair "x" (codec inner) "sub_x" uint8) with
   | _ -> Alcotest.fail "x and sub_x: generated"
   | exception Invalid_argument m ->
@@ -716,7 +724,7 @@ let test_clash () =
     (contains (ml ~maps (one "size")) "let[@inline always] size_ ");
   (* An OxCaml keyword is escaped for the default target too, so its code
      compiles on an OxCaml compiler. *)
-  let c = Codec.v "C" Fun.id Codec.[ Field.v "local_" uint8 $ Fun.id ] in
+  let c = Codec.make "C" Fun.id Codec.[ Field.make "local_" uint8 $ Fun.id ] in
   Alcotest.(check bool)
     "default-target label" true
     (contains (ml c) "  local__ :");
@@ -736,7 +744,7 @@ let test_mapped () =
         { G_mapped.len = a; addr = b; proto = c; flag = d; rest = e }
         buf ~off)
     (decoded Schemas.mapped 300);
-  let lookalike = map ~decode:UInt16.to_int ~encode:UInt16.v uint16be in
+  let lookalike = map ~decode:UInt16.to_int ~encode:UInt16.of_int uint16be in
   Wire.Private.Gen.check_map Schemas.mapped "Len" Schemas.u16be_int;
   match Wire.Private.Gen.check_map Schemas.mapped "Len" lookalike with
   | () -> Alcotest.fail "a different map of the same shape was accepted"
@@ -1156,14 +1164,14 @@ let test_scan_elems_nested () =
    its size in bytes. *)
 let test_huge_prefix () =
   let array =
-    Codec.v "HugeArray"
+    Codec.make "HugeArray"
       (fun flag _ tail -> (flag, tail))
       Codec.
         [
-          Field.v "Flag" uint8 $ fst;
-          ( Field.v "Body" (byte_array ~size:(int (0xFFFF_FFFF - 8))) $ fun _ ->
-            "" );
-          Field.v "Tail" uint8 $ snd;
+          Field.make "Flag" uint8 $ fst;
+          ( Field.make "Body" (byte_array ~size:(int (0xFFFF_FFFF - 8)))
+          $ fun _ -> "" );
+          Field.make "Tail" uint8 $ snd;
         ]
   in
   ignore (ml array : string);
@@ -1413,9 +1421,9 @@ let refused what generate =
 
 let test_scanner_refusals () =
   let pair n1 n2 =
-    Codec.v "Pair"
+    Codec.make "Pair"
       (fun a b -> (a, b))
-      Codec.[ Field.v n1 uint8 $ fst; Field.v n2 uint8 $ snd ]
+      Codec.[ Field.make n1 uint8 $ fst; Field.make n2 uint8 $ snd ]
   in
   (* A fold names each field by its path: one that names no field, a field
      no fold reads or goes through a field that holds no record is refused,
@@ -1426,7 +1434,9 @@ let test_scanner_refusals () =
     | exception Invalid_argument msg ->
         Alcotest.(check bool) (what ^ ": " ^ msg) true (contains msg needle)
   in
-  let fold c paths () = Wire_ocaml.(v ~folds:[ Wire_gen.fold_paths paths ] c) in
+  let fold c paths () =
+    Wire_ocaml.(make ~folds:[ Wire_gen.fold_paths paths ] c)
+  in
   refused_path "an unknown field" (fold (pair "a" "b") [ "c" ]) "\"c\"";
   refused_path "through a byte" (fold (pair "a" "b") [ "a.b" ]) "\"a.b\"";
   refused_path "an empty path" (fold (pair "a" "b") [ "" ]) "\"\"";
@@ -1440,17 +1450,17 @@ let test_scanner_refusals () =
   (* A fold's fields are those [Codec.View.fold] takes: one of another
      codec, of bytes or holding a record is refused when the module is
      declared, naming the field, and so are two that give one label. *)
-  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let a = Field.make "a" uint8 and b = Field.make "b" uint8 in
   let a_f = Codec.(a $ fst) and b_f = Codec.(b $ snd) in
-  let ab = Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
-  let typed c fields () = Wire_ocaml.(v ~folds:[ Wire_gen.fold fields ] c) in
+  let ab = Codec.make "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
+  let typed c fields () = Wire_ocaml.(make ~folds:[ Wire_gen.fold fields ] c) in
   refused_path "a field of another codec"
     (typed (pair "a" "b") Codec.[ a_f ])
     "does not belong";
   refused_path "two fields of one label" (typed ab Codec.[ a_f; a_f ]) "~a";
-  let bytes_f = Codec.(Field.v "raw" (byte_array ~size:(int 2)) $ snd) in
+  let bytes_f = Codec.(Field.make "raw" (byte_array ~size:(int 2)) $ snd) in
   let with_bytes =
-    Codec.v "Raw" (fun a r -> (a, r)) Codec.[ Codec.(a $ fst); bytes_f ]
+    Codec.make "Raw" (fun a r -> (a, r)) Codec.[ Codec.(a $ fst); bytes_f ]
   in
   refused_path "a field of bytes" (typed with_bytes Codec.[ bytes_f ]) "\"raw\"";
   refused_path "a field holding a record"
@@ -1458,7 +1468,7 @@ let test_scanner_refusals () =
     "\"ipv4\"";
   (* Each fold has a name of its own, a value name the module does not
      define. *)
-  let named folds () = Wire_ocaml.(v ~folds ab) in
+  let named folds () = Wire_ocaml.(make ~folds ab) in
   let f = Codec.[ a_f ] in
   refused_path "two folds of one name"
     (named Wire_gen.[ fold f; fold f ])
@@ -1476,7 +1486,8 @@ let test_scanner_refusals () =
     (named Wire_gen.[ fold ~name:"count" f; fold ~name:"count_step" f ])
     "count_step";
   let src =
-    Wire_ocaml.(to_ml (v ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
+    Wire_ocaml.(
+      to_ml (make ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
   in
   List.iter
     (fun (what, needle) ->
@@ -1506,13 +1517,13 @@ let test_scanner_refusals () =
    refuses. *)
 let test_scanner_outputs () =
   let inner =
-    Codec.v "Inner"
+    Codec.make "Inner"
       (fun a b -> (a, b))
-      Codec.[ Field.v "a" uint8 $ fst; Field.v "b" uint8 $ snd ]
+      Codec.[ Field.make "a" uint8 $ fst; Field.make "b" uint8 $ snd ]
   in
-  let tag = Field.v "tag" uint8 in
+  let tag = Field.make "tag" uint8 in
   let outer =
-    Codec.v "Outer"
+    Codec.make "Outer"
       (fun t x y -> (t, x, y))
       Codec.
         [
@@ -1521,7 +1532,7 @@ let test_scanner_outputs () =
               ~present:Expr.(Field.ref tag = int 1)
               (codec inner)
           $ fun (_, x, _) -> x );
-          ( Field.v "y" (nested_at_most ~size:(int 4) (codec inner))
+          ( Field.make "y" (nested_at_most ~size:(int 4) (codec inner))
           $ fun (_, _, y) -> y );
         ]
   in
@@ -1540,7 +1551,7 @@ let test_scanner_outputs () =
      not, as [Codec.( / )] types it. *)
   let intf =
     Wire_ocaml.(
-      to_mli (v ~folds:[ Wire_gen.fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
+      to_mli (make ~folds:[ Wire_gen.fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
   in
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true
@@ -1552,9 +1563,11 @@ let test_scanner_outputs () =
       struct_ "Padded" [ anon_field uint8; field "z" uint8 ])
   in
   let holder =
-    Codec.v "Holder" Fun.id
+    Codec.make "Holder" Fun.id
       Codec.
-        [ Field.v "h" (Wire.Private.Everparse.Raw.struct_typ padded) $ Fun.id ]
+        [
+          Field.make "h" (Wire.Private.Everparse.Raw.struct_typ padded) $ Fun.id;
+        ]
   in
   refused "an anonymous field in a struct type" (fun () ->
       Wire_ocaml.outputs holder);
@@ -1565,10 +1578,10 @@ let test_scanner_outputs () =
    wider one checks the int size when it loads. *)
 let test_portable () =
   let one t =
-    Codec.v "One" Fun.id
+    Codec.make "One" Fun.id
       Codec.
         [
-          Field.v "x" t ~where:(fun x ->
+          Field.make "x" t ~where:(fun x ->
               Expr.(Field.ref x + int 0x3FFF_FF00 >= int 0))
           $ Fun.id;
         ]
@@ -1703,8 +1716,8 @@ let test_entry_bounds () =
   in
   bounds "a walk that starts with a prefix" Packet_stack.codec ~len:false;
   let region =
-    Codec.v "Region" Fun.id
-      Codec.[ Field.v "a" (nested ~size:(int 4) uint32be) $ Fun.id ]
+    Codec.make "Region" Fun.id
+      Codec.[ Field.make "a" (nested ~size:(int 4) uint32be) $ Fun.id ]
   in
   bounds "a walk that starts with a region" region ~len:true
 
@@ -1712,22 +1725,27 @@ let test_entry_bounds () =
    of constant size, the record it holds checks no bound and its exact end is
    not tested, while a region whose size a field gives checks both. *)
 let test_constant_region () =
-  let leaf = Codec.v "Leaf" Fun.id Codec.[ Field.v "v" uint32be $ Fun.id ] in
-  let n = Field.v "n" uint8 in
+  let leaf =
+    Codec.make "Leaf" Fun.id Codec.[ Field.make "v" uint32be $ Fun.id ]
+  in
+  let n = Field.make "n" uint8 in
   let constant =
-    Codec.v "Constant"
+    Codec.make "Constant"
       (fun t a -> (t, a))
       Codec.
         [
-          Field.v "t" uint8 $ fst;
-          Field.v "a" (nested ~size:(int 4) (codec leaf)) $ snd;
+          Field.make "t" uint8 $ fst;
+          Field.make "a" (nested ~size:(int 4) (codec leaf)) $ snd;
         ]
   in
   let sized =
-    Codec.v "Sized"
+    Codec.make "Sized"
       (fun t a -> (t, a))
       Codec.
-        [ n $ fst; Field.v "a" (nested ~size:(Field.ref n) (codec leaf)) $ snd ]
+        [
+          n $ fst;
+          Field.make "a" (nested ~size:(Field.ref n) (codec leaf)) $ snd;
+        ]
   in
   (* The leaf takes 4 bytes of the region: a test of them is a test that the
      region's size is under 4. *)
@@ -1748,16 +1766,16 @@ let test_constant_region () =
 (* A region whose contents load no byte leaves its bound to the check after
    it, which covers its bytes; one whose contents are read checks its own. *)
 let test_region_left_to_next () =
-  let size_f = Field.v "size" uint8 in
+  let size_f = Field.make "size" uint8 in
   let c =
-    Codec.v "Exact"
+    Codec.make "Exact"
       (fun size_f value tail -> (size_f, value, tail))
       Codec.
         [
           (size_f $ fun (x, _, _) -> x);
-          ( Field.v "value" (nested ~size:(Field.ref size_f) uint16be)
+          ( Field.make "value" (nested ~size:(Field.ref size_f) uint16be)
           $ fun (_, x, _) -> x );
-          (Field.v "tail" uint8 $ fun (_, _, x) -> x);
+          (Field.make "tail" uint8 $ fun (_, _, x) -> x);
         ]
   in
   let checked = "if ((n : int64) > (Int64.of_int (len - 1))) then" in
@@ -1777,11 +1795,11 @@ let test_region_left_to_next () =
 let test_plan_signed_output () =
   let open Wire in
   let negative =
-    Field.v "negative" int8 ~where:(fun x -> Expr.(Field.ref x < int 0))
+    Field.make "negative" int8 ~where:(fun x -> Expr.(Field.ref x < int 0))
   in
-  let codec = Codec.v "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
+  let codec = Codec.make "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
   let output =
-    match (Wire_ocaml.Plan.v codec).outputs with
+    match (Wire_ocaml.Plan.make codec).outputs with
     | [ output ] -> output
     | outputs -> Alcotest.failf "%d outputs, expected 1" (List.length outputs)
   in

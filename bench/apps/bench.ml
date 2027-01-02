@@ -88,7 +88,7 @@ let write file items runs filter =
 (* An itch row: the drain of the stream by [drain], timed, then once more with
    each message stamped by [stamped]. *)
 let itch ~filter ~items ~runs buf name drain stamped =
-  let t = lazy (Itch_workload.v ()) in
+  let t = lazy (Itch_workload.make ()) in
   Bench_lib.measure_latency ~corpus:"itch" ~filter ~name ~items ~runs
     ~pp:Itch_workload.pp
     ~result:(fun () -> Lazy.force t)

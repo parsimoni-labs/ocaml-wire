@@ -31,7 +31,7 @@ let default_ocaml_read codec project buf =
     | Ok r -> Some (project r)
     | Error _ -> None
 
-let v ~name ~codec ~read ~write ~project ~equal ?ocaml_read () =
+let make ~name ~codec ~read ~write ~project ~equal ?ocaml_read () =
   let ocaml_read =
     match ocaml_read with
     | Some read -> read
@@ -102,7 +102,7 @@ let roundtrip t = t.roundtrip
 let pp ppf t = Fmt.pf ppf "%s(%d bytes)" t.name t.min_size
 
 let harness ~name ~codec ~read ~write ~project ~equal ?ocaml_read () =
-  let h = v ~name ~codec ~read ~write ~project ~equal ?ocaml_read () in
+  let h = make ~name ~codec ~read ~write ~project ~equal ?ocaml_read () in
   let ws = harness_min_size h in
   let codec_inner = match h with Harness h -> h.codec in
   let decode_value buf =

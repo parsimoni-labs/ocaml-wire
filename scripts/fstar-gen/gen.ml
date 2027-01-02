@@ -11,7 +11,7 @@ module Ir = Wire_gen.Ir
 (* The path of every scalar the views of [c] reach, each under the records
    that hold it: the fields of a fold that reads them all. *)
 let paths c =
-  let views = Wire_gen.Records.v c in
+  let views = Wire_gen.Records.make c in
   let rec go prefix (r : Wire_gen.Records.record) =
     List.concat_map
       (function
@@ -24,7 +24,7 @@ let paths c =
   go "" views.root
 
 let declared name c =
-  Wire_gen.v ~name ~folds:[ Wire_gen.fold_paths (paths c) ] c
+  Wire_gen.make ~name ~folds:[ Wire_gen.fold_paths (paths c) ] c
 
 let write dir (file, text) =
   Out_channel.with_open_text (Filename.concat dir file) (fun oc ->

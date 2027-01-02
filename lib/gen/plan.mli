@@ -142,13 +142,13 @@ val maps_of : (string * typ) list -> maps
 (** [maps_of named] finds, for a mapped type, the path [named] gives the map it
     holds. *)
 
-val v : ?maps:maps -> 'r Wire.Codec.t -> t
-(** [v c] is the plan of [c]. Raises [Invalid_argument] with the reason for a
+val make : ?maps:maps -> 'r Wire.Codec.t -> t
+(** [make c] is the plan of [c]. Raises [Invalid_argument] with the reason for a
     shape no backend covers. *)
 
 val of_struct : ?maps:maps -> T.struct_ -> t
 (** [of_struct s] is the plan of the struct [s], a record a codec holds. Raises
-    [Invalid_argument] as {!v} does. *)
+    [Invalid_argument] as {!make} does. *)
 
 val apart : ?maps:maps -> T.struct_ -> t * sub list * (string list * node) list
 (** [apart ~maps s] is the plan of [s] through [maps] with each record a field
