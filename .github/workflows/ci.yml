@@ -205,7 +205,11 @@ jobs:
         with:
           ocaml-compiler: 'ocaml-variants.5.4.1+options,ocaml-option-tsan'
 
+      # The dependencies build on the instrumented compiler too, and dune's
+      # threaded bootstrap trips a runtime race TSan reports with exit 66.
       - run: opam install . --deps-only --with-test
+        env:
+          TSAN_OPTIONS: 'report_bugs=0'
 
       # OCaml 5.4.1 does not instrument caml_applyN, through which the dev
       # profile's -opaque sends every over-applied call across modules: an
