@@ -2193,16 +2193,16 @@ let window_ok (buf : bytes) (off : int) (len : int) : bool =
   && (len : int) <= Bytes.length buf - off)
   && (check' buf (Bytes.length buf) ~off ~len : int) >= 0
 
-let[@inline never] slot_error (buf : bytes) ~(stride : int) :
+let[@inline never] slot_error (buf : bytes) ~(off : int) ~(stride : int) :
     Wire_runtime.Error.t =
-  let n = Bytes.length buf / stride in
+  let n = (Bytes.length buf - off) / stride in
   let i = ref 0 in
-  while (!i : int) < n && window_ok buf (!i * stride) stride do
+  while (!i : int) < n && window_ok buf (off + (!i * stride)) stride do
     i := !i + 1
   done;
   if (!i : int) >= n then
     invalid_arg "EthernetStack: the generated code found no error to report"
-  else window_error buf (!i * stride) stride
+  else window_error buf (off + (!i * stride)) stride
 
 let[@inline never] frame_error (buf : bytes) ~(offs : int array)
     ~(lens : int array) : Wire_runtime.Error.t =
@@ -2252,7 +2252,8 @@ let[@inline] fold (type a) ?stride ?offs ?lens ?invalid (buf : bytes)
                          ~invalid:(fun (acc : a) ->
                            raise_notrace
                              (Return
-                                (Error (slot_error buf ~stride:stride_2, acc)))))
+                                (Error
+                                   (slot_error buf ~off:0 ~stride:stride_2, acc)))))
                 )))
     | None -> (
         match offs with
