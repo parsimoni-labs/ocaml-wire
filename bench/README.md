@@ -89,8 +89,8 @@ only reads, and ITCH writes its orders as it reads
 | Row | Implementation | API |
 |---|---|---|
 | `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | Frame loss: `View.reduce ~stride:1115` of `Space.frame_loss`. Routing: `View.iter` of `Space.whole_packet_codec`, the header then the data field, handing `f` the APID. Gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
-| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.whole_packet_codec` (with `~folds`, the APID) and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing: `iter buf ~f` of the whole-packet module. Gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `encode` of a record built per header, which tests each bitfield's range |
-| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~folds` and `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115), None)`. Routing: `for_each(buf, Records::BackToBack, None, f)` of the whole-packet module. Gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
+| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.whole_packet_codec` (with `~folds`, the APID) and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing: `iter buf ~f` of the whole-packet module. Gateway: `check buf ~off` per frame header, the check of a codec of constant size, which takes no window, then an accessor per field, and `packets_hash ~stride:70 ~off ~len ~init buf` of the space packet module (with `~reduces`) over the frame's packets. Writing: `encode` of a record built per header, which tests each bitfield's range |
+| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~folds` and `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115), None)`. Routing: `for_each(buf, Records::BackToBack, None, f)` of the whole-packet module. Gateway: `check(buf, off)` and `get` per frame header, then an accessor per field, and `packets_hash(&buf[off..end], Records::Slots(70), Some(hash))` over the frame's packets. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
 | `gaia-ccsds-c2a` 1.2 (routing) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it. Writing: the `with_<field>` builders, then `into_bytes` |
@@ -105,14 +105,16 @@ the same application logic, written as a user of each library writes it,
 with plain checked indexing, and every row gives the same result. A loop
 over many records whose work is an expression of their fields is a
 reduction, which the generators compile: frame loss, the frames in slots of
-1115 bytes. A loop over records back to back is the codec's fold, or its
-iter where the state lives in the caller's references: routing, the whole
+1115 bytes, and the gateway hash of the packets of each frame, in slots of 70
+bytes from the offset its header gives (`Gateway_workload.packets_hash`,
+handed the hash so far as `~init`). The `Wire.Codec` gateway row checks each
+packet header instead, as the interpreter would evaluate the reduction's
+step per packet, which costs more than its loop. A loop over records back
+to back is the codec's fold, or its iter where the state lives in the
+caller's references: routing, the whole
 packets of the stream from offset 0, each where the one before ends, which
 a crate row walks by reading each header and skipping the data field it
-gives. Gateway reads packets at a stride inside each frame's data field,
-from an offset the frame header gives, where a fold takes records back to
-back from offset 0, in slots or in frames it is given, so that loop checks
-each header. The route table is an argument of every routing row.
+gives. The route table is an argument of every routing row.
 `bench/apps/loops.ml` writes the loops over the generated OCaml, the same
 source for OCaml 5 and for OxCaml.
 `bench/apps/cargo/src/main.rs` writes them over the generated Rust, whose

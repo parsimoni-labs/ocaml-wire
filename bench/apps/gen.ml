@@ -17,7 +17,9 @@ let () =
           (Filename.concat dir (name ^ ".rs"))
           (Wire_rust.to_rs (Wire_rust.v ~name ?folds ?reduces c))
       in
-      rs "space_packet" Space.packet_codec;
+      rs "space_packet"
+        ~reduces:[ Apps_modules.packets_hash ]
+        Space.packet_codec;
       rs "whole_packet"
         ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_wp_apid ] ]
         Space.whole_packet_codec;

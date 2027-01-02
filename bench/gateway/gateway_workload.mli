@@ -16,6 +16,10 @@ val checksum_init : int
 val checksum_prime : int
 (** [checksum_prime] is the FNV-1a prime {!hash_int} multiplies by. *)
 
+val packets_hash : int Wire.Reduce.t
+(** [packets_hash] folds the APID then the sequence count of each packet, in
+    order, into the hash, as {!hash_int} does, from {!checksum_init}. *)
+
 val hash_int : int -> int -> int
 (** [hash_int h v] folds [v] into the FNV-1a hash [h], modulo 2{^ 63} as [int]
     arithmetic wraps; [Printf "%u"] prints it as the Rust and C rows do. *)

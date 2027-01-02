@@ -309,6 +309,33 @@ fn frame_wire_rust(buf: &[u8], base: usize) -> Option<(u8, u16)> {
     Some((f.vcid(), f.firsthdrptr()))
 }
 
+// The same over the generated modules, the packets of each frame hashed by
+// the reduction `packets_hash` of the space packet module, in slots of
+// `PKT_SIZE` bytes from the frame's first header pointer; a refused packet
+// ends it, as `gateway` breaks.
+fn gateway_wire_rust(buf: &[u8]) -> u64 {
+    let hdr = tm_frame::FIXED_SIZE;
+    let data_field_size = CADU_SIZE - hdr;
+    let mut checksum = FNV_INIT;
+    for f in 0..buf.len() / CADU_SIZE {
+        let base = f * CADU_SIZE;
+        let Some((vcid, fhp)) = frame_wire_rust(buf, base) else { break };
+        checksum = hash_int(hash_int(checksum, vcid as u64), fhp as u64);
+        let data_start = base + hdr;
+        let (off, end) = (data_start + fhp as usize, data_start + data_field_size);
+        if off + PKT_SIZE <= end {
+            match space_packet::packets_hash(&buf[off..end], space_packet::Records::Slots(PKT_SIZE), Some(checksum as i64)) {
+                Ok(h) => checksum = h as u64 & MASK63,
+                Err((_, h)) => {
+                    checksum = h as u64 & MASK63;
+                    break;
+                }
+            }
+        }
+    }
+    checksum
+}
+
 fn frame_chronus(buf: &[u8], base: usize) -> Option<(u8, u16)> {
     let h = chronus_gateway::frames::TmFrameHeader::parse(&buf[base..])?;
     Some((h.vcid, h.first_header_pointer))
@@ -444,7 +471,7 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
         }
         "gateway" => {
             assert_eq!(buf.len() / CADU_SIZE, items, "{file} does not hold {items} frames");
-            timing::measure(w, "wire.rust", filter, items, runs, || gateway(black_box(buf), frame_wire_rust, packet_wire_rust));
+            timing::measure(w, "wire.rust", filter, items, runs, || gateway_wire_rust(black_box(buf)));
             timing::measure(w, "chronus-gateway 1.0.0-rc.1 + spacepackets 0.19", filter, items, runs, || {
                 gateway(black_box(buf), frame_chronus, packet_spacepackets)
             })
