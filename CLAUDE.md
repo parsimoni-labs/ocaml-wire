@@ -225,7 +225,8 @@ established parsers of another language. Ethernet, IPv4 and TCP/UDP headers
 are read from four packet corpora by `Wire.Codec`, by the OCaml `Wire_ocaml`
 generates (for the OCaml target on OCaml, for the OxCaml target on OxCaml), by
 the Rust `Wire_rust` generates, and by released Rust crates, `etherparse`,
-`smoltcp::wire` and `pnet_packet`, as external reference implementations.
+`smoltcp::wire` and `pnet_packet`, and descriptions of the headers for `deku`
+and `binrw`, as external reference implementations.
 Every implementation does the checks `etherparse` does (bench/README.md lists
 them and each row's API), reads the same fields and folds them into one
 checksum, which must agree; the corpus holds packets failing each check. The
@@ -260,7 +261,11 @@ released crate gets a row only where one reads and writes the format
 (`spacepackets`, `ccsds_primary_header` and `gaia-ccsds-c2a` for the space
 packet header, `chronus-gateway` for the TM frame header, `itchy` for the
 ITCH feed, its orders written by the generated OUCH module as no released
-crate writes OUCH 4.2); a hand-written Rust parser never stands in for one.
+crate writes OUCH 4.2), or where a description-driven crate such as `deku`
+or `binrw`, which derives the reader and the writer from a description of
+the format, can describe it, the description written as the crate's
+documentation shows (`deku` and `binrw` for the space packet header). A
+hand-written Rust parser never stands in for one.
 Timing, the report and
 the cargo layout are those of `bench/rust` (`Bench_lib.measure` and
 `bench/rust/cargo/src/timing.rs`, shared by both).

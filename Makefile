@@ -130,11 +130,11 @@ on_switches = for s in $(BENCH_SWITCHES); do n=$${s%%:*}; sw=$${s\#*:}; \
 	  else echo "switch $$sw not found: skipping $$n"; fi; done
 
 # Ethernet/IPv4/TCP-or-UDP headers: Wire.Codec and wire.ocaml on OCaml, and on
-# each switch of BENCH_SWITCHES, wire.rust against etherparse, smoltcp and
-# pnet_packet, on each corpus of BENCH_RUST_CORPORA (name:stride, written by
-# bench.exe corpus), and with BUILD_EVERPARSE=1 the EverParse C validator of
-# the same codec. cargo fetches the crates the first time. Results land in
-# _build/bench-rust/.
+# each switch of BENCH_SWITCHES, wire.rust against etherparse, smoltcp,
+# pnet_packet, deku and binrw, on each corpus of BENCH_RUST_CORPORA
+# (name:stride, written by bench.exe corpus), and with BUILD_EVERPARSE=1 the
+# EverParse C validator of the same codec. cargo fetches the crates the first
+# time. Results land in _build/bench-rust/.
 BENCH_RUST_PACKETS ?= 200000
 BENCH_RUST_RUNS ?= 21
 BENCH_RUST_CORPORA ?= fixed64-random:64 fixed64-sorted:64 \
