@@ -153,8 +153,9 @@ module Param : sig
   (** [bind p v env] is [env] with the input [p] bound to [v].
 
       Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
-      [p], or if [v] cannot fit the platform's native integer representation
-      used by parameter environments. *)
+      [p], if [v] cannot fit the platform's native integer representation used
+      by parameter environments, or if [v] is outside the range of [p]'s type,
+      such as [16] for a parameter of [bits ~width:4 U8]. *)
 
   val get : env -> ('a, 'k) t -> 'a
   (** [get env p] is the value of [p] in [env]; for an output, read it after
@@ -214,7 +215,8 @@ val int : int -> int expr
 (** [int n] is the constant [n]. *)
 
 val sizeof : 'a typ -> int expr
-(** [sizeof t] is the size in bytes of the fixed-size description [t]. *)
+(** [sizeof t] is the size in bytes of the fixed-size description [t]. Raises
+    [Invalid_argument] if the size of [t] is not a constant. *)
 
 val sizeof_this : int expr
 (** [sizeof_this] is the size in bytes of the enclosing description's fixed
@@ -577,7 +579,9 @@ module Field : sig
 
   val ref : 'a t -> int expr
   (** [ref f] is the integer value of [f] as an expression. The wire type of [f]
-      is or wraps an integer, a {!bit} included. *)
+      is or wraps an integer, a {!bit} included: {!Codec.make} raises
+      [Invalid_argument] on a codec that reads a field of any other type with
+      [ref]. *)
 
   val int64 : 'a t -> int64 expr
   (** [int64 f] is the value of [f] as a 64-bit expression, with no truncation
@@ -942,12 +946,12 @@ val variants : string -> (string * 'a) list -> 'b typ -> 'a typ
     [base] may be any integer-valued description, as for {!enum}. *)
 
 val case :
-  ?index:'k ->
+  index:'k ->
   'w typ ->
   inject:('w -> 'a) ->
   project:('a -> 'w option) ->
   ('a, 'k) case_def
-(** [case ?index t ~inject ~project] is the branch of a {!casetype} or a
+(** [case ~index t ~inject ~project] is the branch of a {!casetype} or a
     {!Field.union} for the tag [index], of type [t]. *)
 
 val default :
@@ -965,12 +969,11 @@ val default :
     [project = (function Other (c, d) -> Some (c, d) | _ -> None)]. *)
 
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
-(** [casetype name tag defs] is a tag-dispatched union on an integer tag; every
-    case must supply an explicit [~index]. The tag selects the case whose index
-    has the tag's value on the wire, a {!val-uint64} index the native int does
-    not hold included. Projecting to 3D raises [Invalid_argument] naming the
-    case index when a 32-bit index does not fit the native int of a 31- or
-    32-bit platform.
+(** [casetype name tag defs] is a tag-dispatched union on an integer tag. The
+    tag selects the case whose index has the tag's value on the wire, a
+    {!val-uint64} index the native int does not hold included. Projecting to 3D
+    raises [Invalid_argument] naming the case index when a 32-bit index does not
+    fit the native int of a 31- or 32-bit platform.
 
     It projects to a 3D [casetype], whose validator switches on the tag and
     validates the selected case body. 3D's switch dispatches on an integer, so
@@ -1040,9 +1043,12 @@ module Codec : sig
       verified backend can express; on a repeated field or parameter name; on a
       constraint or action that reads a field after its own, or a constraint on
       a field EverParse does not refine; on a size expression that refers to a
-      field it cannot see, a bitfield after a variable-size field, or fixed
-      fields that add up to more than a buffer can hold; and on a path ([( / )])
-      in [fields]. *)
+      field it cannot see, or a bitfield after a variable-size field; and on a
+      path ([( / )]) in [fields].
+
+      The codec is compiled on its first use, so the first {!decode}, {!encode}
+      or {!View.val-check} of it raises [Invalid_argument] on fixed fields that
+      add up to more than a buffer can hold. *)
 
   (** {2:layers Layers}
 
@@ -1217,7 +1223,9 @@ module View : sig
 
       [check] never raises on [buf], [off] or [len]: a negative [off] or a
       window [buf] does not hold is an {!Error.constructor-Unexpected_eof} at
-      [off]. Raises [Invalid_argument] only on [env], as {!Codec.decode} does.
+      [off]. Raises [Invalid_argument] on [env], as {!Codec.decode} does, and,
+      on the first use of [c], which compiles it, on the mistakes in [c]'s
+      description that {!Codec.make} leaves to the compile.
 
       A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
       read what {!Codec.decode} of the window reads. A caller that writes those
@@ -1364,11 +1372,11 @@ module View : sig
     ?stride:int ->
     ?offs:int array ->
     ?lens:int array ->
-    'r Codec.t ->
-    'a Reduce.t ->
     ?off:int ->
     ?len:int ->
     ?init:'a ->
+    'r Codec.t ->
+    'a Reduce.t ->
     bytes ->
     ('a, Error.t * 'a) result
   (** [reduce c r buf] checks each record of [c] in [buf], as {!val-check} does,
@@ -1431,15 +1439,17 @@ module Everparse : sig
       letters, digits and underscores, starting with a letter or an underscore,
       and no device name such as [NUL] or [COM1]. *)
 
-  val write :
-    mode:[ `Ffi | `Standalone of string ] -> outdir:string -> t list -> unit
-  (** [write ~mode ~outdir ss] writes the schemas [ss] to [outdir]. With [`Ffi],
-      each schema is a [.3d] of its own. With [`Standalone name], the schemas
-      are merged into one [<name>.3d], a type shared by several codecs written
-      once, so a protocol family reads as one specification. A codec packed on
-      its own and also reached through another codec's field is one such shared
-      type: its one declaration keeps the entrypoint marker and the doc comment
-      either copy carried.
+  type layout = [ `Separate | `Merged of string ]
+  (** The type for how {!write} lays schemas out in files. *)
+
+  val write : layout:layout -> outdir:string -> t list -> unit
+  (** [write ~layout ~outdir ss] writes the schemas [ss] to [outdir]. With
+      [`Separate], each schema is a [.3d] of its own, as [`Ffi] schemas are
+      written. With [`Merged name], the schemas are merged into one [<name>.3d],
+      a type shared by several codecs written once, so a protocol family reads
+      as one specification. A codec packed on its own and also reached through
+      another codec's field is one such shared type: its one declaration keeps
+      the entrypoint marker and the doc comment either copy carried.
 
       Raises [Invalid_argument], before writing any file, if an output name is
       not a portable identifier ({!filename}) or if two schemas declare
@@ -1504,8 +1514,8 @@ module Asn1 : sig
     type t
     (** The type for relative object identifiers. *)
 
-    val v : int list -> t
-    (** [v ns] is the relative object identifier of the arcs [ns]. Raises
+    val make : int list -> t
+    (** [make ns] is the relative object identifier of the arcs [ns]. Raises
         [Invalid_argument] if [ns] is empty, or an arc is negative or not below
         [2{^32}]. *)
 
@@ -2012,11 +2022,11 @@ end
     never cut, and boxes keep the width of their bits. *)
 
 module Ascii : sig
-  val of_codec : 'r Codec.t -> string
-  (** [of_codec c] is the bit diagram of [c]. *)
+  val to_string : 'r Codec.t -> string
+  (** [to_string c] is the bit diagram of [c]. *)
 
-  val pp_codec : Format.formatter -> 'r Codec.t -> unit
-  (** [pp_codec ppf c] formats the bit diagram of [c] on [ppf]. *)
+  val pp : Format.formatter -> 'r Codec.t -> unit
+  (** [pp ppf c] formats the bit diagram of [c] on [ppf]. *)
 end
 
 (**/**)

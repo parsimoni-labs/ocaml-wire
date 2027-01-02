@@ -622,14 +622,6 @@ let test_bits_width_platform () =
             true (contains ~sub msg))
     [ 29; 30; 31; 32 ]
 
-(* A [case] without [~index] is refused when built. *)
-let test_casetype_case_requires_index () =
-  Alcotest.(check bool)
-    "case without ~index rejected" true
-    (raises_invalid (fun () ->
-         casetype "NoIndex" uint8
-           [ case uint8 ~inject:Fun.id ~project:Option.some ]))
-
 (* A casetype tag must have a 3D type a [switch] dispatches on: a [uint] tag,
    an enum over a big-endian base and a tag with no integer view, bytes or a
    string, have none and are refused when built. An index the native int does
@@ -881,8 +873,6 @@ let suite =
         test_bits_width_bounds;
       Alcotest.test_case "bits width fits the native int" `Quick
         test_bits_width_platform;
-      Alcotest.test_case "casetype case requires ~index" `Quick
-        test_casetype_case_requires_index;
       Alcotest.test_case "casetype rejects unprojectable tag" `Quick
         test_casetype_reject_unprojectable_tag;
       Alcotest.test_case "enum: a negative case its base never reads" `Quick

@@ -140,11 +140,13 @@ val field_action_forms :
     [st] in declaration order, [name] being [None] for an anonymous field and
     [form] the kind of its action. *)
 
-val write :
-  mode:[ `Ffi | `Standalone of string ] -> outdir:string -> t list -> unit
-(** [write ~mode ~outdir ts] writes [ts] to [outdir]: with [`Ffi], one [.3d] per
-    schema, and with [`Standalone name], one [<name>.3d] declaring each type
-    once. A sub-codec that one schema packs on its own keeps its validator.
+type layout = [ `Separate | `Merged of string ]
+(** The type for how {!write} lays schemas out in files. *)
+
+val write : layout:layout -> outdir:string -> t list -> unit
+(** [write ~layout ~outdir ts] writes [ts] to [outdir]: with [`Separate], one
+    [.3d] per schema, and with [`Merged name], one [<name>.3d] declaring each
+    type once. A sub-codec that one schema packs on its own keeps its validator.
 
     @raise Invalid_argument
       if two schemas declare different types under one name. *)

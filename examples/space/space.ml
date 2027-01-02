@@ -40,7 +40,6 @@ let packet_codec =
         bf_sp_data_len;
       ]
 
-let packet_struct = Private.Everparse.Raw.struct_of_codec packet_codec
 let packet_size = Codec.min_size packet_codec
 
 let packet_default =
@@ -213,7 +212,6 @@ let clcw_codec =
         bf_cw_report;
       ]
 
-let clcw_struct = Private.Everparse.Raw.struct_of_codec clcw_codec
 let clcw_size = Codec.min_size clcw_codec
 
 let clcw_default =
@@ -321,7 +319,6 @@ let tm_frame_codec =
         bf_tf_first_hdr;
       ]
 
-let tm_frame_struct = Private.Everparse.Raw.struct_of_codec tm_frame_codec
 let tm_frame_size = Codec.min_size tm_frame_codec
 
 let tm_frame_default =

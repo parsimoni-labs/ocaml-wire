@@ -78,5 +78,9 @@ let run_everparse ?quiet ~outdir ss =
     (List.map (fun s -> (Wire.Asn1.name s, job ~exe ~env ~fstar ~outdir s)) ss)
 
 let run ?quiet ~outdir ss =
-  Wire.Asn1.write ~outdir ss;
-  run_everparse ?quiet ~outdir ss
+  match
+    Wire.Asn1.write ~outdir ss;
+    run_everparse ?quiet ~outdir ss
+  with
+  | () -> Ok ()
+  | exception Failure msg -> Error msg

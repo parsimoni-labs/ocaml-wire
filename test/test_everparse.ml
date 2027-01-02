@@ -632,7 +632,7 @@ let test_3d_casetype_tag_int_carriers () =
      the tag's enum, so the test reads its output. *)
   let projects what ~enum c =
     let name = "wire_casetype_tag_" ^ String.lowercase_ascii what in
-    Everparse.write ~mode:(`Standalone name) ~outdir:dir
+    Everparse.write ~layout:(`Merged name) ~outdir:dir
       [ Everparse.project ~mode:`Standalone c ];
     let path = Filename.concat dir (String.capitalize_ascii name ^ ".3d") in
     let out = In_channel.with_open_text path In_channel.input_all in

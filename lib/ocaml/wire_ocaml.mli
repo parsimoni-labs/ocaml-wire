@@ -41,7 +41,7 @@
     {v
     (* gen.ml *)
     let () =
-      let folds = [ Wire_gen.fold Codec.[ Space.apid ] ] in
+      let folds = [ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ] in
       Wire_ocaml.(main [ make ~folds Space.packet_codec ])
     v}
     {v

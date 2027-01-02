@@ -104,12 +104,13 @@ module Relative_oid = struct
      rule on the first two. *)
   type t = UInt32.t array
 
-  let v ns =
+  let make ns =
     if List.is_empty ns then
       invalid_arg
-        "Wire.Asn1.Relative_oid.v: a RELATIVE-OID has at least one arc (X.690 \
-         8.20.2, spec/ASN1.Base.fst:204-207)";
-    Array.of_list (List.map (Oid.checked_arc ~combinator:"Relative_oid.v") ns)
+        "Wire.Asn1.Relative_oid.make: a RELATIVE-OID has at least one arc \
+         (X.690 8.20.2, spec/ASN1.Base.fst:204-207)";
+    Array.of_list
+      (List.map (Oid.checked_arc ~combinator:"Relative_oid.make") ns)
 
   let equal = Oid.equal
   let compare = Oid.compare

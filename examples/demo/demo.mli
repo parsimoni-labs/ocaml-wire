@@ -13,9 +13,6 @@ val f_minimal_value : Wire.UInt8.t Wire.Field.t
 val bf_minimal_value : (Wire.UInt8.t, minimal) Wire.Codec.field
 (** Bound field for the views of the Value field. *)
 
-val minimal_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
-
 val minimal_size : int
 (** Wire size in bytes (1). *)
 
@@ -45,9 +42,6 @@ val f_ints_u64be : Wire.UInt64.t Wire.Field.t
 val bf_ints_u64be : (Wire.UInt64.t, all_ints) Wire.Codec.field
 (** Bound field for the views of the U64BE field. *)
 
-val all_ints_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
-
 val all_ints_size : int
 (** Wire size in bytes (21). *)
 
@@ -69,9 +63,6 @@ val f_bf8_value : int Wire.Field.t
 
 val bf_bf8_value : (int, bf8) Wire.Codec.field
 (** Bound field for the views of the Value field. *)
-
-val bf8_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
 
 val bf8_size : int
 (** Wire size in bytes (1). *)
@@ -95,9 +86,6 @@ val f_bf16_id : int Wire.Field.t
 val bf_bf16_id : (int, bf16) Wire.Codec.field
 (** Bound field for the views of the Id field. *)
 
-val bf16_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
-
 val bf16_size : int
 (** Wire size in bytes (2). *)
 
@@ -120,9 +108,6 @@ val f_bf32_pri : int Wire.Field.t
 
 val bf_bf32_pri : (int, bf32) Wire.Codec.field
 (** Bound field for the views of the Priority field. *)
-
-val bf32_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
 
 val bf32_size : int
 (** Wire size in bytes (4). *)
@@ -151,9 +136,6 @@ val f_bool_active : bool Wire.Field.t
 
 val bf_bool_active : (bool, bool_fields) Wire.Codec.field
 (** Bound field for the views of the Active field. *)
-
-val bool_fields_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
 
 val bool_fields_size : int
 (** Wire size in bytes (2). *)
@@ -189,9 +171,6 @@ val f_mixed_timestamp : Wire.UInt64.t Wire.Field.t
 val bf_mixed_timestamp : (Wire.UInt64.t, large_mixed) Wire.Codec.field
 (** Bound field for the views of the Timestamp field. *)
 
-val large_mixed_struct : Wire.Private.Everparse.Raw.struct_
-(** Struct definition for 3D codegen. *)
-
 val large_mixed_size : int
 (** Wire size in bytes (26). *)
 
@@ -208,9 +187,6 @@ type mapped = { priority : priority; value : Wire.UInt8.t }
 
 val mapped_codec : mapped Wire.Codec.t
 (** Mapped-priority codec. *)
-
-val mapped_struct : Wire.Private.Everparse.Raw.struct_
-(** 3D struct for mapped. *)
 
 val f_mp_priority : priority Wire.Field.t
 (** Priority field. *)
@@ -238,9 +214,6 @@ type cases_demo = { type_ : ptype; id : int }
 val cases_demo_codec : cases_demo Wire.Codec.t
 (** Cases-demo codec. *)
 
-val cases_demo_struct : Wire.Private.Everparse.Raw.struct_
-(** 3D struct for cases-demo. *)
-
 val f_cd_type : ptype Wire.Field.t
 (** Type field. *)
 
@@ -267,9 +240,6 @@ type enum_demo = { status : status; code : Wire.UInt8.t }
 val enum_demo_codec : enum_demo Wire.Codec.t
 (** Enum-demo codec. *)
 
-val enum_demo_struct : Wire.Private.Everparse.Raw.struct_
-(** 3D struct for enum-demo. *)
-
 val f_en_status : status Wire.Field.t
 (** Status field. *)
 
@@ -294,9 +264,6 @@ type constrained = { version : Wire.UInt8.t; data : Wire.UInt8.t }
 
 val constrained_codec : constrained Wire.Codec.t
 (** Constrained codec. *)
-
-val constrained_struct : Wire.Private.Everparse.Raw.struct_
-(** 3D struct for constrained. *)
 
 val f_co_version : Wire.UInt8.t Wire.Field.t
 (** Version field. *)
@@ -339,52 +306,3 @@ type bf_constrained
 val bf_constrained_codec : bf_constrained Wire.Codec.t
 (** Bitfield with a cross-field constraint. Exercises constraint collapsing
     under bit-group reordering. *)
-
-(** {1 3D-only structs}
-
-    Structs with no codec, which project to 3D only. *)
-
-val array_struct : Wire.Private.Everparse.Raw.struct_
-(** Array field demo. *)
-
-val byte_array_struct : Wire.Private.Everparse.Raw.struct_
-(** Byte-array field demo. *)
-
-val all_bytes_struct : Wire.Private.Everparse.Raw.struct_
-(** All-bytes field demo. *)
-
-val all_zeros_struct : Wire.Private.Everparse.Raw.struct_
-(** All-zeros field demo. *)
-
-val single_elem_struct : Wire.Private.Everparse.Raw.struct_
-(** Single-element array demo. *)
-
-val single_elem_at_most_struct : Wire.Private.Everparse.Raw.struct_
-(** Single-element at-most demo. *)
-
-val anon_field_struct : Wire.Private.Everparse.Raw.struct_
-(** Anonymous field demo. *)
-
-val action_struct : Wire.Private.Everparse.Raw.struct_
-(** Action field demo. *)
-
-val action_full_struct : Wire.Private.Everparse.Raw.struct_
-(** Full action demo with mutable param. *)
-
-val param_demo_struct : Wire.Private.Everparse.Raw.struct_
-(** Parameterised struct demo. *)
-
-val param_payload_struct : Wire.Private.Everparse.Raw.struct_
-(** Parameterised byte_array demo: payload sized by input parameter. *)
-
-val casetype_module : Wire.Private.Everparse.Raw.module_
-(** Casetype module demo. *)
-
-val extern_module : Wire.Private.Everparse.Raw.module_
-(** Extern function module demo. *)
-
-val type_ref_module : Wire.Private.Everparse.Raw.module_
-(** Type-reference module demo. *)
-
-val qualified_ref_example : unit Wire.typ
-(** Qualified-reference demo. *)

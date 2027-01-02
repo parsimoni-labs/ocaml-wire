@@ -34,7 +34,7 @@ let of_case (type a) (Read_case c : a read_case) =
   in
   let write _ = None in
   let packed =
-    Wire_diff.harness ~name:c.label ~codec:c.codec ~read ~write ~project
+    Wire_diff.make ~name:c.label ~codec:c.codec ~read ~write ~project
       ~equal:c.equal ~ocaml_read ()
   in
   { id = c.id; label = c.label; packed }

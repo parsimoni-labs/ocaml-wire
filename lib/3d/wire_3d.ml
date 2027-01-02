@@ -165,7 +165,7 @@ let read_extern_names ~outdir s =
 
 let write_3d ~outdir schemas =
   check_name_collisions schemas;
-  Wire.Everparse.write ~mode:`Ffi ~outdir schemas
+  Wire.Everparse.write ~layout:`Separate ~outdir schemas
 
 let three_d_exe = "everparse-3d.exe"
 let tool () = Proc.tool three_d_exe
@@ -848,8 +848,12 @@ let generate_c ?(quiet = true) ~outdir schemas =
   generate_test ~outdir schemas
 
 let run ?(quiet = true) ~outdir schemas =
-  generate_3d ~outdir schemas;
-  generate_c ~quiet ~outdir schemas
+  match
+    generate_3d ~outdir schemas;
+    generate_c ~quiet ~outdir schemas
+  with
+  | () -> Ok ()
+  | exception Failure msg -> Error msg
 
 (* [_DEFAULT_SOURCE] declares glibc's <endian.h> helpers. [-Wextra] stays
    off: its [-Wtype-limits] rejects the [0U <= n] bound EverParse emits for
@@ -1217,7 +1221,7 @@ let generate_agree ?name ~outdir ~package codecs =
 let generate_3d_standalone ?name ~outdir ~package codecs =
   ensure_dir outdir;
   Wire.Everparse.write
-    ~mode:(`Standalone (standalone_base ?name ~package ()))
+    ~layout:(`Merged (standalone_base ?name ~package ()))
     ~outdir
     (List.map
        (fun (Pack c) -> Wire.Everparse.project ~mode:`Standalone c)
@@ -1436,7 +1440,12 @@ let main ?name ~mode ~package codecs =
       | [ _; "provenance-check" ] ->
           check_provenance ~outdir:"."
             (List.map Wire.Everparse.filename schemas)
-      | _ -> run ~outdir:"." schemas)
+      | _ -> (
+          match run ~outdir:"." schemas with
+          | Ok () -> ()
+          | Error msg ->
+              Fmt.epr "%s@." msg;
+              exit 1))
   | `Standalone -> (
       match argv with
       | [ _; "3d" ] -> generate_3d_standalone ?name ~outdir:"." ~package codecs

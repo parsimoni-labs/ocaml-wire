@@ -38,8 +38,9 @@
             (Field.make "Version" (bits ~width:4 U8) $ fun h -> h.version);
             (Field.make "Length" uint16be $ fun h -> h.length);
           ]
-
-    let main () = Wire_3d.main ~mode:`Ffi ~package:"hdr" [ Wire_3d.pack codec ]
+    ]}
+    {@ocaml skip[
+    let () = Wire_3d.main ~mode:`Ffi ~package:"hdr" [ Wire_3d.pack codec ]
     ]}
 
     [mode] is mandatory: [`Ffi] emits the per-codec FFI artifacts above,
@@ -48,7 +49,7 @@
 
     With a minimal [dune] that includes the generated rules:
     {v
-      (executable (name gen) (libraries clcw wire.3d))
+      (executable (name gen) (libraries wire wire.3d))
       (rule (mode promote) (alias 3d)
        (targets dune.inc) (action (run %{exe:gen.exe} dune)))
       (include dune.inc)
@@ -65,13 +66,14 @@ type packed
 val pack : 'a Wire.Codec.t -> packed
 (** [pack codec] erases [codec]'s type for a {!packed} list. *)
 
-val run : ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> unit
+val run :
+  ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> (unit, string) result
 (** [run ~quiet ~outdir schemas] writes the [.3d] file of each of [schemas] in
     [outdir] and runs EverParse on it, which writes its C validator. The output
     of each run is shown only for a failed run if [quiet] (defaults to [true]),
     else for every run once all have succeeded.
 
-    Raises [Failure] if [everparse-3d.exe] is missing ({!tool}), or naming each
+    The error says that [everparse-3d.exe] is missing ({!tool}), or names each
     schema EverParse refuses, with its output. *)
 
 val main :

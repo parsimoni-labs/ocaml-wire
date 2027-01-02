@@ -85,7 +85,7 @@ verify:
 	BUILD_EVERPARSE=1 dune build --root $(CURDIR) -j 1 @test/verify/runtest @test/verify/classify
 
 3d:
-	dune exec --root $(CURDIR) examples/validate_3d.exe
+	dune exec --root $(CURDIR) test/examples_3d/validate_3d.exe
 
 # everparse-asn1 verifies every module of test/asn1 in F* and its C compiles
 # (needs everparse-asn1.exe in PATH or ~/.local/everparse/bin, with the F*, Z3

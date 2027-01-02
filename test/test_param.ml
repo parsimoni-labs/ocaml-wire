@@ -196,6 +196,27 @@ let test_signed32_input_binding_range () =
               (contains ~sub:"signed_limit" message))
     SInt32.[ min_int; max_int; zero ]
 
+(* A bitfield parameter's carrier is an [int], which holds values its 3D type
+   would read truncated: [bind] refuses them. *)
+let test_bits_input_binding_range () =
+  let p = Param.input "nibble" (bits ~width:4 U8) in
+  let field =
+    Field.make "value" uint8 ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr p))
+  in
+  let codec = Codec.make "Nibble" Fun.id Codec.[ field $ Fun.id ] in
+  let env = Codec.env codec |> Param.bind p 15 in
+  Alcotest.(check int) "15 binds" 15 (Param.get env p);
+  List.iter
+    (fun value ->
+      match Param.bind p value (Codec.env codec) with
+      | _ -> Alcotest.failf "bound %d to a 4-bit parameter" value
+      | exception Invalid_argument message ->
+          Alcotest.(check bool)
+            "names the parameter" true
+            (contains ~sub:"nibble" message))
+    [ 16; 300; -1 ]
+
 let test_output_binding () =
   let out = Param.output "out" uint8 in
   let f_x = Field.make "x" uint8 in
@@ -794,6 +815,8 @@ let suite =
       Alcotest.test_case "negative int64" `Quick test_negative_int64;
       Alcotest.test_case "signed32 input binding range" `Quick
         test_signed32_input_binding_range;
+      Alcotest.test_case "bits input binding range" `Quick
+        test_bits_input_binding_range;
       Alcotest.test_case "output binding" `Quick test_output_binding;
       (* runtime: input params *)
       Alcotest.test_case "input param constraint" `Quick

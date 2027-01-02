@@ -68,38 +68,38 @@ let wide_base_struct =
 let cases =
   [
     raw_struct wide_base_struct;
-    raw_struct Demo.minimal_struct;
-    raw_struct Demo.all_ints_struct;
-    raw_struct Demo.bf8_struct;
-    raw_struct Demo.bf16_struct;
-    raw_struct Demo.bf32_struct;
-    raw_struct Demo.bool_fields_struct;
-    raw_struct Demo.large_mixed_struct;
-    raw_struct Demo.mapped_struct;
-    raw_struct Demo.cases_demo_struct;
-    raw_struct Demo.enum_demo_struct;
-    raw_struct Demo.constrained_struct;
-    raw_struct Demo.array_struct;
-    raw_struct Demo.byte_array_struct;
-    raw_struct Demo.all_bytes_struct;
-    raw_struct Demo.all_zeros_struct;
-    raw_struct Demo.single_elem_struct;
-    raw_struct Demo.single_elem_at_most_struct;
-    raw_struct Demo.anon_field_struct;
-    raw_struct Demo.action_struct;
-    raw_struct Demo.action_full_struct;
-    raw_struct Demo.param_demo_struct;
-    raw_struct Demo.param_payload_struct;
-    raw_struct Space.clcw_struct;
-    raw_struct Space.packet_struct;
-    raw_struct Space.tm_frame_struct;
-    raw_struct Net.ethernet_struct;
-    raw_struct Net.ipv4_struct;
-    raw_struct Net.tcp_struct;
-    raw_struct Net.udp_struct;
-    raw_module "Message" Demo.casetype_module;
-    raw_module "ExternDemo" Demo.extern_module;
-    raw_module "Outer" Demo.type_ref_module;
+    raw_struct Examples_3d.minimal_struct;
+    raw_struct Examples_3d.all_ints_struct;
+    raw_struct Examples_3d.bf8_struct;
+    raw_struct Examples_3d.bf16_struct;
+    raw_struct Examples_3d.bf32_struct;
+    raw_struct Examples_3d.bool_fields_struct;
+    raw_struct Examples_3d.large_mixed_struct;
+    raw_struct Examples_3d.mapped_struct;
+    raw_struct Examples_3d.cases_demo_struct;
+    raw_struct Examples_3d.enum_demo_struct;
+    raw_struct Examples_3d.constrained_struct;
+    raw_struct Examples_3d.array_struct;
+    raw_struct Examples_3d.byte_array_struct;
+    raw_struct Examples_3d.all_bytes_struct;
+    raw_struct Examples_3d.all_zeros_struct;
+    raw_struct Examples_3d.single_elem_struct;
+    raw_struct Examples_3d.single_elem_at_most_struct;
+    raw_struct Examples_3d.anon_field_struct;
+    raw_struct Examples_3d.action_struct;
+    raw_struct Examples_3d.action_full_struct;
+    raw_struct Examples_3d.param_demo_struct;
+    raw_struct Examples_3d.param_payload_struct;
+    raw_struct Examples_3d.clcw_struct;
+    raw_struct Examples_3d.packet_struct;
+    raw_struct Examples_3d.tm_frame_struct;
+    raw_struct Examples_3d.ethernet_struct;
+    raw_struct Examples_3d.ipv4_struct;
+    raw_struct Examples_3d.tcp_struct;
+    raw_struct Examples_3d.udp_struct;
+    raw_module "Message" Examples_3d.casetype_module;
+    raw_module "ExternDemo" Examples_3d.extern_module;
+    raw_module "Outer" Examples_3d.type_ref_module;
     Codec ("FullPacket", Space.full_packet_codec);
     Codec ("WholePacket", Space.whole_packet_codec);
     Codec ("TMWithOCF", Space.tm_with_ocf_codec);
@@ -122,7 +122,7 @@ let emit ~outdir = function
       Wire_3d.Private.generate_3d ~outdir [ s ];
       Wire.Everparse.filename s
   | Doc (name, ts) ->
-      Wire.Everparse.write ~mode:(`Standalone name) ~outdir ts;
+      Wire.Everparse.write ~layout:(`Merged name) ~outdir ts;
       String.capitalize_ascii name ^ ".3d"
 
 (* A {!Wire_3d.Private.pool} job: 3d.exe parses the case's [.3d], written in

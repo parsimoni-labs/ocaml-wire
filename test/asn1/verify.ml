@@ -5,4 +5,8 @@
 let () =
   let outdir = if Array.length Sys.argv > 1 then Sys.argv.(1) else "." in
   Wire_3d.Private.ensure_dir outdir;
-  Wire_asn1.run ~quiet:false ~outdir Asn1_modules.all
+  match Wire_asn1.run ~quiet:false ~outdir Asn1_modules.all with
+  | Ok () -> ()
+  | Error e ->
+      prerr_endline e;
+      exit 1

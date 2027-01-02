@@ -1,5 +1,9 @@
 # FPGA validation from an Apple Silicon host
 
+Not shipped: the `wire_hardcaml` library has no `public_name`, so
+`opam install wire` does not install it. It builds only with
+`BUILD_HARDCAML=1`.
+
 The streaming backend is experimental. Local simulation, formal checks and
 routing are useful evidence; deployment on F2, sustained PCIe throughput and a
 matched state-of-the-art comparison have **not** been demonstrated. Renting an

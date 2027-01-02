@@ -11,7 +11,8 @@ val tool : unit -> string option
     the one in [.local/everparse/bin] under [HOME], then under [USERPROFILE].
     [None] when it is in none of them. *)
 
-val run : ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> unit
+val run :
+  ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> (unit, string) result
 (** [run ~quiet ~outdir ss] writes the [.cddl] file of each schema of [ss] in
     [outdir] and runs evercddl in full on it, with the [postlude.cddl] that
     defines the CDDL prelude names, under [EVERPARSE_HOME] (defaults to the
@@ -23,5 +24,5 @@ val run : ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> unit
     failed job if [quiet] (the default), else for every job once all have
     succeeded.
 
-    Raises [Failure] if the tool is missing, or naming each schema it refuses or
+    The error says that the tool is missing, or names each schema it refuses or
     F* does not verify, with its output. *)

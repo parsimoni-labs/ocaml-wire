@@ -269,7 +269,7 @@ let test_rule_relative_oid () =
         "2^32 - 1" "4294967295"
         (Asn1.Relative_oid.to_string r)
   | Error e -> Alcotest.failf "%a" Error.pp e);
-  writes c (Asn1.Relative_oid.v [ 8571; 3; 2 ]) "0d04c27b0302";
+  writes c (Asn1.Relative_oid.make [ 8571; 3; 2 ]) "0d04c27b0302";
   List.iter (round_trip reloid c)
     (List.map
        (fun s -> Option.get (Asn1.Relative_oid.of_string s))

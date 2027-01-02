@@ -275,7 +275,7 @@ let fstar dir =
       match f.schema with
       | None -> ()
       | Some s ->
-          Wire.Everparse.write ~mode:(`Standalone f.prefix) ~outdir:dir [ s ];
+          Wire.Everparse.write ~layout:(`Merged f.prefix) ~outdir:dir [ s ];
           let write (file, text) =
             Out_channel.with_open_text (Filename.concat dir file) (fun oc ->
                 output_string oc text)

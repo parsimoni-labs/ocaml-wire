@@ -22,6 +22,14 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Breaking
 
+- `Asn1.Relative_oid.v` is `Relative_oid.make`, `Wire_diff.harness` is
+  `Wire_diff.make`, `Ascii.of_codec` and `pp_codec` are `Ascii.to_string` and
+  `Ascii.pp`, `case` takes a required `~index`, the optional arguments of
+  `View.reduce` come before the codec, `Everparse.write` takes
+  ``~layout:`Separate`` or ``~layout:(`Merged name)`` for `~mode`, and
+  `Wire_3d.run`, `Wire_asn1.run` and `Wire_cbor.run` answer a `(unit, string)
+  result` where they raised `Failure` (#712, @samoht)
+
 - `Codec.v` and `Field.v` are `Codec.make` and `Field.make`, as `Array.make`
   builds an array: write `Codec.make "Header" (fun a b -> ...) [ ... ]`
   (#710, @samoht)
@@ -87,8 +95,8 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `Invalid_argument` out of range and `of_int_opt` answers an option;
   `UInt64.le`, `be`, `set_le` and `set_be` are removed (#672, #676, @samoht)
 
-- `Wire.Everparse.write` takes ``~mode:(`Standalone name)`` or ``~mode:`Ffi``
-  for `?mode` and `?name` (#676, @samoht)
+- `Wire.Everparse.write` takes ``~layout:(`Merged name)`` or
+  ``~layout:`Separate`` for `?mode` and `?name` (#676, #712, @samoht)
 
 - The stubs `Wire_stubs` generates answer a `Wire.Error.t` result where a
   refused record, a short buffer or an offset out of it raised: `<name>_parse`
@@ -130,7 +138,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   the regenerated `<Name>_Fields.c` (#412, #446, #502, @frejsoya, @samoht)
 
 - `wire.diff-gen` is removed, as its runner compared nothing: use
-  `Wire_diff.harness` (#472, @samoht)
+  `Wire_diff.make` (#472, #712, @samoht)
 
 - `Wire.Codec.make` refuses an expression 3d.exe cannot verify or the C computes
   otherwise, such as one naming a sub-codec's field or an unguarded subtraction
@@ -287,7 +295,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
 - On js_of_ocaml, a decoded float NaN may lose its payload: read the field as
   `uint64` or `uint32` to keep the bits (#523, @samoht)
 
-- `Wire.Ascii.of_codec` draws a name wider than its box over up to three
+- `Wire.Ascii.to_string` draws a name wider than its box over up to three
   lines, as RFC 9293 does, or as a key explained in a legend under the
   diagram (#615, @samoht)
 
@@ -317,6 +325,13 @@ ASN.1 DER and CBOR codecs are new and experimental.
   routing fold, from 12.4 (#700, @samoht)
 
 ### Fixed
+
+- `Param.bind` raises `Invalid_argument` on a value outside the range of the
+  parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D
+  would read truncated (#712, @samoht)
+
+- `sizeof` raises `Invalid_argument` on a type of no constant size, whose size
+  the OCaml check read as 0 where 3D reads its fixed prefix (#712, @samoht)
 
 - `Wire_ocaml` and `Wire_rust` write the module of a `casetype` whose case
   tag the native int does not hold, a `uint64` with its top bit set or an
@@ -409,7 +424,7 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `sizeof (this)`, where the codec read 0, in a `~where`, a `~present` and a
   casetype's tag (#623, @samoht)
 
-- `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
+- `Wire.Ascii.to_string` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
 
 - `Codec.size` holds a repeat to the budget its length field declares, refuses

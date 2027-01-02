@@ -31,7 +31,6 @@ let ethernet_codec =
         bf_eth_payload;
       ]
 
-let ethernet_struct = Private.Everparse.Raw.struct_of_codec ethernet_codec
 let ethernet_size = Codec.min_size ethernet_codec
 
 (* -- IPv4 header: 20 bytes fixed (no options) + payload -- *)
@@ -167,7 +166,6 @@ let ipv4_codec =
         bf_ip_payload;
       ]
 
-let ipv4_struct = Private.Everparse.Raw.struct_of_codec ipv4_codec
 let ipv4_size = Codec.min_size ipv4_codec
 
 (* -- TCP header: 20 bytes fixed (no options) -- *)
@@ -249,7 +247,6 @@ let tcp_codec =
         (Field.make "UrgentPtr" uint16be $ fun t -> t.urgent_ptr);
       ]
 
-let tcp_struct = Private.Everparse.Raw.struct_of_codec tcp_codec
 let tcp_size = Codec.min_size tcp_codec
 
 (* -- UDP header: 8 bytes -- *)
@@ -285,7 +282,6 @@ let udp_codec =
         (f_udp_checksum $ fun u -> u.checksum);
       ]
 
-let udp_struct = Private.Everparse.Raw.struct_of_codec udp_codec
 let udp_size = Codec.min_size udp_codec
 
 (* -- Utilities -- *)
@@ -384,34 +380,3 @@ let udp_frame_data n =
       Bytes.set_uint16_be b (udp + 4) 8;
       Bytes.set_uint16_be b (udp + 6) 0;
       b)
-
-(* -- Schema registry (for EverParse benchmark infrastructure) -- *)
-
-type 'a schema = {
-  name : string;
-  codec : 'a Codec.t;
-  struct_ : Wire.Private.Everparse.Raw.struct_;
-  size : int;
-  decode : bytes -> int -> ('a, Wire.Error.t) result;
-}
-
-let schema name codec struct_ size =
-  {
-    name;
-    codec;
-    struct_;
-    size;
-    decode = (fun buf off -> Codec.decode codec buf ~off);
-  }
-
-type any_schema = Any : 'a schema -> any_schema
-
-let all_schemas =
-  [
-    Any (schema "Ethernet" ethernet_codec ethernet_struct ethernet_size);
-    Any (schema "IPv4" ipv4_codec ipv4_struct ipv4_size);
-    Any (schema "TCP" tcp_codec tcp_struct tcp_size);
-    Any (schema "UDP" udp_codec udp_struct udp_size);
-  ]
-
-let all_structs = List.map (fun (Any s) -> s.struct_) all_schemas

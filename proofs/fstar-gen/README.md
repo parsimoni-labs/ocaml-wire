@@ -119,7 +119,7 @@ here.
 
 `scripts/fstar-gen/gen.exe` declares each codec with `Wire_gen.make`, a fold
 of every scalar its views reach, and writes the files `Wire_fstar.files`
-prints of it with `M.3d` (``Wire.Everparse.write ~mode:(`Standalone "M")``)
+prints of it with `M.3d` (``Wire.Everparse.write ~layout:(`Merged "M")``)
 and `M.modules`, the files in the order `Wire_fstar` lists them, each after
 those it reads, which `prove.sh` checks in that order:
 
@@ -302,7 +302,8 @@ Tiny (two fields and a constraint), the Ethernet and IPv4 headers of
 `bench/rust/headers.ml` (shared 64-bit loads, bitfields, a constraint
 across two bitfields tested as one range of their word), the CLCW of
 `examples/space` (fourteen bitfields of a 32-bit word), Span (a field read
-at a position a variable-size one gives), Gate (an optional codec),
+at a position a variable-size one gives), the space packet primary header
+of `examples/space` (`SpacePacket`), Gate (an optional codec),
 Dispatch (two on one tag, which the scanner tests as one tree), Region
 (an optional codec in a region of at most a field's bytes) and Folded (two
 fields whose names lower-case alike, `X` and `x`, which the module and the

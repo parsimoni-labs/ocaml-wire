@@ -60,8 +60,8 @@ module Relative_oid : sig
   type t
   (** The type for relative object identifiers. *)
 
-  val v : int list -> t
-  (** [v ns] is the relative object identifier of the arcs [ns]. Raises
+  val make : int list -> t
+  (** [make ns] is the relative object identifier of the arcs [ns]. Raises
       [Invalid_argument] if [ns] is empty, or an arc is negative or not below
       [2{^32}]. *)
 

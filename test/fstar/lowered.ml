@@ -53,7 +53,7 @@ let write dir =
       match Wire_fstar.Private.files ~codec:name st ms with
       | Error e -> Fmt.pr "%s: refused: %s@." name e
       | Ok files ->
-          Wire.Everparse.write ~mode:(`Standalone name) ~outdir:dir [ s ];
+          Wire.Everparse.write ~layout:(`Merged name) ~outdir:dir [ s ];
           List.iter
             (fun (file, text) ->
               Out_channel.with_open_text (Filename.concat dir file) (fun oc ->

@@ -201,4 +201,4 @@ let enum_like ~typ ~value_gen ~random ~adversarial =
     adversarial_value = None;
   }
 
-let pp ppf g = Wire.Ascii.pp_codec ppf g.codec
+let pp ppf g = Wire.Ascii.pp ppf g.codec

@@ -3,6 +3,9 @@
 open Wire
 open Wire.Private.Everparse.Raw
 
+(* The run of a tool that must succeed. *)
+let ok = function Ok () -> () | Error e -> Alcotest.fail e
+
 (* Binary mode: on Windows a text channel drops each CR, so it yields fewer
    bytes than [in_channel_length] counts. *)
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -443,7 +446,7 @@ let test_der_regions_project () =
     Fun.protect
       ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
       (fun () ->
-        Wire_3d.run ~outdir:dir [ Everparse.project ~mode:`Ffi codec ];
+        ok (Wire_3d.run ~outdir:dir [ Everparse.project ~mode:`Ffi codec ]);
         let compile file =
           Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s > %s 2>&1"
             Wire_3d.Private.strict_cc_flags (Filename.quote dir)
@@ -779,7 +782,7 @@ let test_keyword_fields_e2e () =
   Fun.protect
     ~finally:(fun () -> ignore (Fmt.kstr Sys.command "rm -rf %s" dir))
     (fun () ->
-      Wire_3d.run ~outdir:dir [ schema ];
+      ok (Wire_3d.run ~outdir:dir [ schema ]);
       let compile file =
         Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s > %s 2>&1"
           Wire_3d.Private.strict_cc_flags (Filename.quote dir)
@@ -801,7 +804,7 @@ let test_no_setter_e2e () =
     Fun.protect
       ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
       (fun () ->
-        Wire_3d.run ~outdir:dir [ schema ];
+        ok (Wire_3d.run ~outdir:dir [ schema ]);
         Wire_3d.Private.generate_dune ~outdir:dir ~package:"pkg" [ schema ];
         let installed =
           Re.all

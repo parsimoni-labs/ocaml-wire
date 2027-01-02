@@ -125,7 +125,7 @@ OCaml module links [wire.runtime] only.
 {v
 (* gen.ml *)
 let () =
-  Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Codec.[ Space.apid ] ] Space.packet_codec ])
+  Wire_ocaml.(main [ make ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ] Space.packet_codec ])
 
 (* dune *)
 (rule
@@ -150,24 +150,171 @@ The generated [check] answers a view, of type [Space_packet.t], or the
 codec's error, as the interpreted check does; a view holds its buffer and its
 offset, and each field is a function of it. On OCaml a check that accepts a
 record allocates the view and its [Ok]. On OxCaml, where flambda2 inlines
-[check] at the match on its answer, the check builds neither. Switching is a
-one-to-one rename:
+[check] at the match on its answer, the check builds neither. Each concept
+has one name in each form. The table gives each interpreted name, its
+generated OCaml and Rust forms, [M] being the generated module, and the
+reason where they differ:
 
 {table
-  {tr {th Interpreted ([wire])} {th Generated ([Space_packet])}}
-  {tr {td [View.check packet buf ~off]}
-      {td [Space_packet.check buf ~off]}}
-  {tr {td [View.get v apid]} {td [Space_packet.apid v]}}
-  {tr {td [View.set v apid x], a [result]}
-      {td [Space_packet.set_apid v x], for a field no check reads}}
-  {tr {td [View.fold packet Codec.[ apid ] buf ~init ~f]}
-      {td [Space_packet.fold buf ~init ~f], its [Codec.[ apid ]] in [gen.ml]}}
-  {tr {td [~f:(fun acc apid -> ...)], positional}
-      {td [~f:(fun acc ~apid -> ...)], labelled by path}}
-  {tr {td [Codec.decode packet buf ~off], the [Error] of [View.check]}
-      {td [Space_packet.decode buf ~off], the [Error] of
-          [Space_packet.check]}}
+  {tr {th Interpreted ([wire])} {th Generated OCaml} {th Generated Rust} {th Why they differ}}
+  {tr
+      {td [View.check c buf ~off : ('r View.t, Error.t) result]}
+      {td [M.check buf ~off : (M.t, Error.t) result]}
+      {td [check(buf, off) -> Check], then [is_ok()] and [get()]}
+      {td the Rust [Check] holds no error, which [validate] answers}}
+  {tr
+      {td the [Error] of [View.check]}
+      {td the [Error] of [M.check]}
+      {td [validate(buf, off)], with the arguments [check] takes: [validate(buf, off, len)] for a codec of variable size}
+      {td the Rust [Check] holds no error, so [validate] answers the one [check] refused the same bytes with; in OCaml [M.check] answers it, and a second function would be a second way to check}}
+  {tr
+      {td [View.get v apid]}
+      {td [M.apid v]}
+      {td [v.apid()]}
+      {td a field is a function named after it, one load at a constant offset}}
+  {tr
+      {td [View.get v f], [f] an optional field: [Some x], or [None] where it is absent}
+      {td [M.f v : 'a option], [None] where it is absent}
+      {td [v.f() -> Option<T>], [None] where it is absent}
+      {td the same. The accessor is inlined, so on OxCaml a caller that matches the option at once allocates no [Some], where stock OCaml allocates one per read ([docs/execution.md]). The generated [fold] hands the field as an option too, as [View.fold] does ([docs/execution.md])}}
+  {tr
+      {td [View.set v apid x : (unit, Error.t) result]}
+      {td [M.set_apid v x : unit]}
+      {td [set_apid(buf, at, x) -> Result<(), Error>]}
+      {td see below; a Rust view borrows its buffer, so a write takes the buffer and the view's offset; a value the field cannot hold is an [Err] in Rust, where OCaml raises [Invalid_argument], as for [encode]}}
+  {tr
+      {td [View.get v ipv4], [ipv4] a field that holds a record: the record, copied}
+      {td [M.ipv4 v : M.Ipv4.record option]}
+      {td [v.ipv4() -> Option<ipv4::Record>]}
+      {td an option, as the accessor places the record again. The record a field holds has a module of its own, named after its codec ([M.Ipv4], [ipv4]), with its view, its accessors and its [record]. The accessor answers [None] where the record is absent, or where bytes written since the check move a part of it out of the buffer. A Rust [Record] borrows the buffer for its fields of bytes}}
+  {tr
+      {td [View.sub v l : 's View.t option]}
+      {td [M.sub_ipv4 v : M.Ipv4.t option]}
+      {td [v.sub_ipv4() -> ipv4::Check]}
+      {td as [check]; named after the field, as [set_<field>] is, since the layer [l] is a value and a generated module has a function per field}}
+  {tr
+      {td [View.get v body], [body] a [casetype] or a [Field.union]}
+      {td [M.body v : M.Body.t option]}
+      {td [v.body() -> Option<body::View>]}
+      {td the case its tag selects, a constructor per case carrying its body's view ([Default] its tag too); [None] where bytes written since the check select none}}
+  {tr
+      {td [View.fold c Codec.[ apid ] buf ~init ~f], [f acc apid]}
+      {td [M.fold buf ~init ~f], [f acc ~apid]}
+      {td [fold(buf, records, init, invalid, f)], positional}
+      {td the list is a value and cannot carry labels; the generated fold labels them at no cost}}
+  {tr
+      {td [View.iter c Codec.[ apid ] buf ~f], [f apid]}
+      {td [M.iter buf ~f], [f ~apid]}
+      {td [for_each(buf, records, invalid, f)], positional}
+      {td as [fold]; a Rust [iter] answers an iterator, and [Iterator::for_each] is the name of a closure called on each item}}
+  {tr
+      {td [View.reduce c r buf]}
+      {td [M.frame_loss buf], declared by [Wire_gen.reduce ~name:"frame_loss" r]}
+      {td [frame_loss(buf, records, init)], declared by [Wire_rust.make ~reduces]}
+      {td a generated module has no reduction value to take: it is compiled in, under its name; Rust's [int] is [i64], and a slice of [buf] is the region [~off ~len]}}
+  {tr
+      {td [Codec.decode ~len c buf ~off]}
+      {td [M.decode ~len buf ~off] for a codec of variable size, [M.decode buf ~off] otherwise}
+      {td [decode(buf, off, len)] for a codec of variable size, [decode(buf, off)] otherwise}
+      {td [decode] takes the window [check] takes}}
+  {tr
+      {td [Codec.encode c r buf ~off : unit]}
+      {td [M.encode r buf ~off : unit]}
+      {td [encode(&r, buf, off) -> Result<(), Error>]}
+      {td OCaml raises [Invalid_argument] on a record the decoder would refuse, as [Codec.encode] does. Rust answers that error as an [Err]: no input makes the Rust module panic, and a record the caller builds is input}}
+  {tr
+      {td [Codec.size c r : int]}
+      {td [M.size r : int]}
+      {td [size(&r) -> Result<usize, Error>]}
+      {td as [encode]: OCaml raises [Invalid_argument] where [encode] does, Rust answers the [Err]}}
+  {tr
+      {td [Codec.fixed_size c], [Some n]}
+      {td [M.fixed_size], in a module of constant size}
+      {td [FIXED_SIZE]}
+      {td a module has one size constant, the one its codec has: the constant size where it has one, which is also its fewest bytes}}
+  {tr
+      {td [Codec.min_size c], [fixed_size c] being [None]}
+      {td [M.min_size], in a module of variable size}
+      {td [MIN_SIZE]}
+      {td as [fixed_size]}}
+  {tr
+      {td ['r], the record type the codec is bound to}
+      {td [M.record], each field in its carrier ([M.Body.record] for a casetype, a constructor per case with its value)}
+      {td [Record] ([body::Record])}
+      {td the module never refers to the codec, so it declares the record its [decode] answers and its [encode] takes}}
+  {tr
+      {td ['r View.t]}
+      {td [M.t]}
+      {td [View<'a>], borrowing the buffer, and [Check<'a>], the answer of [check]}
+      {td a generated view holds its buffer and its offset, and no codec or environment}}
+  {tr
+      {td [Codec.pp c]}
+      {td [M.pp]}
+      {td none: [Record] derives [Debug]}
+      {td Rust formats a value through the [Debug] trait}}
+  {tr
+      {td [Error.t], its [kind] and its path}
+      {td [Wire_runtime.Error.t]}
+      {td [Error], [Kind], [Path], [Predicate]}
+      {td the Rust module needs nothing but [core], so it declares the codec's error, with the same fields and a variant per kind}}
+  {tr
+      {td none: a view holds its offset}
+      {td none}
+      {td [offset(&v)]}
+      {td a Rust setter takes the buffer and the view's offset, since the view borrows the buffer it reads}}
+  {tr
+      {td [View.fold c fs ?stride ?offs ?lens buf]}
+      {td [M.fold ?stride ?offs ?lens buf]}
+      {td [Records::BackToBack], [Records::Slots(stride)], [Records::Frames(offs, lens)]}
+      {td Rust has no optional arguments, so the placement of the records is a value}}
+  {tr
+      {td [View.check ~env c buf ~off], [env] from [Param.bind limit x]}
+      {td [M.check buf ~off ~limit:x]}
+      {td [check(buf, off, limit)]}
+      {td an input is an argument of each function that checks, decodes or encodes, so no environment is allocated}}
+  {tr
+      {td [Param.get env out] once [Codec.decode ~env] set it}
+      {td [M.out v]}
+      {td [v.out()]}
+      {td the view holds its inputs and runs the actions again: it holds no output}}
 }
+
+A field's name in the generated module is its name lower-cased, made an
+identifier and escaped where it is a keyword ([Wire_ocaml.outputs] and
+[Wire_rust] state the rule). Two fields of one record whose names
+lower-case alike, [X] and [x], are two fields to the codec and to 3D, so the
+generated module keeps them apart too. The first keeps the name, and each
+later one takes the first of [<name>_2], [<name>_3], ... that no field of the
+record has. [x] and [x_2] are then the names of the record field, the
+accessor, the setter and the fold label, in OCaml and in Rust.
+
+A codec of variable size checks and decodes a record in a window in both
+forms, with [View.check ~len], [M.check ~len buf ~off] and
+[check(buf, off, len)], and [Codec.decode ~len], [M.decode ~len buf ~off] and
+[decode(buf, off, len)]. Rust's [validate(buf, off, len)] answers the error of
+the Rust [check]. None of them reads a byte after the window.
+
+A codec's input parameters are labelled arguments of the generated
+[check], [decode], [encode] and [size] (and Rust's [validate]), after [~off],
+each in the carrier of its type. In Rust they follow [off] (and [len]), in
+the order the codec declares them. The view holds them, as the interpreted
+view holds its environment, so a field that a parameter places is read like
+any other. An output parameter is an accessor of the view, which runs the
+record's actions again from the fields they read and the inputs the view
+holds. No field an action reads has a setter. [encode] runs no action, as
+[Codec.encode] does not. A record held by another has no parameters, and a
+codec with input parameters has no fold.
+
+The generator writes [set_<field>] only for a field at a constant place that
+no constraint, enum, size, presence or where clause reads, which a store
+cannot make invalid. That is the one-store case of [View.set], so both forms
+keep the record one that passes its check, and the generated setter answers
+[unit] and costs one store. A field that a check reads is written through
+[encode].
+
+The interpreted and the generated forms take [bytes]. The branded buffer
+[Wire_runtime.Buf] serves only the [X4] lanes of a module generated with
+[~simd:true].
 
 A generated module has its own record type and its fields are functions,
 where the interpreted form's are values; it meets the signatures of

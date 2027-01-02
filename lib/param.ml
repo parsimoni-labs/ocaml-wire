@@ -53,6 +53,18 @@ let env_idx (env : env) name =
   in
   find 0
 
+(* The width of an unsigned parameter type whose OCaml carrier can hold a
+   value it cannot: an [int] for a bitfield or an enum. *)
+let rec unsigned_width : type a. a Types.typ -> int option = function
+  | Types.Bits { width; _ } -> Some width
+  | Types.Uint8 -> Some 8
+  | Types.Uint16 _ -> Some 16
+  | Types.Uint32 _ -> Some 32
+  | Types.Enum { base; _ } -> unsigned_width base
+  | Types.Map { inner; _ } -> unsigned_width inner
+  | Types.Where { inner; _ } -> unsigned_width inner
+  | _ -> None
+
 let bind (p : ('a, input) t) (v : 'a) (env : env) : env =
   (* The value as 3D reads the parameter: a negative [int64] is a [UINT64]
      over [max_int], which no native int holds. *)
@@ -64,6 +76,12 @@ let bind (p : ('a, input) t) (v : 'a) (env : env) : env =
           "Param.bind %S: value does not fit this platform's native int"
           p.Types.name
   in
+  (* 3D would read a wider value truncated to the parameter's type. *)
+  (match unsigned_width p.Types.typ with
+  | Some w when iv < 0 || iv lsr w <> 0 ->
+      Fmt.invalid_arg "Param.bind %S: %d is not an unsigned %d-bit value"
+        p.Types.name iv w
+  | _ -> ());
   let i = env_idx env p.Types.name in
   if i < 0 then
     Fmt.invalid_arg

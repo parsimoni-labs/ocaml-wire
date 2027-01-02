@@ -529,7 +529,7 @@ let check_raw_module_helpers raw_struct p param_struct =
   let st = Wire.Private.Everparse.Raw.struct_of_codec codec in
   let _ = Wire.Everparse.project ~mode:`Standalone codec in
   let _ = Fmt.str "%a" Wire.Private.Ascii.pp_struct st in
-  let _ = Fmt.str "%a" Wire.Ascii.pp_codec codec in
+  let _ = Fmt.str "%a" Wire.Ascii.pp codec in
   ()
 
 let check_everparse_helpers () =
@@ -564,7 +564,7 @@ let merged_write_once ~outdir =
      decides nothing about what the type is. *)
   List.iter
     (fun schemas ->
-      Wire.Everparse.write ~mode:(`Standalone name) ~outdir schemas;
+      Wire.Everparse.write ~layout:(`Merged name) ~outdir schemas;
       let path =
         Filename.concat outdir (String.capitalize_ascii name ^ ".3d")
       in
@@ -595,8 +595,8 @@ let check_write_helpers_once () =
     Filename.concat (Filename.get_temp_dir_name ()) "wire_fuzz_api"
   in
   (try Sys.mkdir outdir 0o700 with Sys_error _ -> ());
-  Wire.Everparse.write ~mode:`Ffi ~outdir [ schema ];
-  Wire.Everparse.write ~mode:(`Standalone "ApiDoc") ~outdir [ doc_schema ];
+  Wire.Everparse.write ~layout:`Separate ~outdir [ schema ];
+  Wire.Everparse.write ~layout:(`Merged "ApiDoc") ~outdir [ doc_schema ];
   merged_write_once ~outdir;
   Wire.Private.Everparse.Raw.to_3d_file ~enum_as_type:true
     (Filename.concat outdir "ApiRawDirect.3d")

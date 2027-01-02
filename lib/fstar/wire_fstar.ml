@@ -25,7 +25,7 @@ let main ms =
         Wire.Private.Everparse.Raw.project_struct ~mode:`Standalone
           (Wire_gen.struct_ m)
       in
-      Wire.Everparse.write ~mode:(`Standalone name) ~outdir:dir [ s ];
+      Wire.Everparse.write ~layout:(`Merged name) ~outdir:dir [ s ];
       List.iter (write dir) files)
     ms
 
