@@ -351,33 +351,48 @@ let generate messages =
 
    An open-addressing table of the live orders, linear probing from the hash
    of the order reference, a deletion shifting back the orders of its probe
-   run: the Rust rows' table, in arrays. An order reference is an [int]:
-   every reference {!generate} writes is below 2^31. *)
+   run: the Rust rows' table, each column as wide as its field. An order
+   reference is an [int]: every reference {!generate} writes is below 2^31. *)
 
 let bits = 17
 let capacity = 1 lsl bits
 let mask = capacity - 1
 
+module A = Bigarray.Array1
+
+type ('a, 'b) column = ('a, 'b, Bigarray.c_layout) A.t
+type u8 = (int, Bigarray.int8_unsigned_elt) column
+type u16 = (int, Bigarray.int16_unsigned_elt) column
+type u32 = (int32, Bigarray.int32_elt) column
+type u64 = (int64, Bigarray.int64_elt) column
+
 type book = {
-  keys : int array;
-  used : bool array;
-  side : int array;
-  price : int array;
-  shares : int array;
-  locate : int array;
+  keys : u64;
+  used : u8;
+  side : u8;
+  price : u32;
+  shares : u32;
+  locate : u16;
   mutable live : int;
 }
 
+let column kind zero = A.init kind Bigarray.c_layout capacity (fun _ -> zero)
+
 let book () =
   {
-    keys = Array.make capacity 0;
-    used = Array.make capacity false;
-    side = Array.make capacity 0;
-    price = Array.make capacity 0;
-    shares = Array.make capacity 0;
-    locate = Array.make capacity 0;
+    keys = column Int64 0L;
+    used = column Int8_unsigned 0;
+    side = column Int8_unsigned 0;
+    price = column Int32 0l;
+    shares = column Int32 0l;
+    locate = column Int16_unsigned 0;
     live = 0;
   }
+
+let get32 (c : u32) s = Int32.to_int c.{s} land 0xFFFF_FFFF
+let set32 (c : u32) s n = c.{s} <- Int32.of_int n
+let key b s = Int64.to_int b.keys.{s}
+let used b s = b.used.{s} <> 0
 
 (* The top [bits] bits of the 64-bit product, as the Rust rows hash a
    reference: 63-bit [int] arithmetic would lose its top bit. *)
@@ -388,44 +403,44 @@ let home k =
 
 let slot b k =
   let s = ref (home k) in
-  while b.used.(!s) && b.keys.(!s) <> k do
+  while used b !s && key b !s <> k do
     s := (!s + 1) land mask
   done;
-  if b.used.(!s) then !s else -1
+  if used b !s then !s else -1
 
-let side b s = b.side.(s)
-let price b s = b.price.(s)
-let locate b s = b.locate.(s)
+let side b s = b.side.{s}
+let price b s = get32 b.price s
+let locate b s = b.locate.{s}
 
 let move b ~src ~dst =
-  b.keys.(dst) <- b.keys.(src);
-  b.side.(dst) <- b.side.(src);
-  b.price.(dst) <- b.price.(src);
-  b.shares.(dst) <- b.shares.(src);
-  b.locate.(dst) <- b.locate.(src)
+  b.keys.{dst} <- b.keys.{src};
+  b.side.{dst} <- b.side.{src};
+  b.price.{dst} <- b.price.{src};
+  b.shares.{dst} <- b.shares.{src};
+  b.locate.{dst} <- b.locate.{src}
 
 let add b k ~side ~price ~shares ~locate =
   if 4 * b.live >= 3 * capacity then false
   else begin
     let s = ref (home k) in
-    while b.used.(!s) do
+    while used b !s do
       s := (!s + 1) land mask
     done;
     let s = !s in
-    b.keys.(s) <- k;
-    b.used.(s) <- true;
-    b.side.(s) <- side;
-    b.price.(s) <- price;
-    b.shares.(s) <- shares;
-    b.locate.(s) <- locate;
+    b.keys.{s} <- Int64.of_int k;
+    b.used.{s} <- 1;
+    b.side.{s} <- side;
+    set32 b.price s price;
+    set32 b.shares s shares;
+    b.locate.{s} <- locate;
     b.live <- b.live + 1;
     true
   end
 
 let delete b s =
   let hole = ref s and j = ref ((s + 1) land mask) in
-  while b.used.(!j) do
-    let h = home b.keys.(!j) in
+  while used b !j do
+    let h = home (key b !j) in
     (* The order at [j] stays unless its home lies cyclically outside
        (hole, j]. *)
     let stays =
@@ -437,12 +452,12 @@ let delete b s =
     end;
     j := (!j + 1) land mask
   done;
-  b.used.(!hole) <- false;
+  b.used.{!hole} <- 0;
   b.live <- b.live - 1
 
 let reduce b s n =
-  let left = b.shares.(s) - n in
-  if left <= 0 then delete b s else b.shares.(s) <- left
+  let left = get32 b.shares s - n in
+  if left <= 0 then delete b s else set32 b.shares s left
 
 (* {1 The handler} *)
 
@@ -474,7 +489,7 @@ let v () =
   }
 
 let reset t =
-  Array.fill t.book.used 0 capacity false;
+  A.fill t.book.used 0;
   t.book.live <- 0;
   t.orders <- 0;
   t.messages <- 0;
@@ -525,12 +540,12 @@ let pp ppf t =
   let b = t.book in
   let h = ref hash_init in
   for s = 0 to capacity - 1 do
-    if b.used.(s) then begin
-      h := hash_int !h b.keys.(s);
-      h := hash_int !h b.side.(s);
-      h := hash_int !h b.price.(s);
-      h := hash_int !h b.shares.(s);
-      h := hash_int !h b.locate.(s)
+    if used b s then begin
+      h := hash_int !h (key b s);
+      h := hash_int !h (side b s);
+      h := hash_int !h (price b s);
+      h := hash_int !h (get32 b.shares s);
+      h := hash_int !h (locate b s)
     end
   done;
   let o = ref hash_init in
