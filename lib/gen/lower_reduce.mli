@@ -2,13 +2,18 @@
     trees. Internal to {!Wire_gen}. *)
 
 val step :
+  Target.t ->
   Parts.reduce ->
   (string * (Plan.field * Plan.output)) list ->
   Ir.ty * (Ir.var -> (Ir.label * Ir.t) list -> Ir.t)
-(** [step red fields] is, for a target that does not inline a closure passed to
-    a walk ({!Target.inlines_closures}), the type of the state the walks of
-    [red] take as [f], and [run f args], what one record they accept does to
-    that state given the fields [fields] read, labelled as in [args]. *)
+(** [step target red fields] is, for a target that does not inline a closure
+    passed to a walk ({!Target.inlines_closures}), the type of the state the
+    walks of [red] take as [f], and [run f args], what one record they accept
+    does to that state given the fields [fields] read, labelled as in [args]. *)
+
+val folds : Parts.reduce -> bool
+(** [folds red] is [true] iff [red] holds a {!Wire.Reduce.fold}, whose value
+    needs a 63-bit [int]. *)
 
 val items : Target.t -> Decl.t -> Ir.item list
 (** [items target d] is a function for each reduction [d] declares, the

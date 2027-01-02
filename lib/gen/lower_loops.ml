@@ -116,7 +116,7 @@ let of_reduce (t : Target.t) plan ((r : Parts.reduce), fields) =
     call =
       (if t.inlines_closures then Visit
        else
-         let state, run = Lower_reduce.step r fields in
+         let state, run = Lower_reduce.step t r fields in
          Run { state; run });
   }
 
@@ -716,14 +716,23 @@ let frames (t : Target.t) c =
    32 bytes hold for smaller records, at most 8. *)
 let back_unroll size = max unroll (min 8 (32 / size))
 
+(* Where the walks of records back to back start: at the [~off] a reduction
+   passes, at [0] for a fold. *)
+let start c =
+  if c.fold then ([], int Int 0)
+  else
+    let off = var "off" (Rep Int) in
+    ([ (Ir.Lab "off", off) ], Ir.Var off)
+
 (* [<step>_back buf ~whole], the fold of records of constant [size] bytes
-   back to back over the [whole] bytes from offset 0, a multiple of [size]
+   back to back over the [whole] bytes from {!start}, a multiple of [size]
    its caller tests to lie in [buf]. An iteration walks [back_unroll size]
    records, each knowing its [size] bytes, so the loop tests no bound per
    record and polls once per iteration; the records left are walked one at a
    time. *)
 let back (t : Target.t) c ~size =
   let buf = var "buf" Window and whole = var "whole" (Rep Int) in
+  let off, start = start c in
   let ((init, f, invalid) as cs) = consumer c in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
   let k = back_unroll size in
@@ -734,16 +743,17 @@ let back (t : Target.t) c ~size =
   let one j =
     frame t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc ~f ~invalid
   in
-  let past n = of_int t (iop Sub (Var whole) (int Int n)) in
+  let stop = if c.fold then Ir.Var whole else iop Add start (Var whole) in
+  let past n = of_int t (iop Sub stop (int Int n)) in
   fn (c.step ^ "_back") ~attrs:[ Inline_always ]
-    ([ (Ir.Pos, buf); (Lab "whole", whole) ] @ params cs)
+    (((Ir.Pos, buf) :: off) @ [ (Lab "whole", whole) ] @ params cs)
     (Poly "a")
     (Mut
        ( acc,
          Var init,
          Mut
            ( cursor,
-             pint t 0,
+             (if c.fold then pint t 0 else of_int t start),
              Let
                ( last,
                  past (k * size),
@@ -764,10 +774,18 @@ let back (t : Target.t) c ~size =
                            ] );
                    ] ) ) ))
 
+(* Where [<step>_seq] stops: at the [~stop] a reduction passes, at the end of
+   [buf] for a fold. *)
+let seq_stop c ~buf =
+  if c.fold then ([], Ir.Length buf)
+  else
+    let stop = var "stop" (Rep Int) in
+    ([ (Ir.Lab "stop", stop) ], Ir.Var stop)
+
 (* [<step>_seq buf ~refused], the fold of records of variable size back to
-   back from offset 0 to the end of [buf]. The loop's condition keeps the
-   cursor in [buf], so each record is walked to the end of [buf] with no test
-   of its window; a refused record sets [refused] to its offset and ends the
+   back from {!start} to {!seq_stop}, which its caller tests to lie in [buf].
+   The loop's condition keeps the cursor before that end, so each record is
+   walked to it with no test of its window; a refused record sets [refused] to its offset and ends the
    loop. Unless the walk starts with the bound check of a prefix, a record of
    no bytes ends the loop too, since it would not move the cursor.
 
@@ -830,21 +848,23 @@ let seq_boxed (t : Target.t) c =
   let next = var "next" (Rep Int) and length = var "length" (Rep Int) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep Int) in
   let step = seq_boxed_step t c ~buf ~refused ~f ~next ~length ~acc ~cursor in
+  let off, start = start c and stop, limit = seq_stop c ~buf in
   fn (c.step ^ "_seq") ~attrs:[ Inline_always ]
-    [ (Pos, buf); (Lab "refused", refused); (Lab "init", init); (Lab "f", f) ]
+    (((Ir.Pos, buf) :: off) @ stop
+    @ [ (Lab "refused", refused); (Lab "init", init); (Lab "f", f) ])
     (Poly "a")
     (Mut
        ( next,
          int Int 0,
          Let
            ( length,
-             Length buf,
+             limit,
              Mut
                ( acc,
                  Var init,
                  Mut
                    ( cursor,
-                     int Int 0,
+                     start,
                      Seq
                        [
                          While (icmp Lt (Var cursor) (Var length), step);
@@ -929,12 +949,14 @@ let seq_unboxed (t : Target.t) c =
     if known = 0 then unit
     else If (pcmp t Lt (Var cursor) (Var length), refuse (Var cursor), unit)
   in
+  let off, start = start c and stop, limit = seq_stop c ~buf in
   fn (c.step ^ "_seq") ~attrs:[ Inline_always ]
-    [ (Pos, buf); (Lab "refused", refused); (Lab "init", init); (Lab "f", f) ]
+    (((Ir.Pos, buf) :: off) @ stop
+    @ [ (Lab "refused", refused); (Lab "init", init); (Lab "f", f) ])
     (Poly "a")
     (Let
        ( length,
-         of_int t (Length buf),
+         of_int t limit,
          lets
            (if known = 0 then []
             else [ (last, pop t Sub (Var length) (pint t known)) ])
@@ -943,7 +965,7 @@ let seq_unboxed (t : Target.t) c =
                 Var init,
                 Mut
                   ( cursor,
-                    pint t 0,
+                    (if c.fold then pint t 0 else of_int t start),
                     Seq
                       [
                         While
@@ -1397,15 +1419,15 @@ let first_refused ~codec ~buf ~n ~at ~len =
 
 let slot_error ~codec =
   let buf = var "buf" Window and stride = var "stride" (Rep Int) in
-  let n = var "n" (Rep Int) in
+  let off = var "off" (Rep Int) and n = var "n" (Rep Int) in
   fn "slot_error" ~attrs:[ Inline_never ]
-    [ (Pos, buf); (Lab "stride", stride) ]
+    [ (Pos, buf); (Lab "off", off); (Lab "stride", stride) ]
     Err
     (Let
        ( n,
-         iop Div (Length buf) (Var stride),
+         iop Div (iop Sub (Length buf) (Var off)) (Var stride),
          first_refused ~codec ~buf ~n:(Var n)
-           ~at:(fun i -> iop Mul i (Var stride))
+           ~at:(fun i -> iop Add (Var off) (iop Mul i (Var stride)))
            ~len:(fun _ -> Var stride) ))
 
 let frame_error ~codec =
@@ -1447,7 +1469,9 @@ let fold_back ~walk ~buf n =
   let length = var "length" (Rep Int) and whole = var "whole" (Rep Int) in
   let acc = var "acc" (Poly "a") in
   let slot_error =
-    Ir.Call ("slot_error", [ (Pos, Var buf); (Lab "stride", int Int n) ])
+    Ir.Call
+      ( "slot_error",
+        [ (Pos, Var buf); (Lab "off", int Int 0); (Lab "stride", int Int n) ] )
   in
   Ir.Let
     ( length,
@@ -1576,7 +1600,12 @@ let fold_slots ~fold ~buf ~walk ~with_invalid stride =
           with_invalid
             ~refusal:
               (Call
-                 ("slot_error", [ (Pos, Var buf); (Lab "stride", Var stride) ]))
+                 ( "slot_error",
+                   [
+                     (Pos, Var buf);
+                     (Lab "off", int Int 0);
+                     (Lab "stride", Var stride);
+                   ] ))
             (walk "frames"
                [ (Pos, int Int 0); (Pos, Var len); (Lab "stride", Var stride) ])
         );

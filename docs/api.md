@@ -33,7 +33,7 @@ reads at a constant offset, and that shape is what makes the module fast
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |
 | Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp`, `Param.get` |
-| Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
+| Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.fold`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
 | Generate | `Wire_gen.fold`, `Wire_gen.reduce`, `Wire_gen.map`, `Wire_ocaml.v`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
 ```ocaml
@@ -132,9 +132,11 @@ whose `f` matches on the case.
 A reduction is data. `Reduce.count e` counts the records for which the
 condition `e` holds. `Reduce.sum e`, `min e` and `max e` combine the integer
 `e`, `any` and `all` combine the condition, and `pair a b` runs two in one
-pass. Each combiner is associative with an identity (`0`, `max_int`,
-`min_int`, `false`, `true`), so the records may be reduced in any grouping.
-Its expressions are those of a field's `~where`, over the integer fields of
+pass. Each of these combiners is associative with an identity (`0`,
+`max_int`, `min_int`, `false`, `true`), so a reduction made of them may take
+the records in any grouping, and on OxCaml in SIMD lanes. `fold ~init f`
+takes them in order, for a value that depends on it, such as a hash. Its
+expressions are those of a field's `~where`, over the integer fields of
 at most 32 bits at the top of the codec. They may also use
 `Expr.previous ~first e`, the expression `e` over the record before, which is
 `first` for the first record:
@@ -147,9 +149,38 @@ let frame_loss =
 let lost buf = View.reduce ~stride:1115 Space.tm_frame_codec frame_loss buf
 ```
 
+The step of a fold is the expression `f acc` of the running value `acc`,
+the value of the records before this one. Here is the 64-bit FNV-1a hash of
+two fields of each packet, modulo 2^63:
+
+```ocaml
+let hash =
+  Reduce.fold ~init:0x4bf29ce484222325 (fun acc ->
+      Expr.(
+        (((acc lxor Field.ref apid) * int 0x100000001b3)
+         lxor Field.ref seq_count)
+        * int 0x100000001b3))
+```
+
+The running value wraps modulo 2^63, as OCaml's `int` does, and Rust gives
+the same answer from a wrapping `i64`. The step may therefore use it only
+where its low 63 bits fix the result's: under `+`, `-`, `*`, `land`, `lor`,
+`lxor` and a `lsl` by a constant, and in the branches of an `if_then_else`.
+`Reduce.fold` raises `Invalid_argument` where the step uses it in anything
+else: a comparison, a division, a right shift, a cast, an `Expr.previous`.
+An `int` narrower than 63 bits would wrap elsewhere, so js_of_ocaml and
+wasm_of_ocaml refuse a fold, in `View.reduce` and when a generated module
+that declares one is loaded.
+
+`View.reduce ~off ~len` reduces the records in the `len` bytes at `off`, and
+`~init` starts from a value other than that of no record. A fold over the
+packets of many frames is one call per frame, each given the value the call
+before it answered. `Expr.previous` starts again at each call.
+
 The expressions are checked when the reduction is applied to a codec. Every
-value stays inside (-2^61, 2^61), so OCaml's `int` and Rust's `i64` compute
-the same, and a division or a remainder by zero is 0. `Expr.previous` reads
+value computed from the fields stays inside (-2^61, 2^61), so OCaml's `int`
+and Rust's `i64` compute the same, and a division or a remainder by zero is
+0. `Expr.previous` reads
 a record the check has passed. It has no 3D form, so `Codec.v`,
 `Field.v ~where` and the actions refuse it, and the codec's projection does
 not change when a reduction is declared over it. An action cannot hold the
@@ -159,16 +190,20 @@ which 3D holds as a pointer ([projection.md](projection.md#arithmetic)).
 Because a reduction is data, the generator compiles it. `Wire_ocaml.v
 ~reduces:[ Wire_gen.reduce ~name:"frame_loss" frame_loss ]` gives the
 module `frame_loss : ?stride:int -> ?offs:int array -> ?lens:int array ->
-bytes -> (int, Error.t * int) result`. It runs on the walks of a fold of the
+?off:int -> ?len:int -> ?init:int -> bytes -> (int, Error.t * int) result`. It runs on the walks of a fold of the
 fields the expressions read, and evaluates them as straight-line code with
 no closure of the caller's. `Wire_rust.v ~reduces` gives
-`frame_loss(buf, Records::Slots(1115))`, a plain loop over `chunks_exact`.
+`frame_loss(buf, Records::Slots(1115), None)`, a plain loop over
+`chunks_exact`. Its last argument is the starting value, and it takes no
+region: a Rust caller passes the slice of the region as `buf`.
 
 On OxCaml, `Wire_ocaml.v ~simd:true` reads `frame_loss`'s records sixteen at
 a time, the master channel frame count of each in an 8-bit lane of one SIMD
 register. Its fields share a byte and its values lie in a byte, so the lanes
 compute modulo 256 and compare exactly. A reduction whose fields span the
-first four bytes reads four records at a time in 32-bit lanes.
+first four bytes reads four records at a time in 32-bit lanes. A reduction
+that holds a `fold` takes its records one at a time, its running value an
+untagged `int64_u` for the whole loop.
 
 ## The generated module
 
@@ -188,7 +223,7 @@ name, its generated OCaml and Rust forms, and the reason where they differ:
 | `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
-| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64` |
+| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records, init)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64`, and a slice of `buf` is the region `~off ~len` |
 | `Codec.decode ~len c buf ~off` | `M.decode ~len buf ~off` for a codec of variable size, `M.decode buf ~off` otherwise | `decode(buf, off, len)` for a codec of variable size, `decode(buf, off)` otherwise | `decode` takes the window `check` takes |
 | `Codec.encode c r buf ~off : unit` | `M.encode r buf ~off : unit` | `encode(&r, buf, off) -> Result<(), Error>` | OCaml raises `Invalid_argument` on a record the decoder would refuse, as `Codec.encode` does. Rust answers that error as an `Err`: no input makes the Rust module panic, and a record the caller builds is input |
 | `Codec.size c r : int` | `M.size r : int` | `size(&r) -> Result<usize, Error>` | as `encode`: OCaml raises `Invalid_argument` where `encode` does, Rust answers the `Err` |

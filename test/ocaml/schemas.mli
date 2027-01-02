@@ -60,6 +60,19 @@ val lanes_nibbles : (int * (int * (int * bool))) Reduce.t
     {!val-lanes}, through a sum past a byte and a [previous] of their sum, in
     8-bit SIMD lanes. *)
 
+val lanes_wraps : int Reduce.t
+(** [lanes_wraps] is a sum over the byte [C] of {!val-lanes} that passes the
+    63-bit [int] after four records. *)
+
+val lanes_hash : int Reduce.t
+(** [lanes_hash] is the FNV-1a hash of the byte [C] of {!val-lanes}, a fold,
+    which no SIMD lanes take. *)
+
+val checked_hash : (int * (int * int)) Reduce.t
+(** [checked_hash] reduces {!val-checked} with two folds, the FNV-1a hash of its
+    length and TTL and one over every other operation a step takes, around a
+    count. *)
+
 val checked_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
 (** [checked_stats] reduces {!val-checked}: the records whose TTL is not one
     past the record's before, the sum of the lengths past the header, the least

@@ -41,12 +41,11 @@ type reduce = Parts.reduce
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
 (** [reduce ~name r] is the function [name] (defaults to ["reduce"]) of the
     module, {!Wire.View.reduce} of its codec and [r]. In OCaml it is
-    [name : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> ('a,
-     Error.t * 'a) result], the records back to back, in slots of [stride] bytes
-    or in the frames of [lens.(i)] bytes at [offs.(i)], as {!Wire.View.reduce}
-    places them. Its expressions are compiled into the module: the walk of each
-    record hands the fields they read to straight-line code, with no closure of
-    the caller's. *)
+    [name : ?stride:int -> ?offs:int array -> ?lens:int array -> ?off:int ->
+     ?len:int -> ?init:'a -> bytes -> ('a, Error.t * 'a) result], whose
+    arguments are those of {!Wire.View.reduce}. Its expressions are compiled
+    into the module: the walk of each record hands the fields they read to
+    straight-line code, with no closure of the caller's. *)
 
 type map
 (** The type for a {!Wire.map} the generated code calls by its OCaml path. *)

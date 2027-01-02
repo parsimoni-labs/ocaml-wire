@@ -178,6 +178,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `any`, `all`, `pair`), over `Expr.previous` too; `View.reduce` runs one, and
   the generated module compiles it, in SIMD lanes on OxCaml (#641, @samoht)
 
+- `Reduce.fold` reduces records in order, for a hash or a checksum, its running
+  value wrapping modulo 2^63; a reduction takes `~off ~len`, the bytes it
+  reads, and `~init`, the value it goes on from (#702, @samoht)
+
 - A case body of `Wire.casetype` or `Field.union` can be sized by an earlier
   field, a parameter or a `sizeof`, as an ITCH message by its length, where
   the casetype is a direct field of the record (#642, @samoht)

@@ -91,10 +91,15 @@ type scan_ops = {
       (** The fold over the records back to back in [buf]: the outputs of each
           record it accepts, in order, and the error that stops it, if any. *)
   scan_reduce :
-    (int option -> bytes -> (string, Wire.Error.t * string) result) option;
-      (** [scan_reduce stride buf] is the module's reduction of {!reduction},
-          back to back or in slots of [stride] bytes, shown as {!show_reduction}
-          shows it. *)
+    (int option ->
+    int option ->
+    bytes ->
+    (string, Wire.Error.t * string) result)
+    option;
+      (** [scan_reduce stride split buf] is the module's reduction of
+          {!reduction}, back to back or in slots of [stride] bytes, shown as
+          {!show_reduction} shows it: over [buf], or over its first [split]
+          bytes, then over the others from the value of those. *)
 }
 (** A generated module through its fold, its views or its values. *)
 

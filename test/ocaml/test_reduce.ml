@@ -135,6 +135,110 @@ let test_frames () =
         ])
     (buffers ())
 
+(* A value of any type, compared as [( = )] compares it. *)
+let value (type a) () : a Alcotest.testable =
+  Alcotest.testable (fun ppf _ -> Fmt.string ppf "<value>") ( = )
+
+(* [Schemas.checked_hash] through both forms, at each place. *)
+let test_folds () =
+  let hash_t = Alcotest.(pair int (pair int int)) in
+  let result = Alcotest.(result hash_t (pair error hash_t)) in
+  List.iter
+    (fun buf ->
+      List.iter
+        (fun stride ->
+          Alcotest.check result "a fold"
+            (View.reduce ?stride Schemas.checked Schemas.checked_hash buf)
+            (G_checked.hash ?stride buf))
+        [ None; Some (size - 1); Some size; Some (3 * size) ];
+      let offs = [| size; 0 |] and lens = [| size; size |] in
+      Alcotest.check result "a fold of frames"
+        (View.reduce ~offs ~lens Schemas.checked Schemas.checked_hash buf)
+        (G_checked.hash ~offs ~lens buf))
+    (buffers ())
+
+(* The bytes a region leaves out, the value it starts from, and the regions
+   the buffer does not hold, on records the walks take one at a time and on
+   records the lanes of OxCaml take. *)
+let test_regions () =
+  let both (type a) what codec (r : a Reduce.t)
+      (gen :
+        ?stride:int ->
+        ?offs:int array ->
+        ?lens:int array ->
+        ?off:int ->
+        ?len:int ->
+        ?init:a ->
+        bytes ->
+        _) ~init size buf =
+    let length = Bytes.length buf in
+    let result = Alcotest.(result (value ()) (pair error (value ()))) in
+    List.iter
+      (fun (off, len) ->
+        List.iter
+          (fun stride ->
+            List.iter
+              (fun init ->
+                Alcotest.check result
+                  (Fmt.str "%s: %d bytes at %d of %d, stride %a" what len off
+                     length
+                     Fmt.(option ~none:(any "none") int)
+                     stride)
+                  (View.reduce ?stride codec r ~off ~len ?init buf)
+                  (gen ?stride ~off ~len ?init buf))
+              [ None; Some init ])
+          [ None; Some size; Some (size + 3) ])
+      [
+        (0, length);
+        (size, length - size);
+        (size, length - (2 * size));
+        (2 * size, length - (2 * size) - 1);
+        (1, length - 1);
+        (length, 0);
+        (length, 1);
+        (length + 1, 0);
+        (0, length + 1);
+        (-1, 1);
+        (1, -1);
+        (size, max_int);
+        (min_int, 2);
+      ]
+  in
+  List.iter
+    (fun buf ->
+      both "hash" Schemas.checked Schemas.checked_hash G_checked.hash
+        ~init:(5, (6, 7))
+        size buf;
+      both "stats" Schemas.checked Schemas.checked_stats G_checked.stats
+        ~init:(1, ((2, 3), (4, (true, false))))
+        size buf)
+    (buffers ());
+  let rnd = Random.State.make [| 644 |] in
+  let lsize = Codec.min_size Schemas.lanes in
+  List.iter
+    (fun n ->
+      let buf = Bytes.init n (fun _ -> Char.chr (Random.State.int rnd 256)) in
+      both "lanes hash" Schemas.lanes Schemas.lanes_hash G_lanes.hash ~init:3
+        lsize buf;
+      both "lanes byte" Schemas.lanes Schemas.lanes_byte G_lanes.byte
+        ~init:(1, ((2, 3), (true, false)))
+        lsize buf;
+      both "lanes wraps" Schemas.lanes Schemas.lanes_wraps G_lanes.wraps
+        ~init:max_int lsize buf)
+    [ 0; 8; 16; 64; 72; 133; 1024 + 8 ]
+
+let test_offs_region () =
+  let refused what f =
+    match f () with
+    | (_ : (stats, Error.t * stats) result) ->
+        Alcotest.failf "%s: accepted" what
+    | exception Invalid_argument _ -> ()
+  in
+  let offs = [| 0 |] and lens = [| size |] in
+  let buf = Bytes.make size '\000' in
+  refused "~off with ~offs" (fun () -> G_checked.stats ~offs ~lens ~off:0 buf);
+  refused "~len with ~offs" (fun () -> G_checked.stats ~offs ~lens ~len:1 buf)
+
 (* The reductions of [G_lanes], which on OxCaml for arm64 or amd64 read
    records in SIMD registers, four in 32-bit lanes ([stats]) or sixteen in
    8-bit lanes ([byte], [nibbles]), against [View.reduce]: groups and their
@@ -143,15 +247,18 @@ let test_frames () =
 let test_lanes () =
   let rnd = Random.State.make [| 641 |] in
   let lsize = Codec.min_size Schemas.lanes in
-  (* A reduction's value, compared as [( = )] compares it. *)
   let same (type a) name (r : a Reduce.t)
-      (gen : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> _)
-      ?stride buf what =
-    let value =
-      Alcotest.testable (Fmt.any "<value>") (fun (x : a) y -> x = y)
-    in
+      (gen :
+        ?stride:int ->
+        ?offs:int array ->
+        ?lens:int array ->
+        ?off:int ->
+        ?len:int ->
+        ?init:a ->
+        bytes ->
+        _) ?stride buf what =
     Alcotest.check
-      Alcotest.(result value (pair error value))
+      Alcotest.(result (value ()) (pair error (value ())))
       (Fmt.str "%s, %s" name what)
       (View.reduce ?stride Schemas.lanes r buf)
       (gen ?stride buf)
@@ -164,7 +271,9 @@ let test_lanes () =
           (View.reduce ?stride Schemas.lanes Schemas.lanes_stats buf)
           (G_lanes.stats ?stride buf);
         same "byte" Schemas.lanes_byte G_lanes.byte ?stride buf what;
-        same "nibbles" Schemas.lanes_nibbles G_lanes.nibbles ?stride buf what
+        same "nibbles" Schemas.lanes_nibbles G_lanes.nibbles ?stride buf what;
+        same "wraps" Schemas.lanes_wraps G_lanes.wraps ?stride buf what;
+        same "hash" Schemas.lanes_hash G_lanes.hash ?stride buf what
       in
       check "back to back";
       List.iter
@@ -193,4 +302,7 @@ let suite =
       Alcotest.test_case "slots" `Quick test_slots;
       Alcotest.test_case "frames" `Quick test_frames;
       Alcotest.test_case "lanes" `Quick test_lanes;
+      Alcotest.test_case "folds" `Quick test_folds;
+      Alcotest.test_case "regions" `Quick test_regions;
+      Alcotest.test_case "a region with frames" `Quick test_offs_region;
     ] )

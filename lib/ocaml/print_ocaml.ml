@@ -328,7 +328,7 @@ and arrows ~quote cx args r =
     match (l, t) with
     | Pos, t -> ty ~quote cx t
     | Lab l, t -> l ^ ":" ^ ty ~quote cx t
-    | Opt l, (Ir.Option t | t) -> "?" ^ l ^ ":" ^ ty ~quote cx t
+    | Opt l, (Ir.Option t | t) -> "?" ^ l ^ ":" ^ ty ~quote ~boxed:true cx t
   in
   String.concat " -> " (List.map one args @ [ ty ~quote cx r ])
 
@@ -1702,7 +1702,7 @@ let val_text cx ~portable (f : Ir.fn) doc =
     let t =
       (match (l, v.ty) with
         | _ when branded (brands f) v -> brand_ty
-        | Opt _, Option t -> ty ~quote:true cx t
+        | Opt _, Option t -> ty ~quote:true ~boxed:true cx t
         | _, t -> ty ~quote:true cx t)
       ^ if local then " @ local" else ""
     in

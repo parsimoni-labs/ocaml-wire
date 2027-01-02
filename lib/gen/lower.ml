@@ -403,7 +403,12 @@ let lowered target (Decl.T d as decl) =
   in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
-    || match d.parts.walk with Some w -> w.plan.wide | None -> false
+    ||
+    match d.parts.walk with
+    | Some w ->
+        w.plan.wide
+        || List.exists (fun (red, _) -> Lower_reduce.folds red) w.reduces
+    | None -> false
   in
   ( { Ir.name = d.parts.codec; doc = doc target decl; wide; items },
     List.rev !out )

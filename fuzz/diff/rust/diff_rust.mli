@@ -48,7 +48,11 @@ val set : case -> string -> bytes -> int -> (unit, string) result
 
 val fold_ops :
   ?for_each:bool ->
-  ?reduce:(int option -> bytes -> (string, Wire.Error.t * string) result) ->
+  ?reduce:
+    (int option ->
+    int option ->
+    bytes ->
+    (string, Wire.Error.t * string) result) ->
   case ->
   int ->
   string * string list ->

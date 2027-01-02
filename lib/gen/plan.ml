@@ -460,7 +460,10 @@ let rec resolved : type a.
   | T.If_then_else (c, a, b) -> T.If_then_else (r c, r a, r b)
   | T.Param_ref p -> (
       match param with Some f -> T.Ref (T.I, f p.name) | None -> e)
-  | T.Int _ | T.Int64 _ | T.Bool _ | T.Ref (T.I, _) | T.Field_pos -> e
+  | T.Int _ | T.Int64 _ | T.Bool _
+  | T.Ref (T.I, _)
+  | T.Field_pos | T.Accumulator _ ->
+      e
   | T.Previous (first, a) -> T.Previous (r first, r a)
 
 (* [e] over the variables of [env], the scalars bound so far, in the struct

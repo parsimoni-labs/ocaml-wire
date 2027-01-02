@@ -81,6 +81,7 @@ let rec describe_expr : type a. a Types.expr Fmt.t =
       Fmt.pf ppf "if(%a,%a,%a)" describe_expr c describe_expr a describe_expr b
   | Types.Previous (first, a) ->
       Fmt.pf ppf "previous(%a,%a)" describe_expr first describe_expr a
+  | Types.Accumulator _ -> Fmt.string ppf "acc"
 
 (* The types the generator specialises, spelled out; any other is refused
    before its code is written, so its tag alone is enough. *)

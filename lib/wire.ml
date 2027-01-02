@@ -184,6 +184,7 @@ module Reduce = struct
   let count = Reduce.count
   let any = Reduce.any
   let all = Reduce.all
+  let fold = Reduce.fold
   let pair = Reduce.pair
 end
 

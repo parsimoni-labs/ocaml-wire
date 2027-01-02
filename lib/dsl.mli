@@ -257,6 +257,9 @@ and _ expr =
   | Previous : int expr * int expr -> int expr
       (** [Previous (first, e)] is [e] over the record before, [first] for the
           first record: only a {!Reduce} expression reads it. *)
+  | Accumulator : int -> int expr
+      (** [Accumulator i] is the running value of the {!Reduce.fold} numbered
+          [i]: only the step of that fold reads it. *)
 
 (** {1 Types} *)
 
@@ -543,6 +546,10 @@ val field_pos : int expr
 val previous_outside : unit -> 'a
 (** [previous_outside ()] raises [Invalid_argument]: an {!Expr.previous} read
     where no reduction runs. *)
+
+val accumulator_outside : unit -> 'a
+(** [accumulator_outside ()] raises [Invalid_argument]: the running value of a
+    {!Reduce.fold} read outside its step. *)
 
 (** Infix operators for building expressions. *)
 module Expr : sig

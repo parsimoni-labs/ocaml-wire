@@ -440,7 +440,11 @@ type scan_ops = {
   scan_back :
     (bytes -> (string * int) list option list * Wire.Error.t option) option;
   scan_reduce :
-    (int option -> bytes -> (string, Wire.Error.t * string) result) option;
+    (int option ->
+    int option ->
+    bytes ->
+    (string, Wire.Error.t * string) result)
+    option;
 }
 
 (* {2 Reductions}
@@ -450,11 +454,13 @@ type scan_ops = {
    among them, the same for a codec wherever it is built. The reduction the
    module computes is compared with [View.reduce] and with a reference that
    evaluates the expressions on the fields each record decodes to, a
-   [previous] on the fields of the record before. *)
+   [previous] on the fields of the record before and the step of a fold on its
+   running value. *)
 
 type leaf =
   | I of [ `Sum | `Min | `Max ] * int T.expr
   | B of [ `Count | `Any | `All ] * bool T.expr
+  | F of int * (int T.expr -> int T.expr)
 
 type tree = Leaf of leaf | Pair of tree * tree
 type reduction = R : 'a Wire.Reduce.t * ('a -> string) -> reduction
@@ -476,6 +482,9 @@ let rec reduction_of = function
         | `All -> R (Wire.Reduce.all (of_expr e), string_of_bool)
       in
       r
+  | Leaf (F (init, step)) ->
+      let step acc = of_expr (step (Wire.Private.expr acc)) in
+      R (Wire.Reduce.fold ~init step, string_of_int)
   | Pair (a, b) ->
       let (R (a, sa)) = reduction_of a in
       let (R (b, sb)) = reduction_of b in
@@ -484,7 +493,7 @@ let rec reduction_of = function
 (* The source of the function that shows the value of [t], as
    {!reduction_of} shows it. *)
 let rec show_reduction = function
-  | Leaf (I _) | Leaf (B (`Count, _)) -> "string_of_int"
+  | Leaf (I _ | F _) | Leaf (B (`Count, _)) -> "string_of_int"
   | Leaf (B _) -> "string_of_bool"
   | Pair (a, b) ->
       Fmt.str "(fun (x, y) -> \"(\" ^ %s x ^ \", \" ^ %s y ^ \")\")"
@@ -494,7 +503,8 @@ let rec show_reduction = function
    [1], shown as {!reduction_of} shows it, and the cells left over. *)
 let rec show_leaves t cells =
   match (t, cells) with
-  | (Leaf (I _) | Leaf (B (`Count, _))), c :: rest -> (string_of_int c, rest)
+  | (Leaf (I _ | F _) | Leaf (B (`Count, _))), c :: rest ->
+      (string_of_int c, rest)
   | Leaf (B _), c :: rest -> (string_of_bool (c <> 0), rest)
   | Leaf _, [] -> invalid_arg "Diff_ocaml.show_cells: too few cells"
   | Pair (a, b), cells ->
@@ -527,8 +537,8 @@ let reducible c =
     (fun n -> List.mem n ints)
     (List.map fst (Wire.Private.Reduce.fields s))
 
-(* A random reduction over [fields], from [rnd]. *)
-let random_tree rnd fields =
+(* Random integer and boolean expressions over [fields], from [rnd]. *)
+let random_exprs rnd fields =
   let int n = Random.State.int rnd n in
   let field () = T.Ref (T.I, List.nth fields (int (List.length fields))) in
   let rec iexpr ~lag d : int T.expr =
@@ -566,14 +576,57 @@ let random_tree rnd fields =
     | 7 -> T.Or (bexpr ~lag (d - 1), bexpr ~lag (d - 1))
     | _ -> T.Not (bexpr ~lag (d - 1))
   in
+  (iexpr, bexpr)
+
+(* The step of a fold of depth [d]: the operations a running value goes
+   through. *)
+let rec random_step rnd ((iexpr, bexpr) as e) d =
+  let int n = Random.State.int rnd n in
+  let step d = random_step rnd e d in
+  let part () =
+    let e = iexpr ~lag:true (int 2) in
+    fun _ -> e
+  in
+  let both f =
+    let a = step (d - 1) in
+    let b = if int 2 = 0 then step (d - 1) else part () in
+    if int 2 = 0 then fun acc -> f (a acc) (b acc)
+    else fun acc -> f (b acc) (a acc)
+  in
+  if d = 0 then Fun.id
+  else
+    match int 9 with
+    | 0 -> both (fun a b -> T.Add (a, b))
+    | 1 -> both (fun a b -> T.Sub (a, b))
+    | 2 -> both (fun a b -> T.Mul (a, b))
+    | 3 -> both (fun a b -> T.Land (a, b))
+    | 4 -> both (fun a b -> T.Lor (a, b))
+    | 5 -> both (fun a b -> T.Lxor (a, b))
+    | 6 ->
+        let a = step (d - 1) and k = T.Int (int 62) in
+        fun acc -> T.Lsl (a acc, k)
+    | 7 ->
+        let c = bexpr ~lag:true (int 2) in
+        both (fun a b -> T.If_then_else (c, a, b))
+    | _ ->
+        let a = step (d - 1) and prime = T.Int (Int64.to_int 0x100000001b3L) in
+        fun acc -> T.Mul (a acc, prime)
+
+(* A random reduction over [fields], from [rnd]. *)
+let random_tree rnd fields =
+  let int n = Random.State.int rnd n in
+  let ((iexpr, bexpr) as e) = random_exprs rnd fields in
   let leaf () =
     let d = int 3 in
-    match int 6 with
+    match int 8 with
     | 0 -> Leaf (I (`Sum, iexpr ~lag:true d))
     | 1 -> Leaf (I (`Min, iexpr ~lag:true d))
     | 2 -> Leaf (I (`Max, iexpr ~lag:true d))
     | 3 -> Leaf (B (`Count, bexpr ~lag:true d))
     | 4 -> Leaf (B (`Any, bexpr ~lag:true d))
+    | 5 | 6 ->
+        let init = Int64.to_int (Random.State.bits64 rnd) in
+        Leaf (F (init, random_step rnd e (1 + int 4)))
     | _ -> Leaf (B (`All, bexpr ~lag:true d))
   in
   match int 3 with
@@ -669,6 +722,7 @@ let rec ref_init = function
   | Leaf (I (`Max, _)) -> Int min_int
   | Leaf (B (`Any, _)) -> Bool false
   | Leaf (B (`All, _)) -> Bool true
+  | Leaf (F (init, _)) -> Int init
   | Pair (a, b) -> Both (ref_init a, ref_init b)
 
 let rec ref_step ~get ~before t acc =
@@ -680,6 +734,7 @@ let rec ref_step ~get ~before t acc =
       Int (if ref_bool ~get ~before e then a + 1 else a)
   | Leaf (B (`Any, e)), Bool a -> Bool (a || ref_bool ~get ~before e)
   | Leaf (B (`All, e)), Bool a -> Bool (a && ref_bool ~get ~before e)
+  | Leaf (F (_, step)), Int a -> Int (ref_int ~get ~before (step (T.Int a)))
   | Pair (a, b), Both (x, y) ->
       Both (ref_step ~get ~before a x, ref_step ~get ~before b y)
   | _ -> assert false
@@ -1197,11 +1252,11 @@ let codec_agrees (Reference r) ~general bounded value =
   in
   scan_same r.label "View.check" string_of_bool (Option.is_some value) validated
 
-(* The reduction [t] of the records of [c] in [buf], back to back or in the
-   slots of [stride] bytes, each read by the codec's field readers, stopped at
+(* The reduction [t] from [init] of the records of [c] in [buf], back to back
+   or in the slots of [stride] bytes, each read by the codec's field readers, stopped at
    the first record [View.check] refuses with the error [View.fold]
    answers. *)
-let reference_reduce c t ?stride buf =
+let reference_reduce c t ?stride ~init buf =
   let readers =
     List.map
       (fun n ->
@@ -1227,7 +1282,7 @@ let reference_reduce c t ?stride buf =
     | Some s -> s
     | None -> Option.value ~default:1 (Wire.Codec.fixed_size c)
   in
-  let acc = ref (ref_init t) and before = ref None in
+  let acc = ref init and before = ref None in
   for i = 0 to records - 1 do
     let frame = Bytes.sub buf (i * size) size in
     let values = List.map (fun (n, read) -> (n, read frame)) readers in
@@ -1235,14 +1290,43 @@ let reference_reduce c t ?stride buf =
     acc := ref_step ~get ~before:!before t !acc;
     before := Some get
   done;
-  match error with
-  | None -> Ok (show_acc !acc)
-  | Some e -> Error (e, show_acc !acc)
+  match error with None -> Ok !acc | Some e -> Error (e, !acc)
 
+(* [reduce] over the first [split] bytes of [buf], then over the others, whose
+   errors it places in those, from the value of the first. *)
+let reference_split c t ?stride ~split buf =
+  let shown = function
+    | Ok v -> Ok (show_acc v)
+    | Error (e, v) -> Error (e, show_acc v)
+  in
+  let init = ref_init t in
+  match split with
+  | None -> shown (reference_reduce c t ?stride ~init buf)
+  | Some n -> (
+      match reference_reduce c t ?stride ~init (Bytes.sub buf 0 n) with
+      | Error _ as e -> shown e
+      | Ok init -> (
+          let rest = Bytes.sub buf n (Bytes.length buf - n) in
+          match reference_reduce c t ?stride ~init rest with
+          | Ok _ as v -> shown v
+          | Error (e, v) ->
+              shown (Error ({ e with Wire.Error.at = e.at + n }, v))))
+
+(* The reference sees the records of a constant size alone; the modules are
+   compared with [View.reduce] on any codec. *)
 let scan_reduce (Reference r) backends buf =
-  match (Wire.Codec.fixed_size r.codec, reduction r.codec) with
-  | None, _ | Some 0, _ | _, None -> ()
-  | Some size, Some t ->
+  let fixed = Wire.Codec.fixed_size r.codec in
+  match reduction r.codec with
+  | None -> ()
+  | Some _ when fixed = Some 0 -> ()
+  | Some t ->
+      let size =
+        match fixed with
+        | Some n -> n
+        | None -> max 1 (Wire.Codec.min_size r.codec)
+      in
+      let length = Bytes.length buf in
+      let half = length / size / 2 * size in
       let (R (red, show)) = reduction_of t in
       let shown = function
         | Ok v -> Ok (show v)
@@ -1252,23 +1336,41 @@ let scan_reduce (Reference r) backends buf =
         Fmt.(result ~ok:string ~error:(pair ~sep:comma Wire.Error.pp string))
       in
       List.iter
-        (fun stride ->
-          let want = shown (Wire.View.reduce ?stride r.codec red buf) in
-          let reference = reference_reduce r.codec t ?stride buf in
-          if want <> reference then
-            Alcobar.failf "%s: View.reduce %a, the reference %a" r.label pp want
-              pp reference;
+        (fun (stride, split) ->
+          let want =
+            match split with
+            | None -> shown (Wire.View.reduce ?stride r.codec red buf)
+            | Some n -> (
+                match Wire.View.reduce ?stride r.codec red ~len:n buf with
+                | Ok init ->
+                    shown
+                      (Wire.View.reduce ?stride r.codec red ~off:n ~init buf)
+                | Error _ as e -> shown e)
+          in
+          if fixed <> None then begin
+            let reference = reference_split r.codec t ?stride ~split buf in
+            if want <> reference then
+              Alcobar.failf "%s: View.reduce %a, the reference %a" r.label pp
+                want pp reference
+          end;
           List.iter
             (fun backend ->
               Option.iter
                 (fun reduce ->
-                  let got = reduce stride buf in
+                  let got = reduce stride split buf in
                   if want <> got then
                     Alcobar.failf "%s: %s reduce: View.reduce %a, the module %a"
                       r.label backend.scan_name pp want pp got)
                 backend.scan_reduce)
             backends)
-        [ None; Some size; Some (size + 3) ]
+        [
+          (None, None);
+          (Some size, None);
+          (Some (size + 3), None);
+          (None, Some half);
+          (None, Some (min 1 length));
+          (Some size, Some half);
+        ]
 
 let check_scan ?oracle ?strides ?(expand = true) (Reference r as ref_) backends
     =

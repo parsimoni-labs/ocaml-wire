@@ -17,12 +17,18 @@ let rec value : type a. a R.t -> a -> string =
   | R.Count _, n -> string_of_int n
   | R.Any _, b -> string_of_bool b
   | R.All _, b -> string_of_bool b
+  | R.Fold _, n -> string_of_int n
 
-type places = Back | Slots of int | Frames of int list * int list
+type places =
+  | Back
+  | Slots of int
+  | Frames of int list * int list
+  | Split of int  (** Back to back, the bytes from there on after the others. *)
 
 let places_line = function
   | Back -> "back"
   | Slots n -> Fmt.str "slots %d" n
+  | Split n -> Fmt.str "split %d" n
   | Frames (offs, lens) ->
       let ints l = String.concat "," (List.map string_of_int l) in
       Fmt.str "frames %s %s" (ints offs) (ints lens)
@@ -44,6 +50,10 @@ let answer (Case c) buf =
     match c.places with
     | Back -> View.reduce c.codec c.reduction buf
     | Slots stride -> View.reduce ~stride c.codec c.reduction buf
+    | Split off -> (
+        match View.reduce c.codec c.reduction ~len:off buf with
+        | Ok init -> View.reduce c.codec c.reduction ~off ~init buf
+        | Error _ as e -> e)
     | Frames (offs, lens) ->
         View.reduce ~offs:(Array.of_list offs) ~lens:(Array.of_list lens)
           c.codec c.reduction buf
@@ -113,13 +123,13 @@ let inputs () =
 
 let cases () =
   let size = Codec.min_size Schemas.checked in
-  let checked input places =
+  let checked fn reduction input places =
     Case
       {
         modl = "checked";
-        fn = "stats";
+        fn;
         codec = Schemas.checked;
-        reduction = Schemas.checked_stats;
+        reduction;
         input;
         places;
       }
@@ -140,14 +150,20 @@ let cases () =
   in
   List.concat_map
     (fun input ->
-      List.map (checked input)
+      let places =
         [
           Back;
           Slots size;
           Slots (size + 2);
           Frames ([ 10; 0; 5 ], [ size; size; size ]);
           Frames ([ 0 ], [ size - 1 ]);
-        ])
+        ]
+      in
+      let places =
+        if input = "checked_0" then places else Split (7 * size) :: places
+      in
+      List.map (checked "stats" Schemas.checked_stats input) places
+      @ List.map (checked "hash" Schemas.checked_hash input) places)
     [ "checked_0"; "checked_57"; "checked_refused"; "checked_ragged" ]
   @ List.concat_map
       (fun n ->
@@ -155,7 +171,9 @@ let cases () =
         let places = [ Back; Slots 3; Slots 4; Slots 5; Slots 64 ] in
         List.map (lanes "stats" Schemas.lanes_stats input) places
         @ List.map (lanes "byte" Schemas.lanes_byte input) places
-        @ List.map (lanes "nibbles" Schemas.lanes_nibbles input) places)
+        @ List.map (lanes "nibbles" Schemas.lanes_nibbles input) places
+        @ List.map (lanes "wraps" Schemas.lanes_wraps input) places
+        @ List.map (lanes "hash" Schemas.lanes_hash input) places)
       lanes_sizes
   @ List.concat_map
       (fun input ->
@@ -172,7 +190,11 @@ let modules =
     [
       ( "checked",
         v ~name:"checked"
-          ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
+          ~reduces:
+            [
+              reduce ~name:"stats" Schemas.checked_stats;
+              reduce ~name:"hash" Schemas.checked_hash;
+            ]
           Schemas.checked );
       ( "lanes",
         v ~name:"lanes"
@@ -181,6 +203,8 @@ let modules =
               reduce ~name:"stats" Schemas.lanes_stats;
               reduce ~name:"byte" Schemas.lanes_byte;
               reduce ~name:"nibbles" Schemas.lanes_nibbles;
+              reduce ~name:"wraps" Schemas.lanes_wraps;
+              reduce ~name:"hash" Schemas.lanes_hash;
             ]
           Schemas.lanes );
       ( "tm_frame",
@@ -201,17 +225,27 @@ let main_rs cases =
   let arm (m, f) =
     Fmt.str
       "        (\"%s\", \"%s\") => {\n\
-      \            let records = match &places {\n\
-      \                Places::Back => %s::Records::BackToBack,\n\
-      \                Places::Slots(n) => %s::Records::Slots(*n),\n\
-      \                Places::Frames(o, l) => %s::Records::Frames(o, l),\n\
+      \            let got = match &places {\n\
+      \                Places::Back => %s::%s(&buf, %s::Records::BackToBack, \
+       None),\n\
+      \                Places::Slots(n) => %s::%s(&buf, \
+       %s::Records::Slots(*n), None),\n\
+      \                Places::Frames(o, l) => %s::%s(&buf, \
+       %s::Records::Frames(o, l), None),\n\
+      \                Places::Split(n) => match %s::%s(&buf[..*n], \
+       %s::Records::BackToBack, None) {\n\
+      \                    Ok(v) => %s::%s(&buf[*n..], \
+       %s::Records::BackToBack, Some(v))\n\
+      \                        .map_err(|(mut e, v)| { e.at += *n; (e, v) }),\n\
+      \                    refused => refused,\n\
+      \                },\n\
       \            };\n\
-      \            match %s::%s(&buf, records) {\n\
+      \            match got {\n\
       \                Ok(v) => format!(\"Ok {:?}\", v),\n\
       \                Err((e, v)) => format!(\"Err {} {:?}\", e.at, v),\n\
       \            }\n\
       \        }\n"
-      m f m m m m f
+      m f m f m m f m m f m m f m m f m
   in
   Fmt.str
     "mod checked;\n\
@@ -220,6 +254,7 @@ let main_rs cases =
      enum Places {\n\
     \    Back,\n\
     \    Slots(usize),\n\
+    \    Split(usize),\n\
     \    Frames(Vec<usize>, Vec<usize>),\n\
      }\n\n\
      fn ints(s: &str) -> Vec<usize> {\n\
@@ -237,6 +272,7 @@ let main_rs cases =
     \        let places = match w[3] {\n\
     \            \"back\" => Places::Back,\n\
     \            \"slots\" => Places::Slots(w[4].parse().unwrap()),\n\
+    \            \"split\" => Places::Split(w[4].parse().unwrap()),\n\
     \            _ => Places::Frames(ints(w[4]), ints(w[5])),\n\
     \        };\n\
     \        let got = match (w[0], w[1]) {\n\

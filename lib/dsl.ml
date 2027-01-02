@@ -235,6 +235,7 @@ and _ expr =
   | Cast : [ `U8 | `U16 | `U32 | `U64 ] * int expr -> int expr
   | If_then_else : bool expr * int expr * int expr -> int expr
   | Previous : int expr * int expr -> int expr
+  | Accumulator : int -> int expr
 
 and bitfield_base = U8 | U16 of endian | U32 of endian
 
@@ -412,6 +413,11 @@ let previous_outside () =
     "Wire: Expr.previous reads the record before, which only a Reduce \
      expression reads"
 
+let accumulator_outside () =
+  invalid_arg
+    "Wire: the running value of a Reduce.fold is read only by the step of that \
+     fold"
+
 module Expr = struct
   let int64 n = Int64 n
   let ( + ) a b = Add (a, b)
@@ -499,6 +505,7 @@ let rec int_expr_with : (int expr -> int option) -> int expr -> int option =
   | Int n -> Some n
   | Ref _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos -> leaf e
   | Previous _ -> previous_outside ()
+  | Accumulator _ -> accumulator_outside ()
   | Add (a, b) -> int_binop leaf const_add a b
   | Sub (a, b) -> int_binop leaf const_sub a b
   | Mul (a, b) -> int_binop leaf const_mul a b

@@ -94,6 +94,26 @@ let checked_stats =
             (max (Expr.previous ~first:(int 0) len))
             (pair (any Expr.(ttl = int 64)) (all Expr.(ihl >= int 5))))))
 
+let checked_hash =
+  let ttl = Field.ref checked_ttl and ihl = Field.ref checked_ihl in
+  let len = Field.ref checked_len in
+  let prime = int (Int64.to_int 0x100000001b3L) in
+  let fnv acc = Expr.(acc lxor len * prime lxor ttl * prime) in
+  let mixed acc =
+    let before = Expr.(previous ~first:(int 9) ttl) in
+    Expr.(
+      if_then_else
+        (ihl > int 9)
+        (before - (acc lsl int 7))
+        ((acc land int 0xFFFF_FFF) + (len * before) + (int 3 lor acc)))
+  in
+  Reduce.(
+    pair
+      (fold ~init:(Int64.to_int 0xcbf29ce484222325L) fnv)
+      (pair
+         (count Expr.(ttl <> previous ~first:(int 63) ttl + int 1))
+         (fold ~init:(-1) mixed)))
+
 type where_bits = int * int * UInt16.t
 
 let where_bits =
@@ -257,6 +277,15 @@ let lanes_nibbles =
          (pair
             (max Expr.((a lsl int 2) + b))
             (any Expr.(previous ~first:(int 0) (a + b) > int 20)))))
+
+let lanes_hash =
+  let prime = int (Int64.to_int 0x100000001b3L) in
+  Reduce.fold
+    ~init:(Int64.to_int 0xcbf29ce484222325L)
+    Expr.(fun acc -> acc lxor Field.ref lanes_c * prime)
+
+(* A sum past the 63-bit int after four records of a high [lanes_c]. *)
+let lanes_wraps = Reduce.sum Expr.(Field.ref lanes_c lsl int 52)
 
 type eth = string * string * UInt16.t
 

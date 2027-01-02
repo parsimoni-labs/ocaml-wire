@@ -44,9 +44,12 @@ let pp_backend ?reduce ?step ppf ~m ls =
         | None -> "None"
         | Some show ->
             Fmt.str
-              "Some (fun stride b -> match %s.reduce ?stride b with Ok v -> Ok \
-               (%s v) | Error (e, v) -> Error (e, %s v))"
-              m show show
+              "Some (fun stride split b -> let r = match split with None -> \
+               %s.reduce ?stride b | Some n -> (match %s.reduce ?stride ~len:n \
+               b with Ok init -> %s.reduce ?stride ~off:n ~init b | Error _ as \
+               e -> e) in match r with Ok v -> Ok (%s v) | Error (e, v) -> \
+               Error (e, %s v))"
+              m m m show show
       in
       Fmt.pf ppf
         "(let f = %a and invalid acc = None :: acc in@\n\

@@ -52,3 +52,7 @@ val wide : (string -> packed_typ option) -> int expr -> bool
     subexpression can exceed [max_int] or shifts by [Sys.int_size] or more.
     [typ_of n] is the type of the field [n], which bounds its value. [false]
     when [e] reads a name [typ_of] does not know. *)
+
+val pp : 'a expr Fmt.t
+(** [pp ppf e] prints [e] as OCaml writes it, {!Expr.previous} too, which
+    {!Pp_3d.pp_expr} refuses. *)
