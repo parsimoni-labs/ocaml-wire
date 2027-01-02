@@ -40,9 +40,14 @@ type env = {
   mutable buf0 : string;
   mutable ret : string;
   mutable measures : (Ir.var * Ir.t) list;
+  mutable kept : (Ir.req * Ir.var list) list;
+      (** What each iteration of a loop of the function keeps. *)
+  mutable spec : Slots.spec option;  (** What the function's loops answer. *)
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
   mutable sub : string option;
+  mutable stops : bool;
+  exits : (string, unit) Hashtbl.t;
 }
 (** What printing a function knows: its names, windows, visitors and joins, and
     the functions and types printed before it. *)
@@ -55,6 +60,10 @@ type scope = {
   sowners : (string, string) Hashtbl.t;
       (** The submodule of each function printed from one, by its name. *)
   sruntime : bool ref;  (** Whether a function used [WireGen.Runtime]. *)
+  sexits : (string, unit) Hashtbl.t;
+      (** The functions that call a loop with a visitor that stops: each takes
+          the predicate [stopped] first and is checked after the theorems of the
+          loops. *)
 }
 (** The functions and types of a module printed so far. *)
 
@@ -104,10 +113,6 @@ val writes : env -> Ir.fn -> bool
 (** [writes env f] is whether [f] writes its buffer, itself or through a
     function printed before it. *)
 
-val body : env -> Ir.fn -> string
-(** [body env f] is the body of [f] as F*, its parameters bound by {!binders}:
-    of a function that {!writes}, the buffer it leaves. *)
-
 val set_be_value : env -> width:Ir.width -> Ir.t -> string
 (** [set_be_value env ~width v] is the value [R.set_be] or [R.set_le] writes for
     the store of [v] of [width], its primitive taking it as {!store_into} prints
@@ -146,10 +151,27 @@ val safe : env -> Ir.t -> Ir.t option
     [None] where it never does. Raises {!Refused} where it cannot be read off
     the tree. *)
 
-val print_fn : ox:bool -> scope -> Ir.fn -> string
-(** [print_fn ~ox sc f] is [f] as F*. A function that writes its buffer answers
-    the bytes it leaves; one that may raise Invalid_argument is [Pure] and
-    requires [<f>_pre], printed before it. *)
+(** {1 What printing a function reads} *)
 
-val callees : Ir.fn -> string list
-(** [callees f] is the functions [f] calls, by name. *)
+val records : env -> string -> (string * Ir.ty) list option
+(** [records env n] is the fields of the record [n] names. *)
+
+val bind : env -> Ir.var -> string
+(** [bind env v] is a name for [v] no other variable of [env] has, which {!name}
+    then answers. *)
+
+val fresh : env -> string -> string
+(** [fresh env prefix] is a name from [prefix] no variable of [env] has. *)
+
+val rt : env -> string -> string
+(** [rt env n] is the runtime's [n], which [env] records as used. *)
+
+val buffer_var : Ir.var
+(** The buffer a function that writes assigns. *)
+
+val measures : Ir.fn -> (Ir.var * Ir.t) list
+(** [measures f] is the measure of each loop of [f], by a variable it steps. *)
+
+val state_name : string
+(** The parameter a function with no accumulator takes for the state the effects
+    of its function act on. *)

@@ -157,7 +157,8 @@ let apply c ~f ~init w =
    of the walk read no mutable variable on OxCaml. A frame of a variable
    [limit] is the guard of its bytes, which the loop's bound measured to
    fit, so that a cut of its walk requires them. *)
-let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
+let frame ?(named = false) (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f
+    ~invalid =
   let g = var "g" Window and cur = var "current" (Poly "a") in
   let base = var "base" (Rep t.pos) in
   let invalid = Ir.Apply (Var invalid, [ (Pos, Var cur) ]) in
@@ -166,6 +167,9 @@ let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
       ~origin:(buf, to_int t (Var base))
       t c ~win:g ~limit ~known ~fail:invalid
       ~accept:(fun w _ -> apply c ~f ~init:(Var cur) w)
+  in
+  let body =
+    if named then Lower_walk_cuts.mark ~record:true "" body else body
   in
   let within of_ at = Ir.Within { win = g; of_; at; known; in_ = body } in
   let frame =
@@ -196,6 +200,17 @@ let stepping (t : Target.t) ~cursor ~last ~by body =
   Ir.While
     ( pcmp t Le (Var cursor) last,
       Seq (body @ [ Set (cursor, pop t Add (Var cursor) by) ]) )
+
+(* What a loop that moves [cursor] from [first] to [stop] keeps and how it
+   ends: the cursor between the two, and the bytes left before [stop] fewer
+   each iteration. *)
+let within_region (t : Target.t) ~cursor ~first ~stop : Ir.req list =
+  let left = pop t Sub (of_int t stop) (Var cursor) in
+  [
+    Nat (pop t Sub (Var cursor) (of_int t first));
+    Nat left;
+    Decreases (cursor, left);
+  ]
 
 (* {1 The bytes a frame needs} *)
 
@@ -611,6 +626,13 @@ let frames_short (t : Target.t) c =
   let ((init, f, invalid) as cs) = consumer c in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
   fn (c.step ^ "_frames_short") ~attrs:[ Inline_never ]
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (iop Sub (Length buf) (Var last)) (Var stride));
+        Decreases
+          (cursor, iop Add (iop Sub (Var last) (Var cursor)) (Var stride));
+      ]
     ([
        (Ir.Pos, buf);
        (Lab "stride", stride);
@@ -698,6 +720,9 @@ let frames (t : Target.t) c =
     if t.pos = Int then body else Ir.Let (stride_w, of_int t (Var stride), body)
   in
   fn name ~attrs:[ Inline_always ]
+    ~requires:
+      (within_region t ~cursor ~first:(Var off)
+         ~stop:(iop Add (Var off) (Var len)))
     ([ (Ir.Pos, buf); (Pos, off); (Pos, len); (Lab "stride", stride) ]
     @ params cs)
     (Poly "a")
@@ -741,11 +766,16 @@ let back (t : Target.t) c ~size =
     if j = 0 then Ir.Var cursor else pop t Add (Var cursor) (pint t (j * size))
   in
   let one j =
-    frame t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc ~f ~invalid
+    frame ~named:true t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc
+      ~f ~invalid
   in
   let stop = if c.fold then Ir.Var whole else iop Add start (Var whole) in
   let past n = of_int t (iop Sub stop (int Int n)) in
   fn (c.step ^ "_back") ~attrs:[ Inline_always ]
+    ~requires:
+      ((if c.fold then [] else [ Ir.Nat start ])
+      @ [ Nat (Var whole); Nat (iop Sub (Length buf) stop) ]
+      @ within_region t ~cursor ~first:start ~stop)
     (((Ir.Pos, buf) :: off) @ [ (Lab "whole", whole) ] @ params cs)
     (Poly "a")
     (Mut
@@ -1128,9 +1158,9 @@ type slot = {
 (* The function [idx] of an index: [Invalid_argument] where [offs] and
    [lens] differ in length, else [loops] from [init] with [length] the
    length of [buf], and the accumulator [acc]. *)
-let index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc loops =
+let index_fn ?(requires = []) idx ~buf ~offs ~lens ~n cs ~length ~acc loops =
   let init, _, _ = cs in
-  fn idx ~attrs:[ Inline_always ]
+  fn idx ~attrs:[ Inline_always ] ~requires
     ([ (Ir.Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ] @ params cs)
     (Poly "a")
     (Let
@@ -1223,6 +1253,34 @@ let index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried =
   in
   Ir.While (icmp Lt (Var i) (iop Sub (Var n) (int Int (k - 1))), go 0 carried ps)
 
+(* What the pipelined loop keeps and how it ends: [i] from 1 to past the
+   last frame, the frame it carries in the buffer with its [l.need] bytes
+   where its test said so, and each field read ahead in the range of its
+   load. *)
+let index_requires (t : Target.t) l ~n ~i ~length_p carried : Ir.req list =
+  let one = int Int 1 in
+  let left = iop Sub (iop Add (Var n) one) (Var i) in
+  [
+    Ir.Nat (iop Sub (Var i) one);
+    Nat left;
+    Decreases (i, left);
+    Under
+      ( carried.known,
+        [
+          Var carried.base;
+          pop t Sub (Var carried.stop) (pint t l.need);
+          pop t Sub
+            (pop t Sub (Var length_p) (Var carried.base))
+            (Var carried.stop);
+        ] );
+  ]
+  @ List.filter_map
+      (fun ((_, load), x) ->
+        Option.map
+          (fun (lo, hi) -> Ir.Bounded (x, lo, hi))
+          (Ir.range (fun _ -> None) (load (var "g" Window))))
+      (List.combine l.ahead carried.fields)
+
 let index_main (t : Target.t) c l =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
@@ -1265,7 +1323,8 @@ let index_main (t : Target.t) c l =
          (List.combine (vars carried) (vars s0))
          (Mut (i, one, loops)))
   in
-  index_fn l.idx ~buf ~offs ~lens ~n cs ~length ~acc
+  let requires = index_requires t l ~n ~i ~length_p carried in
+  index_fn ~requires l.idx ~buf ~offs ~lens ~n cs ~length ~acc
     (Let
        ( length_p,
          of_int t (Var length),
@@ -1315,23 +1374,26 @@ let index_plain (t : Target.t) c =
         ]
     else one
   in
-  index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc (Mut (i, int Int 0, loops))
+  let left = iop Sub (Var n) (Var i) in
+  index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc
+    ~requires:[ Nat (Var i); Nat left; Decreases (i, left) ]
+    (Mut (i, int Int 0, loops))
 
-(* The walk of a frame, which the loop over slots calls too, then the loop
-   over an index. *)
+(* The walk of a frame and the loads of the fields read ahead for it, which
+   the loop over slots makes too, then the loop over an index. *)
 let index (t : Target.t) c =
   match index_of t c with
   | None -> ([], [ index_plain t c ])
   | Some l ->
-      ( [ index_frame t c l ],
-        (index_known t l :: index_ahead t l) @ [ index_main t c l ] )
+      ( index_frame t c l :: index_ahead t l,
+        [ index_known t l; index_main t c l ] )
 
 (* {1 The errors}
 
    The error of the first refused window, slot or frame, which [fold] finds
    off its hot path: [validate] on the window alone. *)
 
-let window_error ~codec ~min_size =
+let window_error ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let len = var "len" (Rep Int) in
   let b = var "b" Window and o = var "off" (Rep Int) in
@@ -1341,7 +1403,6 @@ let window_error ~codec ~min_size =
     (Rt
        ( "Errors.window",
          [
-           (Lab "name", Str codec);
            ( Lab "validate",
              Lambda
                ( [ (Pos, b); (Lab "off", o) ],
@@ -1389,61 +1450,129 @@ let window_ok ~size =
              icmp Le (Var len) (iop Sub (Length buf) (Var off)) ),
          check ))
 
-(* The error of the first of [n] windows [at i] refuses. *)
-let first_refused ~codec ~buf ~n ~at ~len =
-  let i = var "i" (Rep Int) in
-  Ir.Mut
-    ( i,
-      int Int 0,
-      Seq
-        [
-          While
-            ( And
-                ( icmp Lt (Var i) n,
-                  Call
-                    ( "window_ok",
-                      [
-                        (Pos, Var buf);
-                        (Pos, at (Ir.Var i));
-                        (Pos, len (Ir.Var i));
-                      ] ) ),
-              Set (i, iop Add (Var i) (int Int 1)) );
-          If
-            ( icmp Ge (Var i) n,
-              Invalid_arg
-                (codec ^ ": the generated code found no error to report"),
-              Call
-                ( "window_error",
-                  [ (Pos, Var buf); (Pos, at (Var i)); (Pos, len (Var i)) ] ) );
-        ] )
+let window_error_at buf at len =
+  Ir.Call ("window_error", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
 
+let window_ok_at buf at len =
+  Ir.Call ("window_ok", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
+
+let none ~codec =
+  Ir.Invalid_arg (codec ^ ": the generated code found no error to report")
+
+(* Where the first slot of [stride] bytes from [off] that [window_ok] refuses
+   starts, or past the last slot where it refuses none. *)
+let refused_slot =
+  let buf = var "buf" Window and stride = var "stride" (Rep Int) in
+  let off = var "off" (Rep Int) and cursor = var "cursor" (Rep Int) in
+  let left = iop Sub (Length buf) (Var cursor) in
+  fn "refused_slot"
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (Length buf) (Var off));
+        Nat left;
+        Decreases (cursor, left);
+      ]
+    [ (Pos, buf); (Lab "off", off); (Lab "stride", stride) ]
+    (Rep Int)
+    (Mut
+       ( cursor,
+         Var off,
+         Seq
+           [
+             While
+               ( And
+                   ( icmp Le (Var cursor) (iop Sub (Length buf) (Var stride)),
+                     window_ok_at buf (Var cursor) (Var stride) ),
+                 Set (cursor, iop Add (Var cursor) (Var stride)) );
+             Var cursor;
+           ] ))
+
+(* The error of the first slot from [off] that is refused, which the caller
+   knows there is. *)
 let slot_error ~codec =
   let buf = var "buf" Window and stride = var "stride" (Rep Int) in
-  let off = var "off" (Rep Int) and n = var "n" (Rep Int) in
+  let off = var "off" (Rep Int) and at = var "at" (Rep Int) in
   fn "slot_error" ~attrs:[ Inline_never ]
+    ~requires:
+      [
+        Nat (iop Sub (Var stride) (int Int 1));
+        Nat (iop Sub (Length buf) (Var off));
+      ]
     [ (Pos, buf); (Lab "off", off); (Lab "stride", stride) ]
     Err
     (Let
-       ( n,
-         iop Div (iop Sub (Length buf) (Var off)) (Var stride),
-         first_refused ~codec ~buf ~n:(Var n)
-           ~at:(fun i -> iop Add (Var off) (iop Mul i (Var stride)))
-           ~len:(fun _ -> Var stride) ))
+       ( at,
+         Call
+           ( "refused_slot",
+             [
+               (Pos, Var buf); (Lab "off", Var off); (Lab "stride", Var stride);
+             ] ),
+         If
+           ( icmp Gt (Var at) (iop Sub (Length buf) (Var stride)),
+             none ~codec,
+             window_error_at buf (Var at) (Var stride) ) ))
 
+(* The frames an index of [offs] and [lens] gives: as many as the shorter. *)
+let frames_of offs lens = Ir.Op (Int, Min, Length offs, Length lens)
+
+(* The index of the first frame that [window_ok] refuses, or the number of
+   frames where it refuses none. *)
+let refused_frame =
+  let buf = var "buf" Window in
+  let offs = var "offs" (Array (Rep Int))
+  and lens = var "lens" (Array (Rep Int)) in
+  let n = var "n" (Rep Int) and i = var "i" (Rep Int) in
+  let left = iop Sub (Var n) (Var i) in
+  fn "refused_frame"
+    ~requires:
+      [
+        Nat (Var i);
+        Nat left;
+        Decreases (i, left);
+        Ensures (int Int 0, frames_of offs lens);
+      ]
+    [ (Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ]
+    (Rep Int)
+    (Let
+       ( n,
+         frames_of offs lens,
+         Mut
+           ( i,
+             int Int 0,
+             Seq
+               [
+                 While
+                   ( And
+                       ( icmp Lt (Var i) (Var n),
+                         window_ok_at buf
+                           (Index (offs, Var i))
+                           (Index (lens, Var i)) ),
+                     Set (i, iop Add (Var i) (int Int 1)) );
+                 Var i;
+               ] ) ))
+
+(* The error of the first frame of the index that is refused, which the
+   caller knows there is. *)
 let frame_error ~codec =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
   and lens = var "lens" (Array (Rep Int)) in
-  let n = var "n" (Rep Int) in
+  let i = var "i" (Rep Int) in
   fn "frame_error" ~attrs:[ Inline_never ]
     [ (Pos, buf); (Lab "offs", offs); (Lab "lens", lens) ]
     Err
     (Let
-       ( n,
-         Ir.Op (Int, Min, Length offs, Length lens),
-         first_refused ~codec ~buf ~n:(Var n)
-           ~at:(fun i -> Index (offs, i))
-           ~len:(fun i -> Index (lens, i)) ))
+       ( i,
+         Call
+           ( "refused_frame",
+             [ (Pos, Var buf); (Lab "offs", Var offs); (Lab "lens", Var lens) ]
+           ),
+         If
+           ( icmp Ge (Var i) (frames_of offs lens),
+             none ~codec,
+             window_error_at buf (Index (offs, Var i)) (Index (lens, Var i)) )
+       ))
 
 (* {1 The fold}
 
@@ -1459,9 +1588,6 @@ let error e acc = Ir.Make ("Error", [ Tuple [ e; acc ] ])
 let stop refusal =
   let a = var "acc" (Poly "a") in
   Ir.Lambda ([ (Pos, a) ], Return (error refusal (Var a)))
-
-let window_error_at buf at len =
-  Ir.Call ("window_error", [ (Pos, Var buf); (Pos, at); (Pos, len) ])
 
 (* The fold of records of [n] bytes back to back, then the error of the
    bytes left over. *)
@@ -1771,9 +1897,11 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
             (fun f -> Fn f)
             (List.concat_map snd all
             @ [
-                window_error ~codec ~min_size:(Lower_records.min_size decl);
+                window_error ~min_size:(Lower_records.min_size decl);
                 window_ok ~size;
+                refused_slot;
                 slot_error ~codec;
+                refused_frame;
                 frame_error ~codec;
               ]
             @ List.concat_map

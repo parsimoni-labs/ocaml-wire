@@ -1917,6 +1917,10 @@ let[@inline always] fold_step_index_frame (type a) (buf : bytes)
     else f current ~ipv4_protocol:None ~ipv4_tcp_dst_port:None
   else fold_step_within buf ~length:length_2 base stop ~init:current ~f ~invalid
 
+let[@inline always] fold_step_index_ahead (buf : bytes) ~(known : bool)
+    (base : int) : int64 =
+  if known then Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23)) else 0L
+
 let[@inline never] fold_step_frames_short (type a) (buf : bytes) ~(stride : int)
     ~(last : int) ~(off : int) ~(init : a) ~f ~(invalid : a -> a) : a =
   let acc = ref init in
@@ -2000,10 +2004,6 @@ let[@inline always] fold_step_frames (type a) (buf : bytes) (off : int)
 let[@inline always] fold_step_index_known ~length:(length_2 : int) (base : int)
     (stop : int) : bool =
   ((base : int) >= 0 && (stop : int) >= 34) && (stop : int) <= length_2 - base
-
-let[@inline always] fold_step_index_ahead (buf : bytes) ~(known : bool)
-    (base : int) : int64 =
-  if known then Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23)) else 0L
 
 let[@inline always] fold_step_index (type a) (buf : bytes) ~(offs : int array)
     ~(lens : int array) ~(init : a) ~f ~(invalid : a -> a) : a =
@@ -2184,7 +2184,7 @@ let[@inline always] fold_step_seq (type a) (buf : bytes)
 
 let[@inline never] window_error (buf : bytes) (off : int) (len : int) :
     Wire_runtime.Error.t =
-  Wire_runtime.Errors.window ~name:"EthernetStack"
+  Wire_runtime.Errors.window
     ~validate:(fun (b : bytes) ~off:(off_2 : int) -> validate b ~off:off_2)
     ~min_size:14 buf 0 off len
 
@@ -2193,19 +2193,23 @@ let window_ok (buf : bytes) (off : int) (len : int) : bool =
   && (len : int) <= Bytes.length buf - off)
   && (check' buf (Bytes.length buf) ~off ~len : int) >= 0
 
+let refused_slot (buf : bytes) ~(off : int) ~(stride : int) : int =
+  let cursor = ref off in
+  while
+    (!cursor : int) <= Bytes.length buf - stride && window_ok buf !cursor stride
+  do
+    cursor := !cursor + stride
+  done;
+  !cursor
+
 let[@inline never] slot_error (buf : bytes) ~(off : int) ~(stride : int) :
     Wire_runtime.Error.t =
-  let n = (Bytes.length buf - off) / stride in
-  let i = ref 0 in
-  while (!i : int) < n && window_ok buf (off + (!i * stride)) stride do
-    i := !i + 1
-  done;
-  if (!i : int) >= n then
+  let at = refused_slot buf ~off ~stride in
+  if (at : int) > Bytes.length buf - stride then
     invalid_arg "EthernetStack: the generated code found no error to report"
-  else window_error buf (off + (!i * stride)) stride
+  else window_error buf at stride
 
-let[@inline never] frame_error (buf : bytes) ~(offs : int array)
-    ~(lens : int array) : Wire_runtime.Error.t =
+let refused_frame (buf : bytes) ~(offs : int array) ~(lens : int array) : int =
   let n = Int.min (Array.length offs) (Array.length lens) in
   let i = ref 0 in
   while
@@ -2214,9 +2218,14 @@ let[@inline never] frame_error (buf : bytes) ~(offs : int array)
   do
     i := !i + 1
   done;
-  if (!i : int) >= n then
+  !i
+
+let[@inline never] frame_error (buf : bytes) ~(offs : int array)
+    ~(lens : int array) : Wire_runtime.Error.t =
+  let i = refused_frame buf ~offs ~lens in
+  if (i : int) >= Int.min (Array.length offs) (Array.length lens) then
     invalid_arg "EthernetStack: the generated code found no error to report"
-  else window_error buf (Array.unsafe_get offs !i) (Array.unsafe_get lens !i)
+  else window_error buf (Array.unsafe_get offs i) (Array.unsafe_get lens i)
 
 let[@inline] fold (type a) ?stride ?offs ?lens ?invalid (buf : bytes)
     ~(init : a)

@@ -79,21 +79,23 @@ let framed ~at ~expected ~got = function
         }
   | r -> r
 
-let[@inline never] window ~name ~validate ~min_size buf start off len =
+let[@inline never] window ~validate ~min_size buf start off len =
   let length = Bytes.length buf - start in
-  if off < 0 || off > length then
+  let eof got =
     {
       Error.at = off;
       field = [];
-      kind = Unexpected_eof { expected = min_size; got = 0 };
+      kind = Unexpected_eof { expected = min_size; got };
     }
+  in
+  if off < 0 || off > length then eof 0
+  else if len < 0 || len > length - off then eof (length - off)
   else
-    let stop =
-      if len < 0 then off else if len > length - off then length else off + len
-    in
-    match validate (Bytes.sub buf (start + off) (stop - off)) ~off:0 with
+    match validate (Bytes.sub buf (start + off) len) ~off:0 with
     | Error (e : Error.t) -> { e with at = e.at + off }
-    | Ok () -> invalid [ name; ": the generated code found no error to report" ]
+    | Ok () ->
+        (* A record of no bytes is not followed by another. *)
+        { Error.at = off; field = []; kind = Trailing_bytes (length - off) }
 
 (* {1 Encoding} *)
 

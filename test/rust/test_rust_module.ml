@@ -33,7 +33,7 @@ let test_shape () =
   has "impl core::error::Error for Error {}";
   has ".push(\"TTL\")";
   has "Kind::InvalidEnum { value: f5_proto, valid: &[";
-  has "Predicate::Where";
+  has "Kind::TrailingBytes(pos(((buf.len() as i64) - off)))";
   has "pub enum Records<'r> {";
   has "pub fn fold<A, F>(";
   has "F: FnMut(A, u8, u8, u16, u8, u8) -> A,";

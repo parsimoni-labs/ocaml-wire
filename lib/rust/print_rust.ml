@@ -1269,6 +1269,7 @@ and err cx at field (error : Ir.error) =
           (i64s valid)
     | Tag v -> Fmt.str "Kind::InvalidTag(%s)" (expr cx v)
     | Range v -> Fmt.str "Kind::ValueOutOfRange { value: %s }" (expr cx v)
+    | Trailing v -> Fmt.str "Kind::TrailingBytes(pos(%s))" (expr cx v)
     | Constraint (p, v) ->
         Fmt.str "Kind::ConstraintFailed { which: Predicate::%s, value: %s }"
           (predicate p)

@@ -2,71 +2,7 @@ module Ir = Wire_gen.Ir
 module Target = Wire_gen.Target
 open Code
 open Facts
-
-(* {1 The proof's modules} *)
-
-type kind = Stock | Ox
-
-let step_name = function Stock -> "Step" | Ox -> "OxStep"
-let step_proof_name k = step_name k ^ "Proof"
-let scanner_name = function Stock -> "scanner" | Ox -> "OxCaml scanner"
-let frame_name = function Stock -> "FramesProof" | Ox -> "OxFramesProof"
-let header = Flat.header
-
-let fns_of (m : Ir.modl) =
-  List.filter_map (function Ir.Fn f -> Some f | _ -> None) m.items
-
-let fn_named m name =
-  List.find_opt (fun (f : Ir.fn) -> f.name = name) (fns_of m)
-
-(* The fold with a visitor and its walk of a window, [<fold>_within]. The
-   module leaves out a fold no member calls, as where the loops call the
-   walk itself: the proof is then of the walk alone. *)
-let fold_of (m : Ir.modl) =
-  let visits (f : Ir.fn) = List.exists (fun (_, v) -> is_fun v) f.params in
-  match
-    List.find_map
-      (fun (f : Ir.fn) ->
-        if visits f then
-          Option.map (fun w -> (Some f, w)) (fn_named m (f.name ^ "_within"))
-        else None)
-      (fns_of m)
-  with
-  | Some _ as fw -> fw
-  | None ->
-      List.find_map
-        (fun (w : Ir.fn) ->
-          match String.ends_with ~suffix:"_within" w.name with
-          | true when visits w ->
-              let fold = String.sub w.name 0 (String.length w.name - 7) in
-              if Option.is_none (fn_named m fold) then Some (None, w) else None
-          | _ -> None)
-        (fns_of m)
-
-(* The fold of [fw] applied to the buffer [b], and its lemma: its walk at
-   the buffer's length where the module leaves the fold out. *)
-let fold_app ~ox fw b =
-  match fw with
-  | Some (f : Ir.fn), _ -> Fmt.str "%s %s" f.name b
-  | None, (w : Ir.fn) ->
-      Fmt.str "%s %s %s" w.name b
-        (if ox then Fmt.str "(P.int64_of_int (P.length %s))" b
-         else Fmt.str "(P.length %s)" b)
-
-let fold_lemma ~ox fw b =
-  match fw with
-  | Some (f : Ir.fn), _ -> Fmt.str "%s_is_3d %s" f.name b
-  | None, (w : Ir.fn) ->
-      Fmt.str "%s_is_3d %s %s" w.name b
-        (if ox then Fmt.str "(P.int64_of_int (P.length %s))" b
-         else Fmt.str "(P.length %s)" b)
-
-let ends_with ~suffix s = String.ends_with ~suffix s
-
-let frame_walk m =
-  List.find_opt
-    (fun (f : Ir.fn) -> ends_with ~suffix:"_index_frame" f.name)
-    (fns_of m)
+open Walks
 
 (* The outputs the visitor's [valid] takes, after the accumulator. *)
 let outputs (fold : Ir.fn) =
@@ -123,21 +59,22 @@ let flat_output (name, r) =
       | `Int | `Int64 -> Int);
   }
 
+(* The type the visitor's [valid] takes an output of rep [r] as. *)
+let visitor_ty = function
+  | `Bool -> "bool"
+  | `Int -> "P.int"
+  | `Int64 | `Wide -> "P.int64"
+  | `Opt -> "option P.int"
+  | `F32 -> "P.float32"
+  | `F64 -> "P.float64"
+
 let visitor_module ~codec outs =
-  let ty = function
-    | `Bool -> "bool"
-    | `Int -> "P.int"
-    | `Int64 | `Wide -> "P.int64"
-    | `Opt -> "option P.int"
-    | `F32 -> "P.float32"
-    | `F64 -> "P.float64"
-  in
   let valid =
     match outs with
     | [] -> "t -> t"
     | outs ->
         String.concat " -> "
-          (("t" :: List.map (fun (_, r) -> ty r) outs) @ [ "t" ])
+          (("t" :: List.map (fun (_, r) -> visitor_ty r) outs) @ [ "t" ])
   in
   Fmt.str "%a"
     (fun ppf () ->
@@ -221,23 +158,44 @@ let owners sc (m : Ir.modl) =
       | _ -> ())
     m.items
 
-(* Each item of [m] the F* model covers, in order, and those it leaves out
-   with the node it has no model for. A function the fold or a walk of a
-   frame calls must be covered. *)
+(* The functions that find the error of a refused window: they call
+   [validate] on any bytes, which raises nothing by a theorem of its checks,
+   so they are printed in a module of their own after it. *)
+let late = [ "window_error"; "slot_error"; "frame_error" ]
+
+(* The text of [f], or the node F* has no model for. A function of {!late}
+   is printed after [validate_safe], the theorem that [validate] raises
+   nothing. *)
+let step_fn ~ox sc (f : Ir.fn) =
+  if List.mem f.name late && Hashtbl.mem sc.sfns "validate_pre" then
+    Hashtbl.replace sc.sfns "validate_safe" f;
+  match Fn.print_fn ~ox sc f with
+  | text ->
+      Hashtbl.replace sc.sfns f.name f;
+      Ok text
+  | exception Refused why -> Error why
+
+(* Each item of [m] the F* model covers, in order, those of {!late} apart,
+   and those it leaves out with the node it has no model for. A function the
+   fold or a walk of a frame calls must be covered. *)
+(* Whether a function is checked after the theorems of the loops: one of
+   {!late}, or one that takes [stopped]. *)
+let checked_late sc name = List.mem name late || Hashtbl.mem sc.sexits name
+
 let step_items ~ox (m : Ir.modl) =
   let sc = scope () in
   owners sc m;
   let env = item_env ~ox sc in
-  let printed = ref [] and refused = ref [] in
+  let printed = ref [] and refused = ref [] and held = ref [] in
   List.iter
     (fun (item : Ir.item) ->
       match item with
       | Fn f -> (
-          match print_fn ~ox sc f with
-          | text ->
-              Hashtbl.replace sc.sfns f.name f;
-              printed := (f.name, text) :: !printed
-          | exception Refused why -> refused := (f.name, why) :: !refused)
+          match step_fn ~ox sc f with
+          | Ok text ->
+              let into = if checked_late sc f.name then held else printed in
+              into := (f.name, text) :: !into
+          | Error why -> refused := (f.name, why) :: !refused)
       | Rec fs ->
           List.iter
             (fun (f : Ir.fn) ->
@@ -273,7 +231,7 @@ let step_items ~ox (m : Ir.modl) =
           refused := (name, Refusal.message Variant) :: !refused
       | Sub (name, _) -> refused := (name, Refusal.message Sub) :: !refused)
     m.items;
-  (sc, List.rev !printed, List.rev !refused)
+  (sc, List.rev !printed, List.rev !refused, List.rev !held)
 
 let refusals_comment refused =
   match refused with
@@ -294,28 +252,6 @@ let step_statement ~within (buf, off, len, init) =
     init init
     (if within then Fmt.str "(Seq.slice %s %s (%s + %s))" buf off off len
      else Fmt.str "(Flat.spec (Seq.slice %s %s (%s + %s)))" buf off off len)
-
-(* The names of [f]'s parameters the theorem quantifies over: all but the
-   visitor's. *)
-let param_names (f : Ir.fn) =
-  List.filter_map
-    (fun (_, (v : Ir.var)) -> if is_fun v then None else Some (ident v.name))
-    f.params
-
-(* The length of [buf] as a walk holds it: an [int64_u] on OxCaml. *)
-let length_of ~ox buf =
-  if ox then Fmt.str "(P.int64_of_int (P.length %s))" buf
-  else Fmt.str "(P.length %s)" buf
-
-let opens ~codec ~runtime walk =
-  Fmt.str
-    "open %s.%s\n\
-     module P = WireGen.OCaml\n\
-     %smodule S = %s.Visitor\n\
-     module Flat = %s.Flat\n\n"
-    codec walk
-    (if runtime then "module R = WireGen.Runtime\n" else "")
-    codec codec
 
 (* The fold and its walk, by the names of their parameters: [buf off len
    init] and [buf length off len init]. *)
@@ -428,7 +364,7 @@ let step_unfold st =
   String.concat "; "
     (List.map
        (fun n -> Fmt.str "`%%%s.%s.%s" st.codec (step_name st.kind) n)
-       (st.within.name :: callees st.within)
+       (st.within.name :: Fn.callees st.within)
     @ [ Fmt.str "`%%%s.Flat.flat" st.codec; "`%visit" ])
 
 let step_impl st =
@@ -486,11 +422,11 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
         fail_unsupported "%s: no fold with a visitor and its _within walk"
           m.name
   in
-  let sc, printed, refused = step_items ~ox m in
+  let sc, printed, refused, held = step_items ~ox m in
   let st = step_of ~codec ~kind sc fold within in
   let needed =
-    (match fold with Some f -> f.name :: callees f | None -> [])
-    @ (within.name :: callees within)
+    (match fold with Some f -> f.name :: Fn.callees f | None -> [])
+    @ (within.name :: Fn.callees within)
   in
   let st =
     {
@@ -513,6 +449,7 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
       printed
   in
   ( sc,
+    held,
     [
       ( file step "fst",
         module_text ~codec
@@ -525,295 +462,6 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
       (file proof "fsti", step_iface st ~outs members);
       (file proof "fst", step_impl st);
     ] )
-
-(* {1 The walk of a frame}
-
-   The loops over slots and over an index walk each frame with one function,
-   [<step>_index_frame buf ~length ~known ~base ~stop ~current], given the
-   fields the loop read ahead for it: where [known], the frame lies in the
-   buffer and holds the bytes it knows, which the walk reads without a test;
-   otherwise it calls [<step>_within]. Its theorem is that, given each field
-   read ahead as the loop's [<step>_index_ahead] loads it, it answers what
-   that call answers, which [<step>_within]'s theorem states is 3d.exe's
-   answer on the frame's bytes. *)
-
-type frame = {
-  fcodec : string;
-  fkind : kind;
-  binders : string;
-  call : string;  (** The walk applied to its parameters. *)
-  args : string;  (** Its parameters. *)
-  premises : string list;
-      (** Each field read ahead is what the loop loads of it. *)
-  within : string;  (** The call of [<step>_within] where not [known]. *)
-  lemma : string;  (** The theorem of that call, at its arguments. *)
-  known : string;
-  slice : string;  (** The frame's bytes. *)
-  current : string;
-  unfold : string list;
-      (** The functions its proof unfolds: the walk, the functions the walk of a
-          known frame calls, each after those it calls, and the loads ahead. *)
-  facts : fact list;
-  fruntime : bool;  (** The facts call [WireGen.Runtime]. *)
-}
-
-(* The functions of [sc] that [f] calls, itself or through them, each after
-   those it calls. *)
-let called sc (f : Ir.fn) =
-  let rec go acc name =
-    if List.exists (fun (g : Ir.fn) -> g.name = name) acc then acc
-    else
-      match Hashtbl.find_opt sc.sfns name with
-      | None -> acc
-      | Some g -> g :: List.fold_left go acc (callees g)
-  in
-  List.rev (List.fold_left go [] (callees f))
-
-(* The fields [f] is given, read ahead by its loop: its parameters after the
-   accumulator, but the visitor's. *)
-let ahead_params (f : Ir.fn) =
-  let rec after = function
-    | [] -> []
-    | (_, ({ ty = Poly _; _ } : Ir.var)) :: rest -> rest
-    | _ :: rest -> after rest
-  in
-  List.filter_map
-    (fun (_, (v : Ir.var)) -> if is_fun v then None else Some v)
-    (after f.params)
-
-let all l =
-  if List.for_all Option.is_some l then Some (List.filter_map Fun.id l)
-  else None
-
-(* The loads of the fields [f] is given, read ahead by its loop: each the
-   fields one function of the loop loads, [<idx>_ahead] all of them (a
-   tuple where they are several) or [<idx>_ahead_<k>] the [k]th, and its
-   call on [f]'s parameters of the same names. *)
-let ahead_loads sc (f : Ir.fn) =
-  let idx = Filename.chop_suffix f.name "_frame" in
-  let fn n = Hashtbl.find_opt sc.sfns n in
-  let load xs (g : Ir.fn) =
-    let arg (l, (p : Ir.var)) =
-      List.find_map
-        (fun (_, (v : Ir.var)) ->
-          if v.name = p.name then Some (l, Ir.Var v) else None)
-        f.params
-    in
-    Option.map
-      (fun args -> (xs, g, Ir.Call (g.name, args)))
-      (all (List.map arg g.params))
-  in
-  match (ahead_params f, fn (idx ^ "_ahead")) with
-  | [], _ -> Some []
-  | xs, Some g -> all [ load xs g ]
-  | xs, None ->
-      all
-        (List.mapi
-           (fun k x ->
-             Option.bind (Fmt.kstr fn "%s_ahead_%d" idx k) (load [ x ]))
-           xs)
-
-(* [g], a load ahead, its value bound as a walk binds a field, so that
-   {!Facts.fn_facts} states what it holds. *)
-let bound_ahead (g : Ir.fn) =
-  let rec go (t : Ir.ty) (e : Ir.t) : Ir.t =
-    match (e, t) with
-    | If (k, a, b), _ -> If (k, go t a, b)
-    | Within w, _ -> Within { w with in_ = go t w.in_ }
-    | Tuple xs, Tuple ts when List.length xs = List.length ts ->
-        Tuple (List.map2 go ts xs)
-    | x, t ->
-        let v = Ir.var "ahead" t in
-        Let (v, x, Var v)
-  in
-  { g with body = go g.ret g.body }
-
-(* The facts of [walk] and of the loads ahead, and whether they call
-   [WireGen.Runtime]: the proof names it only then. *)
-let frame_facts ~ox sc walk aheads =
-  let before = !(sc.sruntime) in
-  sc.sruntime := false;
-  let facts =
-    List.sort_uniq compare
-      (fn_facts ~ox sc walk
-      @ List.concat_map
-          (fun (_, g, _) -> fn_facts ~ox sc (bound_ahead g))
-          aheads)
-  in
-  let runtime = !(sc.sruntime) in
-  sc.sruntime := before || runtime;
-  (facts, runtime)
-
-(* That the fields [xs] read ahead are what [load] answers, each field a
-   component of it: a tuple of the fields, whose types state their ranges, is
-   not of the type the load answers. *)
-let ahead_premise xs load =
-  match xs with
-  | [ x ] -> Fmt.str "%s == %s" x load
-  | xs ->
-      let n = List.length xs in
-      String.concat " /\\ "
-        (List.mapi
-           (fun i x ->
-             Fmt.str "%s == FStar.Pervasives.Native.Mktuple%d?._%d %s" x n
-               (i + 1) load)
-           xs)
-
-(* The theorem of [f], the walk of a frame of [m], where it has the shape
-   the loops call: a test of [known], the walk of the frame it knows at
-   [base], [stop] bytes long, and [within] otherwise. *)
-let frame_of ~codec ~kind sc (within : Ir.fn) (f : Ir.fn) =
-  let ( let* ) = Option.bind in
-  let* known, walk, base, wargs =
-    match f.body with
-    | If (Var known, (Within { at = Var base; _ } as walk), Call (w, wargs))
-      when w = within.name ->
-        Some (known, { f with body = walk }, base, wargs)
-    | _ -> None
-  in
-  let* stop =
-    List.find_map (function Ir.Spans (_, s) -> Some s | _ -> None) f.requires
-  in
-  let* aheads = ahead_loads sc f in
-  let facts, fruntime = frame_facts ~ox:(kind = Ox) sc walk aheads in
-  let env = env ~ox:(kind = Ox) sc in
-  let binders = String.concat " " (binders env f) in
-  let names = param_names f and nm = name env in
-  let text e = term env ~tail:false e in
-  let* current =
-    List.find_map
-      (fun (_, (v : Ir.var)) ->
-        match v.ty with Poly _ -> Some (nm v) | _ -> None)
-      f.params
-  in
-  let wargs =
-    String.concat " "
-      (List.filter_map
-         (fun ((p : Ir.var), a) ->
-           match p.ty with
-           | Fun _ -> None
-           | Window -> Some env.buf
-           | _ -> Some (text a))
-         (call_args within wargs))
-  in
-  let premise (xs, _, load) = ahead_premise (List.map nm xs) (text load) in
-  let base = nm base and stop = nm stop and args = String.concat " " names in
-  Some
-    {
-      fcodec = codec;
-      fkind = kind;
-      binders;
-      call = Fmt.str "%s %s" f.name args;
-      args;
-      premises = List.map premise aheads;
-      within = Fmt.str "%s %s" within.name wargs;
-      lemma = Fmt.str "%s_is_3d %s" within.name wargs;
-      known = nm known;
-      slice =
-        Fmt.str "(Seq.slice %s %s (%s + %s))" (List.hd names) base base stop;
-      current;
-      unfold =
-        List.map
-          (fun (g : Ir.fn) -> g.name)
-          (called sc walk @ [ f ] @ List.map (fun (_, g, _) -> g) aheads);
-      facts;
-      fruntime;
-    }
-
-let frame_header ppf fr =
-  header ppf ~codec:fr.fcodec
-    ~m:(fr.fcodec ^ "." ^ frame_name fr.fkind)
-    (Fmt.str
-       "that the walk of a frame of the loops of its %s answers what its walk \
-        of a window answers"
-       (scanner_name fr.fkind))
-
-let frame_opens fr =
-  Fmt.str "open %s.%s\n%s" fr.fcodec (step_proof_name fr.fkind)
-    (opens ~codec:fr.fcodec ~runtime:fr.fruntime (step_name fr.fkind))
-
-let frame_iface fr =
-  let req =
-    match fr.premises with
-    | [] -> ""
-    | ps -> Fmt.str "(requires %s)\n          " (String.concat " /\\ " ps)
-  in
-  Fmt.str "%a"
-    (fun ppf () ->
-      frame_header ppf fr;
-      Fmt.pf ppf "%s" (frame_opens fr);
-      Fmt.pf ppf
-        "(* The walk of a frame, given the fields read ahead for it as its \
-         loop loads@\n\
-        \   them, answers what the walk of its window answers: where the loop \
-         knows@\n\
-        \   the frame, what 3d.exe's parser answers on its bytes. *)@\n\
-         val frame_is_within %s@\n\
-        \  : Lemma %s(%s ==@\n\
-        \           %s)@\n"
-        fr.binders req
-        (if req = "" then fr.call else "ensures " ^ fr.call)
-        fr.within)
-    ()
-
-let frame_impl fr =
-  let flat =
-    Fmt.str "Flat.flat (fun () -> S.invalid %s) (visit %s)\n             %s"
-      fr.current fr.current fr.slice
-  in
-  Fmt.str "%a"
-    (fun ppf () ->
-      frame_header ppf fr;
-      Fmt.pf ppf "open WireGen.Lib\nopen WireGen.Defs\n%s" (frame_opens fr);
-      pp_facts ppf fr.facts;
-      Fmt.pf ppf
-        "#push-options \"--z3rlimit 200 --fuel 1 --ifuel 1\"@\n\
-         let frame_is_flat %s@\n\
-        \  : Lemma (requires %s)@\n\
-        \          (ensures %s ==@\n\
-        \           %s)@\n\
-        \  = assert (%s ==@\n\
-        \           %s)@\n\
-        \      by (WireGen.Tac.unfold_step_known (quote (%s))@\n\
-        \            [%s`%%%s.Flat.flat; `%%visit])@\n\
-         #pop-options@\n\
-         @\n\
-         let frame_is_within %s =@\n\
-        \  if %s then begin@\n\
-        \    %s%s;@\n\
-        \    frame_is_flat %s;@\n\
-        \    Flat.flat_is_3d (fun () -> S.invalid %s) (visit %s)@\n\
-        \      %s@\n\
-        \  end@\n"
-        fr.binders
-        (String.concat " /\\ " (fr.known :: fr.premises))
-        fr.call flat fr.call flat fr.known
-        (String.concat ""
-           (List.map
-              (fun n ->
-                Fmt.str "`%%%s.%s.%s; " fr.fcodec (step_name fr.fkind) n)
-              fr.unfold))
-        fr.fcodec fr.args fr.known
-        (* The walk's length is an [int], the within's theorem takes the
-           [int64] the OxCaml fold holds it as. *)
-        (if fr.fkind = Ox then "P.pow2_64 ();\n    " else "")
-        fr.lemma fr.args fr.current fr.current fr.slice)
-    ()
-
-(* The theorem of the walk of a frame of [m], where it is printed and has
-   the shape the theorem states. *)
-let frame_theorem ~codec ~kind sc (m : Ir.modl) =
-  match (frame_walk m, fold_of m) with
-  | Some f, Some (_, within) when Hashtbl.mem sc.sfns f.name ->
-      frame_of ~codec ~kind sc within f
-  | _ -> None
-
-let frame_files ~codec ~kind sc (m : Ir.modl) =
-  match frame_theorem ~codec ~kind sc m with
-  | None -> []
-  | Some fr ->
-      let file ext = Fmt.str "%s.%s.%s" codec (frame_name kind) ext in
-      [ (file "fsti", frame_iface fr); (file "fst", frame_impl fr) ]
 
 (* {1 Writers}
 
@@ -943,7 +591,7 @@ let rec writer_callees (m : Ir.modl) (f : Ir.fn) =
       match fn_named m g with
       | Some h when stores_in m h.body -> g :: writer_callees m h
       | _ -> [])
-    (callees f)
+    (Fn.callees f)
 
 (* What the theorems of a writer [w] are stated with. *)
 type stated = {
@@ -983,7 +631,7 @@ let stated ~codec ~kind sc (m : Ir.modl) w =
     List.sort_uniq compare
       (ws
       @ List.map (fun (f : Ir.fn) -> f.name) pres
-      @ List.concat_map callees pres)
+      @ List.concat_map Fn.callees pres)
   in
   {
     w;
@@ -1440,6 +1088,8 @@ type check = {
   cfn : Ir.fn;
   len : bool;
   decoded : (string * string list) option;
+  window : bool;
+      (** [window_ok buf off len]: a [bool], of the [len] bytes at [off]. *)
 }
 
 let checks (m : Ir.modl) outs sc =
@@ -1466,17 +1116,25 @@ let checks (m : Ir.modl) outs sc =
                      && List.for_all
                           (fun (fld, _) -> List.mem_assoc fld outs)
                           fields ->
-                  Some { cfn = f; len; decoded = Some (n, List.map fst fields) }
-              | _ -> Some { cfn = f; len; decoded = None })
-          | _ -> Some { cfn = f; len; decoded = None })
+                  Some
+                    {
+                      cfn = f;
+                      len;
+                      decoded = Some (n, List.map fst fields);
+                      window = false;
+                    }
+              | _ -> Some { cfn = f; len; decoded = None; window = false })
+          | _ -> Some { cfn = f; len; decoded = None; window = false })
       | _ -> None)
     (fns_of m)
 
 (* The arguments of a check, and its binders. *)
-let check_args c = if c.len then "len buf off" else "buf off"
+let check_args c =
+  if c.window then "buf off len" else if c.len then "len buf off" else "buf off"
 
 let check_binders c =
-  (if c.len then "(len:option P.int) " else "") ^ "(buf:P.buf) (off:P.int)"
+  if c.window then "(buf:P.buf) (off:P.int) (len:P.int)"
+  else (if c.len then "(len:option P.int) " else "") ^ "(buf:P.buf) (off:P.int)"
 
 (* Whether [e] raises on a negative offset, the misuse a check or a decoder
    rules out. *)
@@ -1495,7 +1153,10 @@ let check_statement outs c =
     | xs -> Fmt.str "(fun %s -> %s)" (String.concat " " (List.map snd xs)) body
   in
   let slice, inside =
-    if c.len then
+    if c.window then
+      ( "(Seq.slice buf off (off + len))",
+        "0 <= off && 0 <= len && off + len <= P.length buf" )
+    else if c.len then
       let n = "(match len with Some l -> l | None -> P.length buf - off)" in
       ( Fmt.str "(Seq.slice buf off (off + %s))" n,
         Fmt.str
@@ -1508,7 +1169,7 @@ let check_statement outs c =
   let call = Fmt.str "(%s %s)" (ident c.cfn.name) (check_args c) in
   match c.decoded with
   | None ->
-      ( Fmt.str "R.is_ok %s" call,
+      ( (if c.window then call else Fmt.str "R.is_ok %s" call),
         Fmt.str "(%s && Flat.flat (fun () -> false) %s %s)" inside (lam "true")
           slice,
         "accepts exactly the records the fold accepts" )
@@ -1561,8 +1222,8 @@ let check_theorem ~codec ~kind sc outs c =
               (if Hashtbl.mem sc.sfns (n ^ "_pre") then [ n ^ "_pre" ] else []))
             (f.name
             :: List.sort_uniq compare
-                 (callees f @ List.map (fun (g : Ir.fn) -> g.name) (called sc f))
-            ))
+                 (Fn.callees f
+                 @ List.map (fun (g : Ir.fn) -> g.name) (called sc f))))
       @ [ "`%Flat.flat"; "`%R.is_ok"; "`%R.ok_value" ])
   in
   let safe, pre =
@@ -1595,9 +1256,16 @@ let check_theorem ~codec ~kind sc outs c =
           unfold)
 
 let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
+  let window =
+    match fn_named m "window_ok" with
+    | Some f when Hashtbl.mem sc.sfns f.name ->
+        [ { cfn = f; len = false; decoded = None; window = true } ]
+    | _ -> []
+  in
   match checks m outs sc with
   | [] -> []
   | cs ->
+      let cs = cs @ window in
       (* What each value a check reads holds, as the walk's proof states
          it: a check reads its fields through the masks the walk does. *)
       let facts =
@@ -1636,6 +1304,40 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
                (List.map (check_theorem ~codec ~kind sc outs) cs)
             ^ "#pop-options\n") );
       ]
+
+(* {1 After the checks}
+
+   [window_error] calls [validate] on any bytes, which raises nothing by the
+   checks' [validate_safe]; the loop over slots answers the walks' theorems
+   folded ({!Slots.theorem}). *)
+
+let fold_files ~codec ~kind ~checked sc held =
+  let slots = Slots.theorem ~ox:(kind = Ox) ~codec sc.sfns in
+  let mname = codec ^ "." ^ fold_name kind in
+  let file ~what ~opens texts =
+    ( mname ^ ".fst",
+      module_text ~codec ~m:mname ~what ~visitor:false ~runtime:!(sc.sruntime)
+        (Fmt.str "open %s.%s\n%s" codec (step_name kind) opens :: texts) )
+  in
+  let loops = Fmt.str "what the loops of its %s answer" (scanner_name kind) in
+  let wide =
+    match List.map snd held @ Option.to_list slots with
+    | [] -> None
+    | texts ->
+        Some
+          (file
+             ~what:
+               (loops
+              ^ ", and the functions that find the error of a refused window, \
+                 which raise nothing by the theorems of its checks")
+             ~opens:
+               (if checked then
+                  Fmt.str "open %s.%sCheckProof\n" codec
+                    (match kind with Stock -> "" | Ox -> "Ox")
+                else "")
+             texts)
+  in
+  (wide, Option.map (fun text -> file ~what:loops ~opens:"" [ text ]) slots)
 
 (* {1 Round trips}
 
@@ -1769,6 +1471,103 @@ let round_trip_files ~codec ~kind ~outs sc (m : Ir.modl) =
       );
     ]
 
+(* {1 A visitor that stops}
+
+   Checked last: it reads the theorems of the loops and of [window_ok]. *)
+
+(* Whether the checks' module states [window_ok_is_3d]. *)
+let window_checked (m : Ir.modl) outs sc =
+  checks m outs sc <> []
+  &&
+  match fn_named m "window_ok" with
+  | Some f -> Hashtbl.mem sc.sfns f.name
+  | None -> false
+
+let exit_text ~kind ~outs sc (m : Ir.modl) =
+  if
+    window_checked m outs sc
+    && Slots.theorem ~ox:(kind = Ox) ~codec:"" sc.sfns <> None
+  then
+    Exit.text ~ox:(kind = Ox)
+      ~tys:(List.map (fun (_, r) -> visitor_ty r) outs)
+      sc.sfns
+  else None
+
+(* What the arithmetic of a function that calls the loops needs of a
+   quotient: it fits, and its product by the divisor is no more than the
+   dividend. *)
+let quotient =
+  {|#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let quotient_fits (a b:P.int)
+  : Lemma (requires a >= 0 /\ b > 0)
+          (ensures 0 <= R.tdiv a b /\ R.tdiv a b <= a /\
+                   0 <= R.tdiv a b * b /\ R.tdiv a b * b <= a)
+          [SMTPat (R.tdiv a b)]
+  = FStar.Math.Lemmas.euclidean_division_definition a b;
+    FStar.Math.Lemmas.lemma_mod_lt a b;
+    FStar.Math.Lemmas.nat_over_pos_is_nat a b;
+    FStar.Math.Lemmas.nat_times_nat_is_nat (a / b) b;
+    FStar.Math.Lemmas.lemma_mult_le_left (a / b) 1 b
+#pop-options
+
+|}
+
+let exit_files ~codec ~kind ~outs sc (m : Ir.modl) ~callers =
+  match exit_text ~kind ~outs sc m with
+  | None -> []
+  | Some text ->
+      let text =
+        match callers with
+        | [] -> text
+        | callers ->
+            let theorems =
+              List.filter_map
+                (fun (n, _) ->
+                  Option.map
+                    (fun f ->
+                      Exit.fold ~ox:(kind = Ox) ~callees:(Fn.callees f) sc.sfns
+                        f)
+                    (Hashtbl.find_opt sc.sfns n))
+                callers
+            in
+            String.concat "\n"
+              (((text ^ "\n" ^ quotient) :: List.map snd callers) @ theorems)
+      in
+      let pre = match kind with Stock -> "" | Ox -> "Ox" in
+      let mname = codec ^ "." ^ exit_name kind in
+      let opens =
+        [
+          "open WireGen.Lib";
+          Fmt.str "open %s.%s" codec (step_name kind);
+          Fmt.str "open %s.%s" codec (fold_name kind);
+          "module P = WireGen.OCaml";
+          "module R = WireGen.Runtime";
+          Fmt.str "module S = %s.Visitor" codec;
+          Fmt.str "module Flat = %s.Flat" codec;
+          Fmt.str "module SP = %s.%s" codec (step_proof_name kind);
+          Fmt.str "module CP = %s.%sCheckProof" codec pre;
+          Fmt.str "module F = %s.%s" codec (fold_name kind);
+          "module T = FStar.Tactics";
+          "";
+          "(* Each query to a fresh Z3, whose answer does not depend on the \
+           queries before it. *)";
+          "#set-options \"--z3refresh\"";
+          "";
+          "";
+        ]
+      in
+      [
+        ( mname ^ ".fst",
+          Fmt.str "%a%s%s"
+            (fun ppf () ->
+              header ppf ~codec ~m:mname
+                (Fmt.str
+                   "where the loops of its %s stop with a visitor that stops \
+                    at the first window it refuses"
+                   (scanner_name kind)))
+            () (String.concat "\n" opens) text );
+      ]
+
 let kind_of (t : Target.t) =
   match t.pos with
   | Int when not t.slices -> Stock
@@ -1811,13 +1610,30 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
     let visitor = (codec ^ ".Visitor.fsti", visitor_module ~codec outs) in
     let per_target (t, (m : Ir.modl)) =
       let kind = kind_of t in
-      let sc, step = step_files ~codec ~kind ~outs m in
+      let sc, held, step = step_files ~codec ~kind ~outs m in
+      let callers, held =
+        List.partition (fun (n, _) -> Hashtbl.mem sc.sexits n) held
+      in
       let fold = Option.get (fold_of m) in
-      step
-      @ frame_files ~codec ~kind sc m
+      let checks = check_files ~codec ~kind ~outs sc m in
+      let wide_fold, loops =
+        fold_files ~codec ~kind ~checked:(checks <> []) sc held
+      in
+      let at_widths = Narrow.proofs ~codec ~wide:m.wide in
+      (match step with
+        | (file, text) :: proof ->
+            Narrow.steps ~codec ~wide:m.wide ~step:(step_name kind)
+              (file, fun ~m -> Slots.at ~m text)
+            @ at_widths proof
+        | [] -> [])
+      @ at_widths (Frames.files ~codec ~kind sc m)
+      @ at_widths (Frames.record_files ~codec ~kind sc m)
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
-      @ check_files ~codec ~kind ~outs sc m
+      @ checks @ Option.to_list wide_fold
+      @ (if m.wide then []
+         else List.map (Narrow.file ~codec) (Option.to_list loops))
       @ round_trip_files ~codec ~kind ~outs sc m
+      @ exit_files ~codec ~kind ~outs sc m ~callers
     in
     let targets = List.concat_map per_target modules in
     flat @ [ visitor ] @ targets
@@ -1828,6 +1644,29 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
 (* {1 Coverage} *)
 
 type status = Proved of string list | Refused of string
+
+(* The module that states a theorem of [f] after the checks', and the narrow
+   one where it is of a loop, proved again at each width of [int]. *)
+let late_theorems ~kind ~wide sc (f : Ir.fn) =
+  if Slots.proved ~ox:(kind = Ox) sc.sfns f then
+    Narrow.names ~wide [ fold_name kind ]
+  else if List.mem f.name late then [ fold_name kind ]
+  else []
+
+(* The module that states the theorem of [f] where it is the walk of a
+   frame or of a record a loop calls. *)
+let walk_theorems ~kind (m : Ir.modl) sc (f : Ir.fn) =
+  let frame =
+    match frame_walk m with
+    | Some g
+      when g.name = f.name
+           && Option.is_some (Frames.theorem ~codec:"" ~kind sc m) ->
+        [ frame_name kind ]
+    | _ -> []
+  in
+  match Frames.record sc m with
+  | Some (walk, _, _) when walk = f.name -> frame @ [ back_name kind ]
+  | _ -> frame
 
 (* The modules that state theorems of [f]. *)
 let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
@@ -1842,22 +1681,17 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
         [ proof "StepProof" ]
     | _ -> []
   in
-  let frame =
-    match frame_walk m with
-    | Some g
-      when g.name = f.name
-           && Option.is_some (frame_theorem ~codec:"" ~kind sc m) ->
-        [ frame_name kind ]
-    | _ -> []
-  in
+  let frame = walk_theorems ~kind m sc f in
   let writes =
     if List.exists (fun w -> w.wfn.name = f.name) (writers m outs) then
       [ proof "WriteProof" ]
     else []
   in
   let checks =
-    if List.exists (fun c -> c.cfn.name = f.name) (checks m outs sc) then
-      [ proof "CheckProof" ]
+    if
+      f.name = "window_ok"
+      || List.exists (fun c -> c.cfn.name = f.name) (checks m outs sc)
+    then [ proof "CheckProof" ]
     else []
   in
   let round_trips =
@@ -1868,7 +1702,18 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
     then [ proof "RoundTrip" ]
     else []
   in
-  fold @ frame @ writes @ checks @ round_trips
+  let exits =
+    if
+      Option.is_some (exit_text ~kind ~outs sc m)
+      && (Hashtbl.mem sc.sexits f.name
+         || List.mem f.name (Exit.members ~ox:(kind = Ox) sc.sfns))
+    then [ exit_name kind ]
+    else []
+  in
+  Narrow.names ~wide:m.wide (fold @ frame)
+  @ writes @ checks @ round_trips
+  @ late_theorems ~kind ~wide:m.wide sc f
+  @ exits
 
 let coverage (s : Wire.Private.Types.struct_) modules =
   (* The outputs [files] states its theorems of: where the struct has no
@@ -1881,7 +1726,7 @@ let coverage (s : Wire.Private.Types.struct_) modules =
       | kind ->
           let listed = m in
           let m = Submodules.flatten m in
-          let sc, _, refused = step_items ~ox:(kind = Ox) m in
+          let sc, _, refused, _ = step_items ~ox:(kind = Ox) m in
           let outs =
             match fold_of m with
             | Some (_, w) -> ( try fold_outputs ~wide w with Refused _ -> [])
@@ -1896,6 +1741,10 @@ let coverage (s : Wire.Private.Types.struct_) modules =
                       ( f.name,
                         match List.assoc_opt f.name refused with
                         | Some why -> Refused why
+                        | None
+                          when Hashtbl.mem sc.sexits f.name
+                               && exit_text ~kind ~outs sc m = None ->
+                            Refused (Refusal.message Lambda)
                         | None -> Proved (theorems f) )
                 | Rec fs ->
                     Some

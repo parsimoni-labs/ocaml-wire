@@ -71,6 +71,8 @@
    ../fstar/Plan.Values.fst
    lib/WireGen.Lib.fst
    lib/WireGen.OCaml.fst
+   lib/WireGen.Width.fsti
+   lib/WireGen.Narrow.fst
    lib/WireGen.Defs.fst
    lib/WireGen.Tables.fst
    lib/WireGen.Tac.fst
@@ -80,6 +82,7 @@
    lib/WireGen.Ints.fsti
    lib/WireGen.Ints.fst
    lib/WireGen.Runtime.fst
+   lib/WireGen.NarrowRuntime.fst
    lib/WireGen.Pack.fst
    WireGen.Vectors.fst
    WireGen.VectorsOx.fst)))
@@ -374,6 +377,28 @@
   (run sh prove.sh refused gen TinyOxMutant)))
 
 (rule
+ (targets used.TinyNarrowMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh refused gen TinyNarrowMutant)))
+
+(rule
  (targets used.RegionFramesMutant)
  (enabled_if
   (= %{env:BUILD_EVERPARSE=} "1"))
@@ -417,6 +442,72 @@
  (action
   (run sh prove.sh refused gen RegionSwapMutant)))
 
+(rule
+ (targets used.TinyIndexMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh refused gen TinyIndexMutant)))
+
+(rule
+ (targets used.TinyBackMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh refused gen TinyBackMutant)))
+
+(rule
+ (targets used.TinyRecordMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh refused gen TinyRecordMutant)))
+
 ;; Once every run has listed the cache entries it used, the rest of
 ;; WIRE_FSTAR_CACHE goes: other F* versions, the 3d.exe output of a .3d that
 ;; changed, modules no codec has any more.
@@ -450,8 +541,12 @@
    %{dep:used.IPv4Mutant}
    %{dep:used.ClcwStepMutant}
    %{dep:used.TinyOxMutant}
+   %{dep:used.TinyNarrowMutant}
    %{dep:used.RegionFramesMutant}
-   %{dep:used.RegionSwapMutant})))
+   %{dep:used.RegionSwapMutant}
+   %{dep:used.TinyIndexMutant}
+   %{dep:used.TinyBackMutant}
+   %{dep:used.TinyRecordMutant})))
 
 ;; The F* form of fuzz/diff/fstar: the modules test/diff/gen_fstar.exe writes
 ;; for every codec the differential machine drives, each checked on its own,

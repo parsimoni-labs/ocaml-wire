@@ -34,6 +34,11 @@ type sint8 = x:P.int{-128 <= x /\ x <= 127}
 type sint16 = x:P.int{-32768 <= x /\ x <= 32767}
 type sint32 = x:P.int{-2147483648 <= x /\ x <= 2147483647}
 
+(* [UInt63.check_encode] of a field of fewer than 8 bytes raises unless its
+   carrier's value is not negative and below [n], 2 to the bits of the
+   field: a test of the carrier, which holds 63 bits on every host. *)
+let below (x:uint63) (n:Prims.int) : bool = 0 <= x && x < n
+
 (* A branch no input reaches: the type of the function it is in requires
    what makes it unreachable, as the Invalid_argument it stands for guards. *)
 let unreachable (#a:Type) (_:unit) : Pure a (requires False) (ensures fun _ -> False) =
@@ -84,6 +89,14 @@ let sub (a b:P.int) : r:P.int{P.fits (a - b) ==> r == a - b} =
   M.pow2_double_sum 62;
   let r = P.of_pattern ((a - b) % pow2 63) in
   if P.fits (a - b) then wrap_exact (a - b);
+  r
+
+(* [+] wraps, its value exact where it fits. *)
+[@@"opaque_to_smt"]
+let add (a b:P.int) : r:P.int{P.fits (a + b) ==> r == a + b} =
+  M.pow2_double_sum 62;
+  let r = P.of_pattern ((a + b) % pow2 63) in
+  if P.fits (a + b) then wrap_exact (a + b);
   r
 
 [@@"opaque_to_smt"]
@@ -752,6 +765,22 @@ let ok_value (#a #b:Type) (r:result a b) : option a =
 let is_eof (e:error) : bool = Unexpected_eof? e.kind
 
 let within (name:string) (e:error) : error = { e with field = name :: e.field }
+
+(* [Errors.window], on the bytes of [buf] from its start: the end of input
+   at [off] for a window [buf] does not hold; otherwise the error [validate]
+   answers on the bytes of the window alone, at its offset in [buf], and the
+   bytes from [off] as trailing where [validate] accepts. *)
+let window (validate:(b:P.buf -> o:P.int{o == 0} -> result unit error))
+    (min_size:P.int) (buf:P.buf) (off len:P.int) : error =
+  let length = P.length buf in
+  if off < 0 || off > length then
+    { at = off; field = []; kind = Unexpected_eof min_size 0 }
+  else if len < 0 || len > length - off then
+    { at = off; field = []; kind = Unexpected_eof min_size (length - off) }
+  else
+    match validate (Seq.slice buf off (off + len)) 0 with
+    | Error e -> { e with at = add e.at off }
+    | Ok _ -> { at = off; field = []; kind = Trailing_bytes (length - off) }
 
 let framed (at expected got:P.int) (r:result P.int error) : result P.int error =
   match r with

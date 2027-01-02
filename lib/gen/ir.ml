@@ -133,6 +133,7 @@ and error =
   | Enum of t * int list
   | Tag of t
   | Range of t
+  | Trailing of t
   | Constraint of Wire.Error.predicate * t option
   | Static of Wire.Error.kind
 
@@ -153,6 +154,8 @@ type req =
   | Is of var * t
   | Bounded of var * int * int
   | Decreases of var * t
+  | Nat of t
+  | Under of var * t list
   | Ensures of t * t
 
 type fn = {
@@ -312,6 +315,7 @@ let map f (e : t) : t =
         | Enum (v, vs) -> Enum (f v, vs)
         | Tag v -> Tag (f v)
         | Range v -> Range (f v)
+        | Trailing v -> Trailing (f v)
         | Constraint (p, v) -> Constraint (p, Option.map f v)
         | Static _ -> error
       in
@@ -428,11 +432,7 @@ let rec pp ppf e =
   | Set_field (e, f, v) -> form ppf "set_field" [ t e; sexp_str f; t v ]
   | Err { at; field; error } ->
       form ppf "err"
-        [
-          t at;
-          sexp_str (String.concat "." field);
-          (fun ppf -> pp_error ppf error);
-        ]
+        [ t at; sexp_str (String.concat "." field); Fun.flip pp_error error ]
   | Fail e -> form ppf "fail" [ t e ]
   | Catch { body; err; eof; handler } ->
       form ppf
@@ -453,6 +453,7 @@ and pp_error ppf e =
       form ppf "enum" [ t e; cases ]
   | Tag e -> form ppf "tag" [ t e ]
   | Range e -> form ppf "range" [ t e ]
+  | Trailing e -> form ppf "trailing" [ t e ]
   | Constraint (p, e) ->
       form ppf "constraint"
         (sexp_str (predicate p)
@@ -768,6 +769,10 @@ type cx = {
       (** The windows whose extent nothing states. *)
   args : (int, t list) Hashtbl.t;
       (** The arguments the jumps to a join pass each of its parameters. *)
+  joins : (string, var list) Hashtbl.t;  (** The parameters of each join. *)
+  jump_sums : (int, (t * t list) list) Hashtbl.t;
+      (** For each parameter of a join, the argument each jump checked so far
+          passes it, with the {!field-sums} known at that jump. *)
   values : (int, t list) Hashtbl.t;
       (** The values a mutable variable takes: its first and each one a [Set] of
           it assigns. *)
@@ -972,8 +977,27 @@ let ensured env (f : fn) args =
           match (range env (subst arg lo), range env (subst arg hi)) with
           | Some (l, _), Some (_, h) -> meet r (Some (l, h))
           | _ -> r)
-      | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ -> r)
+      | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
+      | Under _ ->
+          r)
     None f.requires
+
+(* What the {!constructor-Ensures} of [f] make not negative of [q], the
+   integer of the [Ok] a call of [f] with [args] answers: [q] less each lower
+   term and each upper term less [q]. *)
+let ensured_sums (f : fn) args (q : var) =
+  let arg = arg_of f args in
+  List.concat_map
+    (function
+      | Ensures (lo, hi) ->
+          [
+            Op (Int, Sub, Var q, subst arg lo);
+            Op (Int, Sub, subst arg hi, Var q);
+          ]
+      | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
+      | Under _ ->
+          [])
+    f.requires
 
 let hull a b =
   match (a, b) with
@@ -1103,6 +1127,8 @@ let rec linear cx (e : t) =
           (( Op ((Int | I64 | U64), (Add | Sub), _, _)
            | Int ((Int | I64 | U64), _) ) as a) ->
           linear cx a
+      | Some (Var y as a) when y.id <> x.id && y.ty = x.ty -> linear cx a
+      | Some (Length _ as a) -> ([ (true, a) ], 0)
       | _ -> ([ (true, e) ], 0))
   | e -> ([ (true, e) ], 0)
 
@@ -1122,42 +1148,85 @@ let rec cancel = function
       | Some rest -> cancel rest
       | None -> (s, t) :: cancel rest)
 
-(* Whether the sum [e] is not negative: once the terms added and taken
-   away cancel, none is taken away and each added is not negative; a
-   variable a join binds is so where each value its jumps pass is; or so
-   once a sum known not to be negative is taken away. *)
-let natural cx e =
+(* Whether the sum of [terms] and [c] is not negative: once the terms added
+   and taken away cancel, none is taken away and each added is not negative;
+   or a variable a join binds is so where each value its jumps pass is. *)
+let rec settled cx depth (terms, c) =
   let nonneg t =
     match range (bound cx) t with Some (lo, _) -> lo >= 0 | None -> false
   in
-  let rec go depth (terms, c) =
-    let terms = cancel terms in
-    match List.filter (fun (s, t) -> not (s && nonneg t)) terms with
-    | [] -> c >= 0
-    | (s, (Var v as t)) :: _ when depth > 0 -> (
-        match Hashtbl.find_opt cx.args v.id with
-        | Some (_ :: _ as values) ->
-            let rest =
-              let rec drop = function
-                | [] -> []
-                | (s', t') :: r when s' = s && same_term t t' -> r
-                | x :: r -> x :: drop r
-              in
-              drop terms
+  let terms = cancel terms in
+  match List.filter (fun (s, t) -> not (s && nonneg t)) terms with
+  | [] -> c >= 0
+  | (s, (Var v as t)) :: _ when depth > 0 -> (
+      match Hashtbl.find_opt cx.args v.id with
+      | Some (_ :: _ as values) ->
+          let rest =
+            let rec drop = function
+              | [] -> []
+              | (s', t') :: r when s' = s && same_term t t' -> r
+              | x :: r -> x :: drop r
             in
-            List.for_all
-              (fun a ->
-                let ta, ca = linear cx a in
-                let ta =
-                  if s then ta else List.map (fun (s, t) -> (not s, t)) ta
-                in
-                go (depth - 1) (rest @ ta, if s then c + ca else c - ca))
-              values
-        | _ -> false)
-    | _ -> false
+            drop terms
+          in
+          List.for_all
+            (fun a ->
+              let ta, ca = linear cx a in
+              let ta =
+                if s then ta else List.map (fun (s, t) -> (not s, t)) ta
+              in
+              settled cx (depth - 1) (rest @ ta, if s then c + ca else c - ca))
+            values
+      | _ -> false)
+  | _ -> false
+
+let negated = List.map (fun (s, t) -> (not s, t))
+
+(* Whether the sum of [terms] and [c], the parameter [v] of a join taken out
+   with the sign [s], is not negative with [v] as each value a jump passes
+   it, less a sum that jump knows not to be negative. *)
+let settled_at_jumps cx (terms, c) s (v : var) =
+  match (Hashtbl.find_opt cx.args v.id, Hashtbl.find_opt cx.jump_sums v.id) with
+  | Some (_ :: _ as values), Some (_ :: _ as seen) ->
+      let assigned = Hashtbl.fold (fun x _ acc -> x :: acc) cx.assigned [] in
+      let less (terms, c) r =
+        (not (mentions assigned r))
+        &&
+        let tr, cr = linear cx r in
+        settled cx 4 (terms @ negated tr, c - cr)
+      in
+      List.for_all
+        (fun a ->
+          let ta, ca = linear cx a in
+          let sum =
+            if s then (terms @ ta, c + ca) else (terms @ negated ta, c - ca)
+          in
+          match List.filter (fun (a', _) -> a' = a) seen with
+          | [] -> false
+          | at -> List.for_all (fun (_, sums) -> List.exists (less sum) sums) at)
+        values
+  | _ -> false
+
+(* Whether the sum [e] is not negative: as {!settled} says; or so once a sum
+   known not to be negative, or two, is taken away; or so at each jump to a
+   join one of whose parameters it reads. *)
+let natural cx e =
+  let at_jumps () =
+    let terms, c = linear cx e in
+    let rec pick before = function
+      | [] -> false
+      | (s, Var v) :: after
+        when settled_at_jumps cx (List.rev_append before after, c) s v ->
+          true
+      | x :: after -> pick (x :: before) after
+    in
+    pick [] (cancel terms)
   in
-  go 4 (linear cx e)
-  || List.exists (fun r -> go 4 (linear cx (Op (Int, Sub, e, r)))) cx.sums
+  let less e r = Op (Int, Sub, e, r) in
+  let known e = List.exists (fun r -> settled cx 4 (linear cx (less e r))) in
+  settled cx 4 (linear cx e)
+  || known e cx.sums || at_jumps ()
+  || List.exists (fun r -> known (less e r) cx.sums) cx.sums
 
 (* Whether the sums [a] and [b] are equal once their terms cancel. *)
 let same cx a b =
@@ -1240,6 +1309,25 @@ let meets_spans cx known name callee arg p q =
       fail_wf cx "the call of %s passes %a no window of %a bytes" name pp_var p
         pp_var q
 
+(* Whether [e] reads parameters of [f] alone. *)
+let over_params (f : fn) (e : t) =
+  let ok = ref true in
+  let rec go (e : t) =
+    (match e with
+    | Var x | Length x ->
+        if not (List.exists (fun (_, (p : var)) -> p.id = x.id) f.params) then
+          ok := false
+    | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  !ok
+
 (* The variable that counts the bytes of the window [w] [f] requires an
    extent of. *)
 let extent_of (f : fn) (w : var) =
@@ -1290,6 +1378,11 @@ let meets cx known name args =
               | _ -> bad ())
           | Spans (p, q) -> meets_spans cx known name callee arg p q
           | Reaches (p, xs, k) -> meets_reaches cx name callee arg p xs k
+          | Nat e when over_params callee e ->
+              if not (natural cx (subst arg e)) then
+                fail_wf cx "the call of %s may make %a negative" name pp e
+          | Nat _ | Under _ -> ()
+          | Bounded (p, _, _) when not (over_params callee (Var p)) -> ()
           | Is (p, e) -> (
               let e = subst arg e in
               match arg p with
@@ -1412,6 +1505,79 @@ let rec sums_of ~holds (c : t) =
       | Eq, false | Ne, true -> [])
   | _ -> []
 
+(* The sums not negative of [x], bound to [a]: where [a] rounds a term that
+   is not negative down to a multiple of a constant, [x] and what it leaves
+   of the term. *)
+let rounded cx (x : var) (a : t) =
+  match a with
+  | Op (Int, Mul, Op (Int, Div, e, Int (_, n)), Int (_, m))
+    when n = m && n > 0L && natural cx e ->
+      [ Var x; Op (Int, Sub, e, Var x) ]
+  | _ -> []
+
+(* Whether the sum [e] reads no variable but [x]. *)
+let rec only (x : var) (e : t) =
+  match e with
+  | Var y -> y.id = x.id
+  | Int _ -> true
+  | Op (_, (Add | Sub), a, b) -> only x a && only x b
+  | _ -> false
+
+(* The sums not negative past the statement [e]: what the test of a raise
+   of Invalid_argument compares, where it did not raise. An arm of a match
+   that tests what it binds states it of that variable alone, which a later
+   match on the same option binds again. *)
+let rec passed (e : t) =
+  match e with
+  | If (c, Invalid_arg _, _) -> sums_of ~holds:false c
+  | If (c, _, Invalid_arg _) -> sums_of ~holds:true c
+  | Match (Var _, arms) ->
+      List.concat_map
+        (function _, [ x ], b -> List.filter (only x) (passed b) | _ -> [])
+        arms
+  | _ -> []
+
+(* The call whose [Ok] the arm [c] of a match on [a] binds [xs] to. *)
+let answered cx (a : t) c (xs : var list) =
+  match (a, c, xs) with
+  | Call (name, args), "Ok", [ q ] ->
+      Option.map (fun f -> (q, f, args)) (callee cx.fns ~in_:cx.path name)
+  | _ -> None
+
+(* The arm of a match that binds [xs], its body [b] checked by [go]: where
+   it binds the [Ok] of a call, under what the callee ensures of it. *)
+let arm cx answer xs go b =
+  List.iter (bind cx) xs;
+  match answer with
+  | Some ((q : var), f, args) ->
+      Hashtbl.replace cx.answers q.id (f, args);
+      under ~sums:(ensured_sums f args q) cx [] (fun () -> go b)
+  | None -> go b
+
+(* The variable [x] an arm of a match on the variable [a] binds is the one an
+   earlier match on [a] bound. *)
+let again cx (a : t) (xs : var list) =
+  match (a, xs) with
+  | Var o, [ x ] -> (
+      match Hashtbl.find_opt cx.is o.id with
+      | Some (Var y) when y.id <> x.id -> Hashtbl.replace cx.is x.id (Var y)
+      | Some _ -> ()
+      | None -> Hashtbl.replace cx.is o.id (Var x))
+  | _ -> ()
+
+(* The jump to [name] with [es], recorded with the sums known at it. *)
+let jumps_with_sums cx name es =
+  match Hashtbl.find_opt cx.joins name with
+  | Some params when List.length params = List.length es ->
+      List.iter2
+        (fun (x : var) a ->
+          let seen =
+            Option.value ~default:[] (Hashtbl.find_opt cx.jump_sums x.id)
+          in
+          Hashtbl.replace cx.jump_sums x.id ((a, cx.sums) :: seen))
+        params es
+  | _ -> ()
+
 let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
@@ -1459,7 +1625,7 @@ let rec check cx known e =
       (match a with
       | Var w when Hashtbl.mem cx.open_ w.id -> Hashtbl.replace cx.open_ x.id ()
       | _ -> ());
-      go b
+      under ~sums:(rounded cx x a) cx [] (fun () -> go b)
   | Mut (x, a, b) ->
       go a;
       bind cx x;
@@ -1476,30 +1642,23 @@ let rec check cx known e =
             let facts =
               List.map (fun ((x : var), r) -> (x.id, r)) (checked e)
             in
-            under cx facts (fun () -> seq rest)
+            under ~sums:(passed e) cx facts (fun () -> seq rest)
       in
       seq es
-  | Jump (_, es) | Make (_, es) | Tuple es | Lane (_, es) -> List.iter go es
+  | Jump (name, es) ->
+      jumps_with_sums cx name es;
+      List.iter go es
+  | Make (_, es) | Tuple es | Lane (_, es) -> List.iter go es
   | Switch (a, cases, d) ->
       go a;
       List.iter (fun (_, b) -> go b) cases;
       go d
   | Match (a, arms) ->
       go a;
-      let call =
-        match a with
-        | Call (name, xs) ->
-            Option.map (fun f -> (f, xs)) (callee cx.fns ~in_:cx.path name)
-        | _ -> None
-      in
       List.iter
         (fun (c, xs, b) ->
-          List.iter (bind cx) xs;
-          (match (c, xs, call) with
-          | "Ok", [ (q : var) ], Some call ->
-              Hashtbl.replace cx.answers q.id call
-          | _ -> ());
-          go b)
+          again cx a xs;
+          arm cx (answered cx a c xs) xs go b)
         arms
   | Each { vars; over; body; _ } ->
       forget cx (assigned body);
@@ -1509,6 +1668,7 @@ let rec check cx known e =
   | Join { name; params; body; in_ } ->
       forget cx (assigned e);
       List.iter (bind cx) params;
+      Hashtbl.replace cx.joins name params;
       List.iter
         (fun ((x : var), args) -> Hashtbl.replace cx.args x.id args)
         (jumped name params ~body ~in_);
@@ -1533,7 +1693,7 @@ let rec check cx known e =
       | Eof { expected; got } ->
           go expected;
           go got
-      | Enum (a, _) | Tag a | Range a -> go a
+      | Enum (a, _) | Tag a | Range a | Trailing a -> go a
       | Constraint (_, a) -> Option.iter go a
       | Static _ -> ())
   | Catch { body; err; handler; _ } ->
@@ -1661,11 +1821,19 @@ let bounded_params cx (f : fn) =
         match x.ty with Rep (Int | I32 | I64 | U64) -> Some x | _ -> None)
       f.params
   in
+  let rec read (e : t) =
+    match e with
+    | Var x -> [ x.id ]
+    | Op (_, _, a, b) -> read a @ read b
+    | _ -> []
+  in
   let stated =
-    List.filter_map
+    List.concat_map
       (function
-        | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> Some x.id
-        | Holds _ | Reaches _ | Decreases _ | Ensures _ -> None)
+        | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> [ x.id ]
+        | Nat e -> read e
+        | Under _ -> []
+        | Holds _ | Reaches _ | Decreases _ | Ensures _ -> [])
       f.requires
   in
   let tested, summed = uses cx f ints in
@@ -1688,13 +1856,16 @@ let required_facts cx (f : fn) =
     (function
       | Bounded (x, lo, hi) ->
           if lo > hi then fail_wf cx "%a bounded by an empty range" pp_var x;
-          [ (x.id, (lo, hi)) ]
+          if Hashtbl.mem cx.params x.id then [ (x.id, (lo, hi)) ] else []
       | Spans (_, n) -> [ (n.id, (0, max_length)) ]
-      | Holds _ | Reaches _ | Is _ | Decreases _ | Ensures _ -> [])
+      | Holds _ | Reaches _ | Is _ | Decreases _ | Ensures _ | Nat _ | Under _
+        ->
+          [])
     f.requires
 
 (* The sums [f] knows are not negative: the extent of a window less each
-   position it requires the window to hold. *)
+   position it requires the window to hold, and each sum over its parameters
+   it requires not to be negative. *)
 let required_sums (f : fn) =
   List.filter_map
     (function
@@ -1706,6 +1877,7 @@ let required_sums (f : fn) =
                 (Op (Int, Sub, Var n, Int (Int, Int64.of_int k)))
                 xs)
             (extent_of f w)
+      | Nat e when over_params f e -> Some e
       | _ -> None)
     f.requires
 
@@ -1713,8 +1885,8 @@ let required_sums (f : fn) =
    [Ok] it answers, over its parameters alone. *)
 let ensures cx (f : fn) lo hi =
   (match f.ret with
-  | Result (Rep _, _) -> ()
-  | _ -> fail_wf cx "ensures the range of an answer that is no Ok of an integer");
+  | Rep _ | Result (Rep _, _) -> ()
+  | _ -> fail_wf cx "ensures the range of an answer that is no integer");
   let rec go (e : t) =
     match e with
     | Var x | Length x ->
@@ -1736,15 +1908,17 @@ let ensures cx (f : fn) lo hi =
 let stated cx (f : fn) = function
   | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
       fail_wf cx "decreases %a, which it does not bind" pp_var x
-  | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
-      fail_wf cx "bounds %a, which is not a parameter" pp_var x
+  | Bounded (x, _, _) when not (Hashtbl.mem cx.bound x.id) ->
+      fail_wf cx "bounds %a, which it does not bind" pp_var x
   | Ensures (lo, hi) -> ensures cx f lo hi
   | Reaches (w, _, _) when Option.is_none (extent_of f w) ->
       fail_wf cx "requires %a holds a position, but no extent of it" pp_var w
   | Reaches (_, xs, _)
     when not (List.for_all (fun (x : var) -> Hashtbl.mem cx.params x.id) xs) ->
       fail_wf cx "requires a window holds a position of no parameter"
-  | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ -> ()
+  | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ | Nat _
+  | Under _ ->
+      ()
 
 let check_fn cx (path, (f : fn)) =
   cx.fn <- path ^ f.name;
@@ -1781,7 +1955,7 @@ let check_fn cx (path, (f : fn)) =
         | Is (x, e) ->
             Hashtbl.replace cx.is x.id e;
             k
-        | Reaches _ | Bounded _ | Decreases _ | Ensures _ -> k)
+        | Reaches _ | Bounded _ | Decreases _ | Ensures _ | Nat _ | Under _ -> k)
       Imap.empty f.requires
   in
   Hashtbl.reset cx.assigned;
@@ -1809,6 +1983,8 @@ let wf (m : modl) =
       spanned = [];
       open_ = Hashtbl.create 16;
       args = Hashtbl.create 16;
+      joins = Hashtbl.create 16;
+      jump_sums = Hashtbl.create 16;
       values = Hashtbl.create 16;
       parts = Hashtbl.create 16;
       visiting = Hashtbl.create 16;

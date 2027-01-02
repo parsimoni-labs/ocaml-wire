@@ -166,13 +166,13 @@ let eof ~at ~expected ~got =
 (* The error the walk of the record at [off] answers at a failure: where
    [frame] is given, it at every end of input, the record's own. *)
 let error ~off ?frame (w : W.w) (f : W.failure) =
-  let at k = Ir.Op (Int, Add, Var off, W.field_at w k) in
+  let at k = W.in_buffer w ~off:(Var off) (W.field_at w k) in
   let value (fd : field) = W.value w fd.id in
   match (f, frame) with
   | (Bounds | Error { error = Eof _; _ }), Some frame -> frame
   | Bounds, None -> W.unsupported "an end of input the walk does not name"
   | Error { at; field; error }, _ ->
-      Ir.Err { at = Ir.Op (Int, Add, Var off, at); field; error }
+      Ir.Err { at = W.in_buffer w ~off:(Var off) at; field; error }
   | Check (fd, c), _ -> (
       let err error =
         Ir.Err
@@ -209,14 +209,16 @@ let error ~off ?frame (w : W.w) (f : W.failure) =
    [win] the buffer holds it in: of [size] bytes, or the [rest] of the
    buffer where [size] is [None], naming each end of input as the codec
    does. *)
-let whole t ~ins ~subs ?refuse plan ~off ~frame ~none ~win ~rest = function
+let whole t ~ins ~subs ?refuse plan ~buf ~off ~frame ~none ~win ~rest =
+  let origin = (buf, Ir.Var off) in
+  function
   | Some size ->
-      W.run ~subs ?refuse ~inputs:(terms ins) t plan Refused ~win
+      W.run ~subs ?refuse ~origin ~inputs:(terms ins) t plan Refused ~win
         ~limit:(int t.pos size) ~known:size ~fail:(error ~off ~frame)
         ~accept:(fun _ _ -> none)
   | None ->
-      W.run ~eofs:true ~subs ?refuse ~inputs:(terms ins) t plan Refused ~win
-        ~limit:rest ~known:0 ~fail:(error ~off) ~accept:(fun _ _ -> none)
+      W.run ~eofs:true ~subs ?refuse ~origin ~inputs:(terms ins) t plan Refused
+        ~win ~limit:rest ~known:0 ~fail:(error ~off) ~accept:(fun _ _ -> none)
 
 (* The body of [refused]: [checked] with [length] the end of the record's
    bytes, the end of input where [off] lies outside [buf]. Where [window],
@@ -251,11 +253,12 @@ let refused_body ~buf ~off ~len ~length ~min_size ~window checked =
    [within] opens: a walk whose every exit is the frame's end of input
    [frame] is that end of input. The walk's sink rebuilds the terms it
    leaves, so its exits are compared with [frame] by structure. *)
-let short t ~subs ?refuse ~ins plan ~off ~frame ~win ~rest ~min_size ~within =
+let short t ~subs ?refuse ~ins plan ~buf ~off ~frame ~win ~rest ~min_size
+    ~within =
   let walk =
-    W.run ~short:true ~subs ?refuse ~inputs:(terms ins) ~below:min_size t plan
-      Refused ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame)
-      ~accept:(fun _ _ -> frame)
+    W.run ~short:true ~subs ?refuse ~origin:(buf, Ir.Var off)
+      ~inputs:(terms ins) ~below:min_size t plan Refused ~win ~limit:rest
+      ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ -> frame)
   in
   let is_frame e = try e = frame with Invalid_argument _ -> false in
   match W.answer walk with
@@ -304,11 +307,11 @@ let refused_of (t : Target.t) ~codec ~subs ?held (plan : Plan.t) ~size ~min_size
   let spanned = room_window ~buf ~off ~room ~frame in
   let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
   let whole =
-    whole t ~ins ~subs ?refuse plan ~off ~frame ~none ~win:r ~rest size
+    whole t ~ins ~subs ?refuse plan ~buf ~off ~frame ~none ~win:r ~rest size
   in
   (* A record that starts past the end of the buffer holds no field. *)
   let short =
-    short t ~subs ?refuse ~ins plan ~off ~frame ~win:s ~rest ~min_size
+    short t ~subs ?refuse ~ins plan ~buf ~off ~frame ~win:s ~rest ~min_size
       ~within:(spanned s ~fails:(cmp Int Gt (Var off) (Var length)))
   in
   let checked =
@@ -424,7 +427,8 @@ let record_window (t : Target.t) ~buf ~off ~room ~min_size w walk =
    [off] in [buf] ends in the [room] bytes after it, or the codec's first
    error in it, an end of input the record's own where it does not fit. It
    requires the window of those bytes, which its caller's own holds, and
-   ensures that the end lies in [buf], so that its caller may add to it. *)
+   ensures that the end lies in [buf] and in those bytes, so that its caller
+   may add to it and count the bytes past it. *)
 let held (t : Target.t) views (r : Records.record) =
   if r.plan.inputs <> [] then
     W.unsupported "the error of %s, a record with parameters" r.codec_name;
@@ -435,7 +439,7 @@ let held (t : Target.t) views (r : Records.record) =
   let walk =
     W.run ~eofs:true ~subs:r.subs
       ~refuse:(call_held t views ~buf ~off)
-      t r.plan Refused ~win:w
+      ~origin:(buf, Ir.Var off) t r.plan Refused ~win:w
       ~limit:(W.conv ~from:Int ~into:t.pos (Var room))
       ~known:0
       ~fail:(fun wk f -> fail (error ~off wk f))
@@ -445,7 +449,12 @@ let held (t : Target.t) views (r : Records.record) =
   in
   fn "refused"
     ~attrs:[ Inline_never; Local buf ]
-    ~requires:[ Spans (w, room); Ensures (int Int 0, Length buf) ]
+    ~requires:
+      [
+        Spans (w, room);
+        Ensures (int Int 0, Length buf);
+        Ensures (Var off, Op (Int, Add, Var off, Var room));
+      ]
     [ (Pos, buf); (Pos, off); (Pos, room) ]
     (Result (Rep Int, Err))
     (record_window t ~buf ~off ~room ~min_size w walk)

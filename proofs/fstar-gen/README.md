@@ -75,6 +75,40 @@ parser's, which the proof excludes. The sign of one `logor` that tests
 `off` and `len` in its `fold_step_within` rejects exactly the windows that
 leave the buffer.
 
+### Every width of `int`
+
+A generated module that holds no integer of more than 31 bits loads where
+an `int` has 63 bits, on a 64-bit host, 32, under js_of_ocaml, and 31,
+under wasm_of_ocaml and on a 32-bit host; any other refuses to load where
+`Sys.int_size <= 32`, so its `int` is the one of a 64-bit host, which
+`WireGen.OCaml` states. `WireGen.Width.int_size` is that width, declared
+as 31, 32 or 63 and never defined, and `WireGen.Narrow` is OCaml's `int`
+at it: its range, `Sys.max_string_length` of that host (2^57 - 9 at 63
+bits, `max_int - 4` at 31 and 32, which also bounds the buffers of a 32-bit
+native host), `+`, `-`, `*` and `lsl` that require their exact result to
+fit, and `land`, `lsr` and `Int64.to_int` on patterns of that many bits.
+`WireGen.NarrowRuntime` states the same of the operators of
+`WireGen.Runtime` that answer an `int`.
+
+For a module that loads on every width, `M.NarrowStep` is `M.Step` again,
+each `int`, buffer and operation the width decides taken from
+`WireGen.Narrow`, and each bound on a position stated from its
+`max_string_length`. That it is typable is the proof, at 31, 32 and 63
+bits at once, that no `+`, `-`, `*` or `lsl` of the module wraps, that no
+load leaves a buffer of that host, and that each function ends.
+
+That typing states no equation: `Int64.to_int` keeps the low bits of its
+width, so a walk that hands out a value of more than 31 bits types at each
+width and answers another value at 31 and 32. `M.NarrowStepProof` is
+`M.StepProof` again of `M.NarrowStep`: `fold_step_within_is_3d` and
+`fold_step_is_3d`, word for word, of the walks with the `int` of the width,
+so at 31, 32 and 63 bits the fold accepts what 3d.exe's parser accepts and
+hands out its values, none truncated. `M.NarrowFramesProof` is
+`M.FramesProof` again, `frame_is_within` of the narrow walk of a frame, and
+`M.NarrowFold` the theorems of the loops (below) of the narrow loops. The
+reading `M.Flat`, its `answer` and the visitor are the same at every width:
+their `int` is the one of `WireGen.OCaml`, which an `int` of any width is.
+
 ### The walk of a frame of the frame loops
 
 The loops of `fold_step_frames` (over slots) and `fold_step_index` (over
@@ -100,20 +134,115 @@ answers what 3d.exe's parser answers on the frame's bytes, and reads no
 byte outside the buffer. Its proof unfolds the walk of the known frame
 against `Flat.flat` of the frame's bytes, as `fold_step_within`'s does.
 
-The loops themselves (the cursor, `last`, four frames an iteration, the
-batch too short for the loop, the index's offsets and lengths, the test
-`known` and the loads ahead they guard) are not rendered: F* has no
-`while` or `ref` that the OCaml's tree maps to. `Plan.Frames` and
+`M.Step` holds the loops over frames as they are written:
+`fold_step_frames` and its `fold_step_frames_short` (over slots),
+`fold_step_back` (records of a constant size back to back) and
+`fold_step_index` (over an index, `offs` and `lens`). Each `while` is a
+recursive function of the variables its body assigns, and F* proves of it,
+at each width of `int` the module loads on:
+
+- it ends: the bytes left before the end of the region, or the frames
+  left in the index, which the generator states as the loop's measure, are
+  fewer each iteration;
+- the cursor stays between the start of the region and its end, and the
+  index between the first frame and one past the last, the invariant the
+  generator states with the measure, so no sum of a cursor, a stride or an
+  index wraps;
+- each `Array.unsafe_get` of `fold_step_index` reads an index both arrays
+  hold;
+- each frame it hands `fold_step_index_frame` as known lies in the buffer
+  and holds the bytes the walk reads with no test, and each field it read
+  ahead lies in the range of its load, which that function's type
+  requires: the loop over an index keeps both of the frame it carries from
+  one iteration to the next;
+- `fold_step_frames` raises `Invalid_argument` only where its test of the
+  bounds and the stride fails, and `fold_step_index` only where `offs` and
+  `lens` differ in length: their preconditions `fold_step_frames_pre` and
+  `fold_step_index_pre`.
+
+`Wire_gen.Ir.wf` checks at each call, when the module is lowered, that a
+caller of `fold_step_back` or of `fold_step_frames_short` passes a region
+that lies in the buffer.
+
+The loop over slots answers the walk of each slot, folded in order
+(`fold_step_frames_is_3d` in `M.Fold`, for the OCaml module on an `int`
+of 63 bits, and in `M.NarrowFold` on an `int` of each width): `slots buf stride (off + len) off init`, the walk
+`fold_step_within` of the `stride` bytes at `off`, at `off + stride` and
+so on while a whole slot ends by `off + len`. That walk is what 3d.exe's
+parser answers on the slot's bytes, handed to the visitor
+(`fold_step_within_is_3d` in `M.StepProof`): its fields to `valid` where
+the parser accepts them, the accumulator to `invalid` where it does not.
+The two theorems are not yet written as one term over `Flat.spec`.
+`M.Step` states the fold beside each loop, `fold_step_slots` of the walk
+the frame loops call and `fold_step_slots_short` of the one the loop over
+short frames calls, and types the loop against it: each iteration keeps
+the fold of the slots left equal to the fold of all of them, and the loop
+ends with none left. `M.NarrowStep` types the same loops against the same
+folds on an `int` of 31 and 32 bits, and `M.NarrowFold` states the theorem
+of them, the walk of a slot `M.NarrowStep`'s, which `M.NarrowStepProof`
+proves is 3d.exe's parser on the slot's bytes. The queries of the frame loops leave out the body of
+`fold_step_index_frame` (`--using_facts_from`), which they do not read.
+The OxCaml loop over slots is one function, the loop over short frames
+inside it: `M.OxStep` types it against the same two folds, the stride the
+`int64_u` of its `int` where the walk of a frame takes it, and `M.OxFold`
+states `fold_step_frames_is_3d` of it, as `M.OxNarrowFold` does at each
+width.
+
+The loop over an index answers the walk of each of its frames, folded in
+order (`fold_step_index_is_3d` in `M.Fold`, for the OCaml module on an
+`int` of 63 bits): `frames buf offs lens 0 init`, the walk
+`fold_step_within` of the `lens.(i)` bytes at `offs.(i)` for each `i` from
+the first frame to the last. `M.Step` states the fold beside the loop,
+`fold_step_indexed`, of the walk the loop calls: `fold_step_within`, or
+`fold_step_index_frame` of the frame, of whether `fold_step_index_known`
+knows it and of the fields `fold_step_index_ahead` reads ahead for it. The
+loop keeps the fold of the frames left equal to the fold of all of them;
+where it carries a frame from one iteration to the next, it keeps that
+the frame it carries is the one before its index, as its offset, its
+length, whether it is known and each field read ahead. `M.Fold` then
+replaces the walk of a frame by the walk of its window
+(`frame_is_within`). `M.NarrowStep` types the loop against the same fold
+on an `int` of 31 and 32 bits, and `M.NarrowFold` states
+`fold_step_index_is_3d` of it. The OxCaml loop, which walks two frames an
+iteration and the last ones one at a time, is typed against the same fold
+in `M.OxStep`, each position the `int64_u` of its `int`
+(`P.int64_of_int`), and `M.OxFold` states `fold_step_index_is_3d` of it,
+as `M.OxNarrowFold` does at each width: `Target.offset` of the `int64_u` of
+an `int` is that `int`.
+
+The loop over records of a constant size back to back answers the walk of
+each record, folded in order (`fold_step_back_is_3d` in `M.Fold`):
+`slots buf size whole 0 init`, the walk `fold_step_within` of the `size`
+bytes of each record of the first `whole` bytes. Every copy of the walk in
+the loop, unrolled or not, is a call of one function,
+`step_back_record buf base current`, which the loop inlines: it reads the
+record its loop measured without a test. `M.Step` states the fold of that
+function beside the loop, `fold_step_back_records`, and types the loop
+against it; `M.BackProof` proves `record_is_within`, that the walk of a
+record answers what `fold_step_within` answers on its bytes, by unfolding
+it against `Flat.flat` as the walk of a frame is; `M.Fold` then replaces
+one by the other. `M.NarrowBackProof` and `M.NarrowFold` state both at an
+`int` of 31 and 32 bits, and `M.OxBackProof` and `M.OxFold` of the OxCaml
+module.
+
+The three theorems are of a visitor whose `invalid` returns. A fold with no
+`~invalid` passes a closure that raises, which leaves the loop at its
+first call: that exit has no model yet, so nothing is proved of `fold`
+and `iter` themselves. The loop over slots of a codec with no
+`fold_step_index_frame`, which walks each slot in place, has no such
+theorem yet: it holds the walk of a slot in the loop's body, where no
+function names it for the fold to be stated of.
+
+The loop over records of variable size, `fold_step_seq`, and `fold` and
+`iter` are not rendered yet: F* has no model here of a reference a callee
+assigns, or of the exception `fold` leaves a loop with. `Plan.Frames` and
 `Plan.Loop` prove of the plan model of `fold_frames`' control that it
 visits the frames `len / stride` counts, in order, each in the buffer,
-and that a field it loads ahead lies in its frame; the model of
-`fold_step_index`'s pipelined loop is being written apart. What the
-frame's theorem leaves to the loops is exactly its premises: the types of
-`base`, `stop` and the fields read ahead, and that each field read ahead
-is what `fold_step_index_ahead` loads (the loop over slots loads it with
-the same term, `known` being `true`). The theorem the loops call for,
-their result as the fold of the frames' answers in order, is not stated
-here.
+and that a field it loads ahead lies in its frame. What the frame's
+theorem leaves to the loops is that each field read ahead is what
+`fold_step_index_ahead` loads (the loop over slots loads it with the same
+term, `known` being `true`). The theorem the loops call for, their result
+as the fold of the frames' answers in order, is not stated here.
 
 ## What is generated
 
@@ -128,9 +257,12 @@ those it reads, which `prove.sh` checks in that order:
 | `M.Flat.fsti`, `M.Flat.fst` | per 3D type `T` of the projection (the entry, a nested codec, an optional one, the struct of the region it lies in): `read_T`, its record read field by field, the value of each type it holds read by that type's reading, and `node_T`, the lemma that `read_T` answers as `T`'s parser, with the parsers of the types it holds left folded; `flat`, the same record read field by field down to its leaves, which the step proofs unfold; and `flat_is_3d`: `flat` is `answer` of 3d.exe's parser. It depends on the schema alone |
 | `M.Visitor.fsti` | the module the step functions call by name: an abstract `t`, `invalid` and `valid` (an `int64` per output, a `bool` per presence), none defined, so the proof holds of every module |
 | `M.Step.fst` | the functions of the OCaml module F* has a model of, `fold_step_within` and `fold_step` with each function the walk is cut into among them, values held as `int64` in the walks: F* checks a function on its own, without the tests on the path to its call |
+| `M.NarrowStep.fst` | `M.Step` with the `int` of `WireGen.Narrow`, for a module that loads on every width of `int` |
+| `M.NarrowStepProof`, `M.NarrowFramesProof`, `M.NarrowFold.fst` | `M.StepProof`, `M.FramesProof` and the theorems of the loops of `M.Fold` again, of `M.NarrowStep`: each is checked after the module it states again |
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
 | `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
+| `M.Fold.fst` | `fold_step_frames_is_3d` and `fold_step_index_is_3d`, that the loop over slots and the loop over an index answer the walk of each slot, or frame, folded in order; `window_error`, `slot_error` and `frame_error`, the errors of a window, a slot and a frame a fold refuses, which call `validate` on any bytes and so are checked after `M.CheckProof` |
 | `M.Ox...` | the same of the OxCaml module |
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
@@ -187,6 +319,15 @@ promote` writes it again.
 
 - F*, Z3 and LowParse as EverParse ships them, and the 3D interpreter's
   `as_parser`.
+- ocamlopt, with or without flambda, for the OCaml target, and the OxCaml
+  compiler, flambda2 and its backend, for the OxCaml target. The proof is
+  of the code tree the module is printed from, so the machine code is
+  trusted to do what that source means.
+- `Wire_runtime.Unchecked` (`lib/runtime/unchecked.mli`): that each load
+  reads, and each store writes, the bytes at its offset as `WireGen.OCaml`
+  and `WireGen.Runtime` state, with no bounds check. The proof shows that
+  those bytes lie in the buffer; `WireGen.Vectors` checks the loads on the
+  operands it lists.
 - 3d.exe's front end: that `M.fst` is the meaning of `M.3d`, the trust the
   verified C validator already asks for.
 - `WireGen.OCaml`: that each primitive means what the OCaml function means
@@ -196,6 +337,16 @@ promote` writes it again.
   `Int64.add`, `sub` and `mul` are modulo 2^64, a comparison of two
   `int64` is signed). `WireGen.Vectors` checks it on the operands it
   lists, not for all.
+- `WireGen.Narrow` and `WireGen.NarrowRuntime`: that an `int` has 31, 32
+  or 63 bits where a module loads, that a buffer there is no longer than
+  `max_string_length`, and that each operation is OCaml's on two's
+  complement patterns of that width.
+- `WireGen.Runtime.window` and `WireGen.NarrowRuntime.window`: that they
+  are `Wire_runtime.Errors.window`, read by hand, its copy of the window's
+  bytes a slice of the buffer.
+- That an `int array` is no longer than `Sys.max_string_length`
+  (`Sys.max_array_length` is less on every host), and that
+  `Array.unsafe_get` of an index the array holds answers its element.
 - The OxCaml primitives' meaning, read as `WireGen.OCaml`'s on the 64-bit
   pattern of an `int64_u`: that `Int64_u`'s operations, conversions and
   comparisons are those of `Int64` on the same pattern, `Target.offset`
@@ -279,6 +430,66 @@ mutants of the IPv4 step walk (a mask, an operator, a shift, an `int64`
 comparison, two labels swapped) and three of the OxCaml one (a literal, a
 comparison, an output given another field's value) must fail it.
 
+## The properties, member by member
+
+What F* proves of each member of a generated module, and what it does
+not yet. `all`: at 31, 32 and 63 bits for a module that loads on every
+width, at 63 for one that requires a 64-bit host. `63`: with the `int` of
+a 64-bit host alone. `open`: not stated in F*. A blank: the property does
+not apply to the member.
+
+The properties: (1) no load or store leaves the buffer; (2) no `int`
+operation wraps; (3) the member answers what 3d.exe's parser answers, with
+its values; (4) each byte is read once, as a trace of the loads; (5) the
+error names the field and the reason the parser fails for; (6) the bytes
+accepted are the only encoding of the value read; (7) the member ends; (8)
+it raises nothing but the `Invalid_argument` its interface documents; (9)
+it makes no test another test on its path implies; (10) what a writer
+writes reads back; (11) an accessor answers the field of the parser's
+value; (12) a loop answers `f` folded over the parse of each frame in
+order; (13) the work is linear in the bytes read; (14) the OxCaml member
+allocates nothing.
+
+| member | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|--------|---|---|---|---|---|---|---|---|---|----|----|----|----|----|
+| `fold_step`, `fold_step_within` and the functions the walk is cut into | all | all | all | open | | open | all | all | open | | | | open | open |
+| `fold_step_index_frame`, the walk of a frame a loop knows | all | all | all | open | | open | all | all | open | | | | open | open |
+| `check`, `validate`, `decode`, `refused` | all | all | 63 | open | open | open | all | 63 | open | | | | open | open |
+| the accessors of a view | all | all | open | open | | | all | all | open | | open | | open | open |
+| the setters, `write`, `encode` | all | all | 63 | open | | | all | 63 | open | 63 | | | open | open |
+| `fold_step_frames`, `fold_step_frames_short`: the loops over slots | all | all | all | open | | open | all | all | open | | | all | open | open |
+| `fold_step_index`: the loop over an index | all | all | all | open | | open | all | all | open | | | all | open | open |
+| `step_back_record`, the walk of a record a loop measured | all | all | all | open | | open | all | all | open | | | | open | open |
+| `fold_step_back`: the loop over records of a constant size | all | all | all | open | | open | all | all | open | | | all | open | open |
+| `fold_step_seq`: the loop over records of variable size | open | open | open | open | | open | open | open | open | | | open | open | open |
+| `fold`, `iter` | open | open | open | open | open | open | open | open | open | | | open | open | open |
+| `window_ok`: whether a fold accepts a window | all | all | 63 | open | | | all | all | open | | | | open | open |
+| `refused_slot`, `refused_frame`: the search of the first slot or frame a fold refuses | all | all | | | | | all | all | | | | | open | open |
+| `window_error`: the error of a refused window | 63 | open | | | open | | 63 | 63 | | | | | | |
+| `slot_error`, `frame_error`: the error of the first refused slot or frame | 63 | open | | | open | | 63 | open | | | | | | |
+| `of_view`, `encode_at`, `size`, `decode`, `encode` of a module whose record holds a nested codec's | open | open | open | | open | | open | open | | open | | | | |
+
+A row is `all` for (1), (2) and (7) because `M.NarrowStep` types it, and
+for (3) and (12) because `M.NarrowStepProof`, `M.NarrowFramesProof` and
+`M.NarrowFold` state its theorem of `M.NarrowStep`; (8)
+is `63` where the member raises under a precondition, `check_pre` or
+`write_pre`, that `M.CheckProof` and `M.WriteProof` prove of every input
+with the `int` of `WireGen.OCaml` only. `test/fstar/lowered.expected`
+lists, per codec and target, each member that is not printed and the
+node of the tree that keeps it out; the loops not rendered and the
+members that call them are `fold_step_seq`, `fold` and `iter`.
+
+`window_ok`, the test the search of a refused window makes, accepts the
+windows 3d.exe's parser accepts (`window_ok_is_3d` in `M.CheckProof`).
+`window_error` runs `validate` on a copy of the window's bytes: (8) is
+`M.CheckProof`'s `validate_safe`, that `validate` finds an error in every
+buffer its check refuses, so `M.Fold` is checked after it. `slot_error` and
+`frame_error` raise `Invalid_argument` where the search finds no refused
+window: each requires that it finds one (`slot_error_pre`,
+`frame_error_pre`), which is not yet proved of `fold`, their caller, so
+their (8) is open. The position of the error `window_error` answers is a
+sum F* reads as wrapping, so its (2) is open.
+
 ## Scope
 
 The F* rendering covers records of integers of up to 64 bits, signed or
@@ -296,11 +507,9 @@ state (a mask of other than the low bits, `sizeof`, a cast), and an output
 no `int`, float or `bool` holds. A member of the module whose code F* has
 no model of (a string, a slice, a closure but the visitor, checked
 arithmetic, a `Join` that assigns a mutable local) is refused alone, with
-the reason `test/fstar/lowered.expected` lists. The control of the frame loops is not rendered: the cursor,
-`last`, the unrolled iterations, the batch too short for the loop, the
-index's offsets and lengths, its `known` test and the loads ahead it
-guards stay outside F*, and no theorem states a loop's result as the fold
-of its frames' answers (above). Outside the rendering stay too `check`,
+the reason `test/fstar/lowered.expected` lists.
+Of the loops, those over slots, over an index and over records back to
+back have a theorem of what they answer (above). Outside the rendering stay
 the views, the record module, and the Rust Wire_rust writes, which has a
 walk of its own and stays under `make fuzz-rust`.
 
@@ -329,12 +538,24 @@ with `ihl` masked with three bits instead of four, and `ClcwStepMutant`
 the CLCW step walk with `vcid` shifted out of its word by 17 bits instead
 of 18: their `StepProof` fails. `TinyOxMutant` is Tiny's OxCaml step walk
 with `a` read from the byte after it: its `OxStepProof` fails.
+`TinyNarrowMutant` is Tiny's step walk handing the visitor `b`, a 16-bit
+field, times 2^16, which fits an `int` of 63 bits and none of 31 or 32:
+its `Step` verifies and its `NarrowStep` does not.
 `RegionFramesMutant` is Region's OxCaml `fold_step_index_frame` with the
 16-bit load whose high byte is `len` moved two bytes on, past the two the
 frame knows: its `OxStep` does not verify, as the load's type refuses it
 at that line. `RegionSwapMutant` is Region's OCaml `step_index_x`, the
 step the frame's walk calls, handing the visitor `tag` and `len` in each
 other's place: it type-checks and its `FramesProof` fails.
+`TinyIndexMutant` is Tiny's loop over an index ended one iteration early,
+before it walks the last frame: it reads nothing outside the buffer or its
+arrays and ends, and its `Step` does not verify, as what it answers is not
+the fold of every frame.
+`TinyBackMutant` is Tiny's loop over records back to back with each of its
+loops ended one record early: its `Step` does not verify, as what it
+answers is not the fold of every record. `TinyRecordMutant` is the walk of
+a record of that loop handing the visitor `a` and `b` in each other's
+place: it type-checks and its `BackProof` fails.
 
 ## Cost
 

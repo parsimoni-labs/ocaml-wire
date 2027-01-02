@@ -247,6 +247,33 @@ ASN.1 DER and CBOR codecs are new and experimental.
   accept what EverParse's parser accepts and read the same values, for the
   codecs `proofs/fstar-gen` lists (#571, #655, #664, @samoht)
 
+- `make prove` proves that a generated module that loads under js_of_ocaml and
+  wasm_of_ocaml overflows no `int` and reads nothing outside its buffer where an
+  `int` has 31 or 32 bits (#711, @samoht)
+
+- `make prove` proves that the loops of a generated fold over slots, over an
+  index of frames and over records of a constant size back to back end, keep
+  each frame in the buffer and read each index inside its arrays
+  (#711, @samoht)
+
+- `make prove` proves that the loops of a generated fold over slots and over an
+  index of frames answer the walk of each slot, or frame, folded in order, the
+  walk it already proves is EverParse's parser on its bytes, of the OCaml and
+  of the OxCaml module (#711, @samoht)
+
+- `make prove` proves that the generated fold and its loops over slots and
+  over an index of frames answer what EverParse's parser answers where an
+  `int` has 31 or 32 bits too, for a module that loads under js_of_ocaml and
+  wasm_of_ocaml (#711, @samoht)
+
+- `make prove` proves that the loop of a generated fold over records of a
+  constant size back to back answers what EverParse's parser answers on each
+  record, folded in order, of the OCaml and of the OxCaml module, at each
+  width of `int` (#711, @samoht)
+
+- `make prove` proves that `window_error`, which finds the error a generated
+  fold answers for a window it refuses, raises nothing (#711, @samoht)
+
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing where its check is inlined, keeps integers unboxed and with
   `~simd:true` uses NEON or SSE (#492, #493, #498, #501, #504, #618, @samoht)
@@ -331,6 +358,21 @@ ASN.1 DER and CBOR codecs are new and experimental.
 - The `test.c` that `Wire_3d` writes for a fixed-size codec with parameters
   compiles, and passes each parameter to the validator and the check function
   (#715, @samoht)
+
+- The `fold` of a module `Wire_ocaml` generates, called without `~invalid`,
+  answers the error `View.fold` answers on a frame that passes the end of the
+  buffer where the bytes the buffer holds of it are a record; it raised
+  `Invalid_argument` (#711, @samoht)
+
+- A fold called without `invalid` answers one error for a frame the buffer
+  does not hold, in `View.fold` and in the `fold` of the modules `Wire_ocaml`
+  and `Wire_rust` generate: the `Unexpected_eof` at the frame's offset that
+  `View.check ~len` answers, with the bytes the buffer holds from there.
+  `View.fold` answered the error of those bytes, or `Trailing_bytes` where they
+  are a record; the OCaml module raised `Invalid_argument` there, and the Rust
+  one answered a failed constraint. For a record of no bytes back to back the
+  Rust module answers `TrailingBytes`, as the other two do, where it answered a
+  failed constraint (#711, @samoht)
 
 - `Param.bind` raises `Invalid_argument` on a value outside the range of the
   parameter's type, such as `16` for a `bits ~width:4` parameter, which 3D

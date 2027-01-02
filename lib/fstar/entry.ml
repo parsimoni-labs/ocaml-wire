@@ -14,6 +14,65 @@ let index (f : Ir.fn) (u : Ir.var) =
   in
   go 0 f.params
 
+(* The variables [e] reads, a window through its length. *)
+let read (e : Ir.t) : Ir.var list =
+  let found = ref [] in
+  let rec go (e : Ir.t) =
+    (match e with Var x | Length x -> found := x :: !found | _ -> ());
+    ignore
+      (Ir.map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  !found
+
+let over_params (f : Ir.fn) e = List.for_all (fun x -> index f x >= 0) (read e)
+
+let kept_reads : Ir.req -> Ir.var list = function
+  | Nat e -> read e
+  | Under (k, es) -> k :: List.concat_map read es
+  | Bounded (x, _, _) -> [ x ]
+  | _ -> []
+
+(* The variables [e] assigns, in the order it first assigns them. *)
+let sets (e : Ir.t) : Ir.var list =
+  let found = ref [] in
+  let mem (x : Ir.var) = List.exists (fun (y : Ir.var) -> y.id = x.id) in
+  let rec go (e : Ir.t) =
+    (match e with
+    | Set (x, _) when not (mem x !found) -> found := x :: !found
+    | _ -> ());
+    ignore
+      (Ir.map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  List.rev !found
+
+let kept (f : Ir.fn) =
+  let set = sets f.body in
+  List.filter_map
+    (fun (r : Ir.req) ->
+      let keep =
+        match r with
+        | Nat e -> not (over_params f e)
+        | Bounded (x, _, _) -> index f x < 0
+        | Under _ -> true
+        | _ -> false
+      in
+      let reads = kept_reads r in
+      let read (x : Ir.var) =
+        List.exists (fun (y : Ir.var) -> y.id = x.id) reads
+      in
+      if keep then Some (r, List.filter read set) else None)
+    f.requires
+
 let holds reqs (v : Ir.var) =
   List.find_map
     (function Ir.Holds (w, n) when w.id = v.id -> Some n | _ -> None)
@@ -96,3 +155,33 @@ let guarded (f : Ir.fn) =
       | If (Var k, body, _) when k.ty = Bool && param k ->
           within [ b.id ] [] (Some k) body
       | body -> within [ b.id ] [] None body)
+
+let kept_on rs (ls : Ir.var list) =
+  let index (v : Ir.var) =
+    let rec go i = function
+      | [] -> -1
+      | (x : Ir.var) :: r -> if x.id = v.id then i else go (i + 1) r
+    in
+    go 0 ls
+  in
+  let last (_, ws) = List.fold_left (fun a x -> max a (index x)) (-1) ws in
+  let on i r = if last r = i then Some (fst r) else None in
+  List.mapi (fun i v -> (v, List.filter_map (on i) rs)) ls
+
+let kept_by rs (vs : Ir.var list) =
+  let mem (x : Ir.var) = List.exists (fun (y : Ir.var) -> y.id = x.id) vs in
+  List.filter_map
+    (fun (r, ws) ->
+      match List.rev ws with w :: _ when mem w -> Some r | _ -> None)
+    rs
+
+(* The condition of terms all evaluated: each one's. *)
+let strict conds =
+  match List.filter_map Fun.id conds with
+  | [] -> None
+  | c :: cs -> Some (List.fold_left (fun a c -> Ir.And (a, c)) c cs)
+
+let window rt validate ~safe args =
+  Fmt.str "(%s (fun (b:P.buf) (o:P.int{o == 0}) -> %s%s b o) %s)" rt
+    (if safe then validate ^ "_safe b o; " else "")
+    validate (String.concat " " args)

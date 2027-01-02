@@ -147,6 +147,20 @@ let swap a b : Ir.t -> Ir.t option = function
                args ))
   | _ -> None
 
+(* The output [name] the visitor is handed, times [2^16]. *)
+let scale name : Ir.t -> Ir.t option = function
+  | Apply (f, args) when List.mem_assoc (Ir.Lab name) args ->
+      Some
+        (Apply
+           ( f,
+             List.map
+               (function
+                 | Ir.Lab l, x when l = name ->
+                     (Ir.Lab l, Ir.Op (Int, Mul, x, Int (Int, 65536L)))
+                 | arg -> arg)
+               args ))
+  | _ -> None
+
 (* Mutants of the step walk. *)
 let step_mutants =
   let walk = [ "fold_step_within" ] in
@@ -186,6 +200,23 @@ let step_mutants =
     };
   ]
 
+(* Mutants of the step walk that an [int] of 63 bits hides. *)
+let narrow_mutants =
+  [
+    (* Tiny's step walk handing the visitor [b], 16 bits, times [2^16]: the
+       product fits an [int] of 63 bits and the step module verifies, but
+       it fits none of 31 or 32, so the narrow module must not. *)
+    {
+      name = "TinyNarrowMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_within" ];
+      calls = true;
+      site = scale "b";
+      refused = "NarrowStep.fst";
+    };
+  ]
+
 (* Mutants of the walk of a frame the loops over slots and over an index
    share. *)
 let frame_mutants =
@@ -216,6 +247,55 @@ let frame_mutants =
     };
   ]
 
+(* A loop that runs while its index is at most a bound, ended one
+   iteration early. *)
+let early : Ir.t -> Ir.t option = function
+  | While (Cmp (r, sign, Le, i, n), body) ->
+      Some (While (Cmp (r, sign, Lt, i, n), body))
+  | _ -> None
+
+(* Mutants of what a loop answers. *)
+let loop_mutants =
+  [
+    (* Tiny's loop over an index, which walks the frame before its index,
+       ended before it walks the last frame: it stays in the buffer and in
+       its arrays, and ends, so it types but for what it answers, the fold
+       of every frame. *)
+    {
+      name = "TinyIndexMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_index" ];
+      calls = false;
+      site = early;
+      refused = "Step.fst";
+    };
+    (* Tiny's loop over records back to back, each of its loops ended one
+       record early: it types but for what it answers, the fold of every
+       record. *)
+    {
+      name = "TinyBackMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "fold_step_back" ];
+      calls = false;
+      site = early;
+      refused = "Step.fst";
+    };
+    (* The walk of a record of that loop, handing the visitor a as b and b
+       as a: the walk and its loop type, and the record's proof must
+       fail. *)
+    {
+      name = "TinyRecordMutant";
+      of_ = "Tiny";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "step_back_record" ];
+      calls = false;
+      site = swap "a" "b";
+      refused = "BackProof.fst";
+    };
+  ]
+
 let emit_mutant dir m =
   let (Proved.Codec (_, codec)) =
     List.find (fun (Proved.Codec (n, _)) -> n = m.of_) Proved.all
@@ -243,4 +323,5 @@ let () =
     (fun (Proved.Codec (name, c)) ->
       emit dir name c (Wire_fstar.files ~codec:name (declared name c)))
     Proved.all;
-  List.iter (emit_mutant dir) (step_mutants @ frame_mutants)
+  List.iter (emit_mutant dir)
+    (step_mutants @ narrow_mutants @ frame_mutants @ loop_mutants)

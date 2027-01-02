@@ -88,6 +88,9 @@ type w = {
   base : Ir.t option;
       (** Where the window starts in the walk's first window, an [int]: inside a
           region or an element of a walk that finds the error. *)
+  anchor : (Ir.t * Ir.var) option;
+      (** A position as {!absolute} adds it, and the variable that holds where
+          it lies in the buffer, where the walk bound one. *)
   naming : bool;
       (** Whether an element that fails is walked again to name its error: not
           in the check of the elements of an element, which fails as that
@@ -259,6 +262,11 @@ val bound :
 val absolute : w -> Ir.t -> Ir.t
 (** [absolute w at] is [at], a position in [w]'s window, from the start of the
     walk's first window, as an [int]. *)
+
+val in_buffer : w -> off:Ir.t -> Ir.t -> Ir.t
+(** [in_buffer w ~off at] is where [at], a position {!absolute} made, lies in
+    the buffer of a record at [off]: counted from the variable of the walk's
+    anchor where [at] is counted from its position. *)
 
 val field_at : w -> int -> Ir.t
 (** [field_at w k] is the offset [k] of the prefix [w] reads, from the start of

@@ -7,9 +7,15 @@
   flat
   refusal
   entry
+  keywords
+  slots
+  exit
   code
+  fn
   facts
   stores
   submodules
+  walks
+  frames
   print_fstar)
  (libraries wire wire.gen fmt))

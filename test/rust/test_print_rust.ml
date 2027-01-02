@@ -659,6 +659,10 @@ let test_err () =
     "fail(x, Path::ROOT.push(\"ipv4\").push(\"ihl\"), Kind::ValueOutOfRange { \
      value: x })"
     (e (Range (Var x)));
+  check "trailing"
+    "fail(x, Path::ROOT.push(\"ipv4\").push(\"ihl\"), \
+     Kind::TrailingBytes(pos(x)))"
+    (e (Trailing (Var x)));
   check "constraint"
     "fail(x, Path::ROOT.push(\"ipv4\").push(\"ihl\"), Kind::ConstraintFailed { \
      which: Predicate::PerByte, value: Some(x) })"

@@ -46,15 +46,25 @@ let test_layout () =
            "Flat.fst";
            "Visitor.fsti";
            "Step.fst";
+           "NarrowStep.fst";
            "StepProof.fsti";
            "StepProof.fst";
+           "NarrowStepProof.fsti";
+           "NarrowStepProof.fst";
            "OxStep.fst";
+           "OxNarrowStep.fst";
            "OxStepProof.fsti";
            "OxStepProof.fst";
+           "OxNarrowStepProof.fsti";
+           "OxNarrowStepProof.fst";
            "FramesProof.fsti";
            "FramesProof.fst";
+           "NarrowFramesProof.fsti";
+           "NarrowFramesProof.fst";
            "OxFramesProof.fsti";
            "OxFramesProof.fst";
+           "OxNarrowFramesProof.fsti";
+           "OxNarrowFramesProof.fst";
            "WriteProof.fst";
            "OxWriteProof.fst";
            "CheckProof.fst";
@@ -101,6 +111,32 @@ let has ~what text subs =
       if not (contains ~sub text) then
         Alcotest.failf "%s lacks %S:\n%s" what sub text)
     subs
+
+(* A module that loads on every width of [int] has its step module again
+   with the [int] of that width, each operation and bound the width decides
+   named in WireGen.Narrow; one that holds an integer of more than 31 bits
+   has none. *)
+let test_narrow () =
+  let tiny = Trees.tiny ~ox:false in
+  let fs = get (files [ (Target.ocaml, tiny) ]) in
+  let narrow = file "Tiny.NarrowStep.fst" fs in
+  has ~what:"Tiny.NarrowStep.fst" narrow
+    [
+      "module Tiny.NarrowStep\n";
+      "module N = WireGen.Narrow\n";
+      "let base : (base:N.int{0 <= base /\\ base + len <= P.length buf}) = off \
+       in";
+      "(N.int64_of_int (P.u16be buf (N.add w 1)))";
+    ];
+  List.iter
+    (fun sub ->
+      if contains ~sub narrow then
+        Alcotest.failf "Tiny.NarrowStep.fst holds %S:\n%s" sub narrow)
+    [ "P.int{"; "P.buf)"; "P.add "; "(R.sub "; "144115188075855" ];
+  let fs = get (files [ (Target.ocaml, { tiny with wide = true }) ]) in
+  Alcotest.(check bool)
+    "no narrow module" false
+    (List.mem_assoc "Tiny.NarrowStep.fst" fs)
 
 (* A member is printed beside the fold; one with a node F* has no model of
    is left out, named with the node. *)
@@ -1125,8 +1161,10 @@ let test_casetype () =
     [ "(WireGen.Lib3d.ite_split b3 (fun _ y4 -> true) (fun _ y4 -> false))" ]
 
 (* A casetype on a signed tag reads the tag unsigned, as 3D does, and
-   selects each case by the bit pattern of its label, as 3D's switch does. *)
-let test_signed_casetype () =
+   selects each case by the bit pattern of its label, as 3D's switch does.
+   The loop over an index carries the tag as an [int64], a 64-bit pattern,
+   of which no range from below 0 is stated. *)
+let signed_codec =
   let typ =
     Wire.casetype "Sig" Wire.int8
       [
@@ -1138,12 +1176,98 @@ let test_signed_casetype () =
           ~project:(function `B v -> Some v | _ -> None);
       ]
   in
-  let c =
-    Wire.Codec.make "Sig" Fun.id Wire.Codec.[ Wire.Field.make "v" typ $ Fun.id ]
-  in
-  let fs = codec_files "Sig" c [ "v.case_m1"; "v.case_m2" ] in
+  Wire.Codec.make "Sig" Fun.id Wire.Codec.[ Wire.Field.make "v" typ $ Fun.id ]
+
+let test_signed_casetype () =
+  let fs = codec_files "Sig" signed_codec [ "v.case_m1"; "v.case_m2" ] in
   has ~what:"Sig.Flat.fsti" (file "Sig.Flat.fsti" fs)
-    [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ]
+    [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ];
+  let step = file "Sig.Step.fst" fs in
+  has ~what:"Sig.Step.fst" step [ "(f1_anon_c:P.int64{True})" ];
+  if contains ~sub:"(-128) <= f1_anon_c" step then
+    Alcotest.failf "Sig.Step.fst states a signed range of a pattern:\n%s" step
+
+(* The loop over an index is typed against the walk folded over its frames,
+   which its loop keeps of the frames left, the frame it carries the one
+   before [i]; the theorem states that fold as the walk of each window. *)
+let test_index_loop () =
+  let fs = codec_files "Sig" signed_codec [ "v.case_m1"; "v.case_m2" ] in
+  let step = file "Sig.Step.fst" fs in
+  has ~what:"Sig.Step.fst" step
+    [
+      "let rec fold_step_indexed (buf:P.buf) (offs lens:P.array) (n i:int) \
+       (acc:S.t)";
+      "(ensures fun r -> r == fold_step_indexed buf offs lens (P.array_length \
+       offs) 0 init)";
+      "fold_step_indexed buf offs lens (P.array_length offs) (i - 1) acc == \
+       fold_step_indexed buf offs lens (P.array_length offs) 0 init /\\ (i <= \
+       (P.array_length offs) ==> (base_c == (P.unsafe_get offs (i - 1))";
+      "loop_1 acc base_c stop_c known_c f1_anon_c i ()";
+    ];
+  has ~what:"Sig.Fold.fst" (file "Sig.Fold.fst" fs)
+    [
+      "FP.frame_is_within buf (P.length buf) known base stop acc \
+       (fold_step_index_ahead buf known base);";
+      "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \
+       init)";
+    ];
+  has ~what:"Sig.OxStep.fst" (file "Sig.OxStep.fst" fs)
+    [
+      "base_c == (P.int64_of_int (P.unsafe_get offs (i - 1)))";
+      "known_c == fold_step_index_known (P.int64_of_int (P.length buf)) base_c \
+       stop_c";
+    ];
+  has ~what:"Sig.OxStep.fst" (file "Sig.OxStep.fst" fs)
+    [
+      "(p:int{p == cursor}) (acc:S.t)\n  : Lemma (fold_step_slots_short buf";
+      "fold_step_index_frame buf (P.length buf) true cursor (P.int64_of_int \
+       stride) acc";
+      "(stride < 3 ==> fold_step_slots_short buf stride (off + len - stride) \
+       cursor acc == fold_step_slots_short buf stride (off + len - stride) off \
+       init)";
+      "/\\ not (if (P.lt stride 3) then (P.int64_le cursor last) else \
+       (P.int64_le cursor last))";
+    ];
+  has ~what:"Sig.OxFold.fst" (file "Sig.OxFold.fst" fs)
+    [
+      "assert (P.offset (P.int64_of_int stride) == stride);";
+      "(ensures fold_step_frames buf off len stride init ==";
+      "module FP = Sig.OxFramesProof";
+      "assert (P.offset base == P.unsafe_get offs i);";
+      "(ensures fold_step_index buf offs lens init == frames buf offs lens 0 \
+       init)";
+    ]
+
+(* The error of a refused window calls [validate]: where [validate] is not
+   modelled it is refused by that name, and the functions that call it
+   after it, so that no module names a function it does not hold. *)
+let test_window_unmodelled () =
+  let code =
+    Wire.enum "WideCode"
+      [ ("Zero", 0); ("One", 1); ("High", 0xBEEF) ]
+      Wire.uint16be
+  in
+  let c =
+    Wire.Codec.make "Codes" Fun.id
+      Wire.Codec.
+        [ Wire.Field.make "v" (Wire.array ~len:(Wire.int 2) code) $ Fun.id ]
+  in
+  let fs = codec_files "Codes" c [] in
+  let step = file "Codes.Step.fst" fs in
+  has ~what:"Codes.Step.fst" step
+    [
+      "- validate: Call of refused, which F* does not model";
+      "- window_error: Call of validate, which F* does not model";
+      "- slot_error: Call of window_error, which F* does not model";
+      "- frame_error: Call of window_error, which F* does not model";
+    ];
+  List.iter
+    (fun name ->
+      match List.assoc_opt name fs with
+      | Some text when contains ~sub:"validate" text ->
+          Alcotest.failf "%s names validate:\n%s" name text
+      | _ -> ())
+    [ "Codes.Fold.fst"; "Codes.OxFold.fst" ]
 
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)
@@ -1354,6 +1478,7 @@ let suite =
     [
       Alcotest.test_case "layout" `Quick test_layout;
       Alcotest.test_case "guards" `Quick test_guard;
+      Alcotest.test_case "narrow" `Quick test_narrow;
       Alcotest.test_case "facts" `Quick test_facts;
       Alcotest.test_case "members" `Quick test_members;
       Alcotest.test_case "stores" `Quick test_stores;
@@ -1385,6 +1510,8 @@ let suite =
       Alcotest.test_case "tail reaches" `Quick test_tail_reaches;
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
+      Alcotest.test_case "loop over an index" `Quick test_index_loop;
+      Alcotest.test_case "window of no validate" `Quick test_window_unmodelled;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;

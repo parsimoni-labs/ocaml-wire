@@ -82,7 +82,7 @@ let children (e : Ir.t) : Ir.t list =
       ::
       (match error with
       | Eof { expected; got } -> [ expected; got ]
-      | Enum (a, _) | Tag a | Range a -> [ a ]
+      | Enum (a, _) | Tag a | Range a | Trailing a -> [ a ]
       | Constraint (_, a) -> Option.to_list a
       | Static _ -> [])
 
@@ -160,6 +160,7 @@ let map f (e : Ir.t) : Ir.t =
         | Enum (v, vs) -> Enum (f v, vs)
         | Tag v -> Tag (f v)
         | Range v -> Range (f v)
+        | Trailing v -> Trailing (f v)
         | Constraint (p, v) -> Constraint (p, Option.map f v)
         | Static _ -> error
       in

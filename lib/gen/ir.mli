@@ -205,6 +205,7 @@ and error =
   | Enum of t * int list
   | Tag of t
   | Range of t
+  | Trailing of t  (** The bytes left after the record. *)
   | Constraint of Wire.Error.predicate * t option
   | Static of Wire.Error.kind  (** One no value read at run time is in. *)
 
@@ -245,15 +246,24 @@ type req =
           its function requires to be it. *)
   | Bounded of var * int * int
       (** The integer lies in that range, as a field's value lies in what its
-          width holds ({!range}). *)
+          width holds ({!range}): a parameter, or a variable a loop of the
+          function assigns, which each iteration of that loop keeps there. *)
   | Decreases of var * t
       (** The loop that steps the variable lowers the measure, at least [0],
           each iteration: a {!constructor-While} whose body sets it, or a
           {!constructor-Join} that takes it and jumps to itself. *)
+  | Nat of t
+      (** The sum is not negative. Over parameters, its caller establishes it,
+          as [stride - 1] of a stride; where it reads a variable a loop of the
+          function assigns, each iteration of that loop keeps it. *)
+  | Under of var * t list
+      (** Where the variable, a [bool] a loop of the function assigns, holds, no
+          sum is negative: each iteration of that loop keeps it, as the frame a
+          loop carries lies in the buffer where its test said so. *)
   | Ensures of t * t
-      (** The integer of the [Ok] the function answers lies between the two
-          terms over its parameters, as a held record's end lies in its buffer
-          ({!ensured}). *)
+      (** The integer the function answers, or the integer of the [Ok] it
+          answers, lies between the two terms over its parameters, as a held
+          record's end lies in its buffer ({!ensured}). *)
 
 type fn = {
   name : string;

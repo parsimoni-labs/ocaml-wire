@@ -881,45 +881,123 @@ let rec tested rest ~holds (c : Ir.t) =
       | _ -> [])
   | _ -> []
 
+(* What a walk of {!reached} holds: the sums [is] binds variables to; the
+   joins around the node, innermost first, each with its parameters and the
+   sums over them the errors of its body found; the joins whose jumps are
+   being read, each with the arguments and the tests of its jumps so far;
+   and what is required so far. *)
+type reach = {
+  spanned : (Ir.var * Ir.var) list;
+  ints : Ir.var list;
+  is : (int, Ir.t) Hashtbl.t;
+  mutable joins : (Ir.var list * Ir.t list ref) list;
+  mutable jumping :
+    (string * (Ir.t list * (Ir.var * Ir.var list * int) list) list ref) list;
+  mutable found : (Ir.var * Ir.var list * int) list;
+}
+
+let same_reach (w, xs, _) (w', xs', _) =
+  let ids xs = List.sort compare (List.map (fun (x : Ir.var) -> x.id) xs) in
+  same_var w w' && ids xs = ids xs'
+
+let covered held ((_, _, k) as r) =
+  List.exists (fun ((_, _, k') as h) -> same_reach r h && k' >= k) held
+
+let note st ((w, xs, k) as r) =
+  if k >= 0 then
+    match List.partition (same_reach r) st.found with
+    | [ (_, _, k') ], others -> st.found <- (w, xs, max k k') :: others
+    | _ -> st.found <- r :: st.found
+
+(* {!rest} past the parameters of the joins around the node as well. *)
+let rest_open st e =
+  rest ~spanned:st.spanned (st.ints @ List.concat_map fst st.joins) st.is e
+
+(* The bytes [e] counts, found by an error: required, or left to the
+   innermost join one of whose parameters they are past. *)
+let found_by_error st held e =
+  List.iter
+    (fun ((_, xs, _) as r) ->
+      if not (covered held r) then
+        let past (ps, _) =
+          List.exists (fun x -> List.exists (same_var x) ps) xs
+        in
+        match List.find_opt past st.joins with
+        | Some (_, sums) -> sums := e :: !sums
+        | None -> note st r)
+    (rest_open st e)
+
+(* The join [name] walked by [go]: its jumps first, then its body, then
+   what the errors of the body found past its parameters, at each jump. *)
+let reached_join st go held name (params : Ir.var list) ~body ~in_ =
+  let jumps = ref [] and sums = ref [] in
+  st.jumping <- (name, jumps) :: st.jumping;
+  go held in_;
+  st.jumping <- List.tl st.jumping;
+  st.joins <- (params, sums) :: st.joins;
+  go held body;
+  st.joins <- List.tl st.joins;
+  List.iter
+    (fun (args, held) ->
+      if List.length args = List.length params then (
+        List.iter2
+          (fun (p : Ir.var) a -> Hashtbl.replace st.is p.id a)
+          params args;
+        List.iter (found_by_error st held) !sums;
+        List.iter (fun (p : Ir.var) -> Hashtbl.remove st.is p.id) params))
+    !jumps
+
+let reach ~spanned ints =
+  {
+    spanned;
+    ints;
+    is = Hashtbl.create 16;
+    joins = [];
+    jumping = [];
+    found = [];
+  }
+
 (* What [body] requires of the windows of [spanned] it takes the rest of
    past a sum of parameters among [ints] and a constant: the bytes it counts
    there, [len - x - .. - k], the size a guard or the runtime takes where no
-   test of its own bounds it, are not negative, as the caller's tests made
-   them, so the window holds [x + .. + k] bytes. *)
+   test of its own bounds it, or the bytes an end of input error says it
+   found, are not negative, as the caller's tests made them, so the window
+   holds [x + .. + k] bytes. The bytes an error found past a parameter of a
+   join are those past each value a jump passes it, under the tests that
+   hold at that jump. *)
 let reached ~spanned ints body =
-  let is = Hashtbl.create 16 in
-  let rest = rest ~spanned ints is in
-  let ids xs = List.sort compare (List.map (fun (x : Ir.var) -> x.id) xs) in
-  let same (w, xs, _) (w', xs', _) = same_var w w' && ids xs = ids xs' in
-  let found = ref [] in
-  let note ((w, xs, k) as r) =
-    if k >= 0 then
-      match List.partition (same r) !found with
-      | [ (_, _, k') ], others -> found := (w, xs, max k k') :: others
-      | _ -> found := r :: !found
-  in
+  let st = reach ~spanned ints in
+  let rest = rest ~spanned ints st.is in
+  let tested = tested (rest_open st) in
   let rec go held (e : Ir.t) =
-    let covered ((_, _, k) as r) =
-      List.exists (fun ((_, _, k') as h) -> same r h && k' >= k) held
+    let size e =
+      List.iter (fun r -> if not (covered held r) then note st r) (rest e)
     in
-    let size e = List.iter (fun r -> if not (covered r) then note r) (rest e) in
     match e with
     | Cmp _ -> ()
     | Guard g ->
         size g.len;
         List.iter (go held) [ g.of_; g.at; g.len; g.fail ];
-        go (tested rest ~holds:false g.fails @ held) g.ok
+        go (tested ~holds:false g.fails @ held) g.ok
     | If (c, a, b) ->
         go held c;
-        go (tested rest ~holds:true c @ held) a;
-        go (tested rest ~holds:false c @ held) b
+        go (tested ~holds:true c @ held) a;
+        go (tested ~holds:false c @ held) b
     | Let (x, a, b) ->
         go held a;
-        if Option.is_some (linear is a) then Hashtbl.replace is x.id a;
+        if Option.is_some (linear st.is a) then Hashtbl.replace st.is x.id a;
         go held b
+    | Jump (name, args) ->
+        Option.iter
+          (fun jumps -> jumps := (args, held) :: !jumps)
+          (List.assoc_opt name st.jumping);
+        List.iter (go held) args
+    | Join { name; params; body; in_ } ->
+        reached_join st go held name params ~body ~in_
     | e ->
         (match e with
         | Rt (_, args) -> List.iter (fun (_, a) -> size a) args
+        | Err { error = Eof { got; _ }; _ } -> found_by_error st held got
         | _ -> ());
         ignore
           (Ir.map
@@ -929,7 +1007,7 @@ let reached ~spanned ints body =
              e)
   in
   go [] body;
-  List.rev_map (fun (w, xs, k) -> Ir.Reaches (w, xs, k)) !found
+  List.rev_map (fun (w, xs, k) -> Ir.Reaches (w, xs, k)) st.found
 
 (* The parameters of a cut of [vars] and the arguments of its call, what it
    requires and its parameters taken [local]. A function of no variable
@@ -1015,7 +1093,7 @@ let key ~formals ~ret ~requires body =
               List.find_index (fun (_, (v : Ir.var)) -> v.id = x.id) formals
             in
             Some (Reach (List.map index xs, k))
-        | Is _ | Bounded _ | Decreases _ | Ensures _ -> None)
+        | Is _ | Bounded _ | Decreases _ | Ensures _ | Nat _ | Under _ -> None)
       requires )
 
 (* The cut [name] called again where its parameters [formals] take the
