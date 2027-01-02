@@ -5,11 +5,13 @@
     {{!modules}the generated module} lists its members. Every offset is a
     constant, over [&[u8]] and [&mut [u8]], with nothing but [core] and no
     unsafe code, so the module builds under [#![no_std]]. No input makes the
-    module panic: a decoder answers the codec's error as a value. The checks,
-    their order and their arithmetic are those of the plan the OCaml module is
-    written from: an arithmetic that can leave the 63-bit [int] of the
-    generator's host is computed on [u64], as the codec computes it on 64 bits,
-    so the module computes it alike on every target.
+    module panic: a decoder answers the codec's error as a value. [Check::get]
+    on a refused check is a mistake in the calling code, and panics as
+    [Option::unwrap] does on [None]. The checks, their order and their
+    arithmetic are those of the plan the OCaml module is written from: an
+    arithmetic that can leave the 63-bit [int] of the generator's host is
+    computed on [u64], as the codec computes it on 64 bits, so the module
+    computes it alike on every target.
 
     A generator executable declares the modules of its codecs with {!make} and
     hands them to {!main}, as with {!Wire_ocaml.make} and {!Wire_ocaml.main}:

@@ -29,11 +29,10 @@ let with_agree ~name ~package codecs f =
       in
       match
         Fmt.kstr sh
-          "cc %s %s -c %s.c %sWrapper.c && ar rcs lib.a %s.o %sWrapper.o && cc \
-           %s %s agree.c lib.a -o agree"
-          Wire_3d.Private.strict_cc_flags Wire_3d.Private.everparse_type_defines
-          base base base base Wire_3d.Private.strict_cc_flags
-          Wire_3d.Private.everparse_type_defines
+          "cc %s -c %s.c %s_Check.c && ar rcs lib.a %s.o %s_Check.o && cc %s \
+           agree.c lib.a -o agree"
+          Wire_3d.Private.strict_cc_flags base base base base
+          Wire_3d.Private.strict_cc_flags
       with
       | Unix.WEXITED 0, _ -> f run
       | _, output ->

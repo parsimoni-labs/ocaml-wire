@@ -27,8 +27,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `Ascii.pp`, `case` takes a required `~index`, the optional arguments of
   `View.reduce` come before the codec, `Everparse.write` takes
   ``~layout:`Separate`` or ``~layout:(`Merged name)`` for `~mode`, and
-  `Wire_3d.run`, `Wire_asn1.run` and `Wire_cbor.run` answer a `(unit, string)
-  result` where they raised `Failure` (#712, @samoht)
+  `Wire_3d.run`, `Wire_asn1.run`, `Wire_cbor.run` and
+  `Wire_stubs.build_codec_archive` answer a `(unit, string) result` where they
+  raised `Failure` (#712, #714, @samoht)
 
 - `Codec.v` and `Field.v` are `Codec.make` and `Field.make`, as `Array.make`
   builds an array: write `Codec.make "Header" (fun a b -> ...) [ ... ]`
@@ -105,6 +106,21 @@ ASN.1 DER and CBOR codecs are new and experimental.
 - `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `tool` (for
   `has_3d_exe`), and `Wire_stubs` is `generate` and `build_codec_archive`:
   write `Wire_3d.pack c` for `Wire_stubs.C c` (#570, #574, #575, #591, @samoht)
+
+- The check function `<Name>CheckWire<Codec>` that `Wire_3d` writes is in
+  `<Name>_Check.c` and `<Name>_Check.h`, and the C EverParse writes is left as
+  it wrote it: include `<Name>_Check.h` for `<Name>Wrapper.h`, and link
+  `<Name>_Check.c`, not `<Name>Wrapper.c`, which accepts trailing bytes
+  (#714, @samoht)
+
+- `Everparse.project` takes a required `~mode`, so a projection names whether
+  it is for the stubs: write ``Everparse.project ~mode:`Standalone c`` for
+  `Everparse.project c` (#714, @samoht)
+
+- `Wire.bit_order`, `endian` and `seq_map` are types of `Wire`, and
+  `Wire_gen.fold` and `reduce` are abstract. Build them with `Wire` and
+  `Wire_gen`, which a value of `Wire.Private` no longer stands in for (#714,
+  @samoht)
 
 - `Wire_3d.run` and `main` verify up to `WIRE_3D_JOBS` modules at once (4 by
   default) and name every module EverParse rejects: set `WIRE_3D_JOBS` for
@@ -271,9 +287,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Changed
 
-- `Wire.Codec.decode` and `encode` are several times faster on fixed-size
-  codecs and twice as fast on variable-size ones, and `encode` allocates
-  nothing (#435, #445, #496, #512, #519, #521, @samoht)
+- `Wire.Codec.decode` and `encode` are faster than in 1.3.0, and `encode`
+  allocates nothing. On OCaml 5.4.1, `decode` of a captured network packet
+  costs 1374.6 cycles, and `encode` of a space packet header 77.3 (#435,
+  #445, #496, #512, #519, #521, @samoht)
 
 - `Wire.Codec.pp` never raises: it prints the encoder's reason for a record
   the encoder refuses, or for a codec with input parameters (#672, @samoht)
@@ -299,30 +316,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   lines, as RFC 9293 does, or as a key explained in a legend under the
   diagram (#615, @samoht)
 
-- On OxCaml, a 16-bit field the generated code reads from the top half of a
-  32-bit load is shifted down with no sign extension before the shift, one
-  instruction less per read (#693, @samoht)
-
-- On OxCaml, the generated fold of records back to back tests the bytes left
-  once per record where it tested them for the loop and again for the
-  record's first fields: 34.7 instructions per packet on the routing fold,
-  from 36.5 (#693, @samoht)
-
-- On OxCaml, the generated fold over an index of frames walks two frames an
-  iteration: 97.0 instructions per packet on the flow fold, from 106.3
-  (#694, @samoht)
-
-- On OxCaml, the generated fold hands `f` a casetype's case `local`, the view
-  of its record made once a call, and allocates nothing per record: 201.3
-  instructions per message on the ITCH handler, from 209.6 (#694, @samoht)
-
-- On OCaml, a generated reduction runs its step in place at each record,
-  where its walks called it as a closure through `caml_applyN`: 24.1
-  instructions per frame on the frame-loss reduction, from 45.9 (#697, @samoht)
-
-- On OxCaml, the generated fold of records back to back adds the constant part
-  of a record's size before it loads the length: 11.2 cycles per packet on the
-  routing fold, from 12.4 (#700, @samoht)
+- The generated OxCaml folds allocate nothing per record, and spend 11.6
+  cycles per packet on the routing fold and 23.7 on the flow parse. On OCaml,
+  the generated frame-loss reduction spends 26.0 cycles per frame (#693, #694,
+  #697, #700, @samoht)
 
 ### Fixed
 

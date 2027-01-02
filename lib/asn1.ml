@@ -1598,10 +1598,10 @@ let schemas_of types =
     (fun (path, Binary t) ->
       match t with
       | Types.Codec { codec_struct; _ } ->
-          Everparse.Raw.project_struct codec_struct
+          Everparse.Raw.project_struct ~mode:`Standalone codec_struct
       | _ ->
           let name = String.map (function '-' -> '_' | c -> c) path in
-          Everparse.Raw.project_struct
+          Everparse.Raw.project_struct ~mode:`Standalone
             (Everparse.Raw.struct_ name [ Everparse.Raw.field "value" t ]))
     unique
 

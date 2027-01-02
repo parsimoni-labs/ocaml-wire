@@ -15,7 +15,7 @@ compare what each accepts and reads.
 
 Bad bytes never raise: a decoder and a check return an `Error.t`.
 `Invalid_argument` means a mistake in the calling code, such as a negative
-offset, or a codec whose layout 3D cannot express.
+offset to an encoder, or a codec whose layout 3D cannot express.
 
 ## Install
 
@@ -227,11 +227,20 @@ EverParse and build the C. Start from an empty `dune.inc` and include it:
 
 `dune build @3d` then writes the rules again from the codecs.
 
-The F\* proof covers the C validator against the 3D schema. It does not
-cover the schema, or the C and OCaml that hand the fields to the caller,
-which `wire` writes. Differential tests and fuzzers check those: they give the same bytes to
-the OCaml codec and to the C validator, and compare which inputs each accepts
-and which fields each reads. [docs/projection.md](docs/projection.md) shows
+EverParse proves the C validator against the 3D schema. `wire` proves its
+generated code against the parser EverParse writes for the same schema:
+`Wire_fstar.files` writes an F\* proof for the OCaml and OxCaml modules of a
+codec, and `make prove` checks it. The proof states that each module accepts
+exactly the bytes that parser accepts and reads the same values. It also
+states that the module reads nothing outside the buffer, that no
+integer operation wraps, and that the code terminates and raises nothing.
+[proofs/fstar-gen/README.md](proofs/fstar-gen/README.md) gives the theorem
+and [what it trusts](proofs/fstar-gen/README.md#what-is-trusted).
+
+Differential tests and fuzzers check the interpreted codec and the C stubs.
+They give the same bytes to the OCaml codec and to the C validator, and
+compare which inputs each accepts and which fields each reads.
+[docs/projection.md](docs/projection.md) shows
 [how C calls the validator](docs/projection.md#the-ffi-visitor) and what
 [the proof covers](docs/projection.md#scope-of-the-proof).
 

@@ -353,7 +353,10 @@ let test_generate_dune_standalone () =
   let has sub = Re.execp (Re.compile (Re.str sub)) dune_inc in
   Alcotest.(check bool) "single .3d target" true (has "MyPkg.3d");
   Alcotest.(check bool) "single .c target" true (has "MyPkg.c");
-  Alcotest.(check bool) "wrapper target" true (has "MyPkgWrapper.c");
+  Alcotest.(check bool) "check target" true (has "MyPkg_Check.c");
+  Alcotest.(check bool) "installs the check header" true (has "MyPkg_Check.h");
+  Alcotest.(check bool)
+    "leaves EverParse's wrapper out" false (has "MyPkgWrapper");
   Alcotest.(check bool)
     "installs under the package" true (has "(package my-pkg)");
   Alcotest.(check bool) "builds a validator archive" true (has "libmypkg.a");
@@ -843,8 +846,8 @@ let test_archive_hides_raw_validators () =
       String.equal s "Darwin"
     in
     let compile =
-      Fmt.str "cc %s %s -c %s.c %sWrapper.c" Wire_3d.Private.strict_cc_flags
-        Wire_3d.Private.everparse_type_defines base base
+      Fmt.str "cc %s -c %s.c %s_Check.c" Wire_3d.Private.strict_cc_flags base
+        base
     in
     let steps =
       compile
@@ -1076,9 +1079,9 @@ let test_doc_differential_caps_name () =
     ~corpus:(`Fuzz 40)
     [ Wire_3d.pack diff_caps_name_codec ]
 
-(* EverParse's stock [Check] wrapper accepts a valid prefix; the pipeline
-   hardens it to require that the whole input is consumed, so the 2-byte
-   RangeMsg rejects one byte more as well as one byte less. *)
+(* The check function requires the whole input to be consumed, where
+   EverParse's own wrapper accepts a valid prefix, so the 2-byte RangeMsg
+   rejects one byte more as well as one byte less. *)
 let test_doc_differential_trailing_bytes () =
   Gate.needs_3d_exe ();
   Agree.differential_ok ~name:"trailspec" ~package:"trail-doc"
@@ -1144,44 +1147,50 @@ let test_doc_differential_wrapped_param () =
          ])
     [ Wire_3d.pack diff_wrapped_param_codec ]
 
-(* The wrapper's status local is [result] or [ep_status], depending on the
-   EverParse release; the consumption check names the one the wrapper binds. *)
-let wrapper_src var =
-  Fmt.str
-    "BOOLEAN WCheckW(uint8_t *base, uint32_t len) {\n\
-     \tWFields frame;\n\
-     \tuint64_t %s = WValidateW( (uint8_t*)&frame, &DefaultErrorHandler, base, \
-     len, 0);\n\
-     \tif (EverParseIsError(%s))\n\
-     \t{\n\
-     \t\treturn FALSE;\n\
-     \t}\n\
-     \treturn TRUE;\n\
-     }"
-    var var
-
-let test_wrapper_hardening_names_the_status_var () =
-  List.iter
-    (fun var ->
-      let hardened = Wire_3d.Private.harden_wrapper_source (wrapper_src var) in
-      let want = Fmt.str "if (%s != (uint64_t) len)" var in
-      if not (Re.execp (Re.compile (Re.str want)) hardened) then
-        Alcotest.failf "hardened wrapper for %S lacks %S:\n%s" var want hardened)
-    [ "result"; "ep_status" ]
-
-let test_wrapper_hardening_is_idempotent () =
-  let once = Wire_3d.Private.harden_wrapper_source (wrapper_src "ep_status") in
-  Alcotest.(check string)
-    "already hardened" once
-    (Wire_3d.Private.harden_wrapper_source once)
-
-let test_wrapper_hardening_refuses_unknown_shape () =
-  match
-    Wire_3d.Private.harden_wrapper_source
-      "BOOLEAN WCheckW(uint8_t *base, uint32_t len) { return TRUE; }"
-  with
-  | _ -> Alcotest.fail "expected an unrecognized wrapper shape to be refused"
-  | exception Failure _ -> ()
+(* The pipeline writes its check functions beside the C EverParse writes and
+   changes none of it: each file of the module is byte for byte the one a
+   plain [everparse-3d.exe] run on the same [.3d] writes. *)
+let test_everparse_output_unchanged () =
+  Gate.needs_3d_exe ();
+  let name = "keepspec" and package = "keep-doc" in
+  let base = String.capitalize_ascii name in
+  let three_d = base ^ ".3d" in
+  let piped = Filename.temp_dir "wire_3d_keep_piped" "" in
+  let plain = Filename.temp_dir "wire_3d_keep_plain" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Wire_3d.Private.rm_rf piped;
+      Wire_3d.Private.rm_rf plain)
+    (fun () ->
+      Wire_3d.Private.generate_standalone ~outdir:piped ~name ~package
+        [ Wire_3d.pack diff_range_codec ];
+      Wire_3d.Private.copy_file
+        ~src:(Filename.concat piped three_d)
+        ~dst:(Filename.concat plain three_d);
+      let exe = Option.get (Wire_3d.tool ()) in
+      let fstar =
+        match Wire_3d.Private.run_command exe [ "--version" ] with
+        | 0, version when Wire_3d.Private.has_custard version ->
+            Wire_3d.Private.custard_flags (Wire_3d.Private.everparse_fstar exe)
+        | _ -> []
+      in
+      (match
+         Wire_3d.Private.run_command exe
+           (fstar
+           @ [ "--batch"; "--odir"; plain; Filename.concat plain three_d ])
+       with
+      | 0, _ -> ()
+      | n, out -> Alcotest.failf "everparse-3d.exe exited with %d:\n%s" n out);
+      List.iter
+        (fun f ->
+          Alcotest.(check string)
+            (f ^ " is EverParse's")
+            (read_file (Filename.concat plain f))
+            (read_file (Filename.concat piped f)))
+        [ base ^ ".c"; base ^ ".h"; base ^ "Wrapper.c"; base ^ "Wrapper.h" ];
+      Alcotest.(check bool)
+        "the check functions are written" true
+        (Sys.file_exists (Filename.concat piped (base ^ "_Check.c"))))
 
 (* [compile_generated codec dir] generates C for [codec] in [dir], compiles it
    with the strict cc flags the generated dune uses and runs it, so a file,
@@ -1193,8 +1202,9 @@ let compile_generated ?(run = true) codec dir =
   Wire_3d.Private.generate_c ~outdir:dir [ schema ];
   let base = String.capitalize_ascii (Everparse.name schema) in
   let cmd =
-    Fmt.str "cd %s && cc %s -o test_bin test.c %s.c %s_Fields.c 2>&1%s"
-      (Filename.quote dir) Wire_3d.Private.strict_cc_flags base base
+    Fmt.str
+      "cd %s && cc %s -o test_bin test.c %s.c %s_Fields.c %s_Check.c 2>&1%s"
+      (Filename.quote dir) Wire_3d.Private.strict_cc_flags base base base
       (if run then " && ./test_bin" else "")
   in
   let ic = Unix.open_process_in cmd in
@@ -1722,8 +1732,8 @@ let test_projection_filenames () =
     ".h uses String.capitalize_ascii name" true
     (contains_exact "Rpmsg_endpoint_info.h");
   Alcotest.(check bool)
-    "Wrapper.c uses String.capitalize_ascii name" true
-    (contains_exact "Rpmsg_endpoint_infoWrapper.c");
+    "_Check.c uses String.capitalize_ascii name" true
+    (contains_exact "Rpmsg_endpoint_info_Check.c");
   Alcotest.(check bool)
     "_Fields.c uses String.capitalize_ascii name" true
     (contains_exact "Rpmsg_endpoint_info_Fields.c");
@@ -1959,12 +1969,8 @@ let suite =
         test_projection_sizes;
       Alcotest.test_case "projection: filenames match EverParse output" `Quick
         test_projection_filenames;
-      Alcotest.test_case "wrapper hardening names the status var" `Quick
-        test_wrapper_hardening_names_the_status_var;
-      Alcotest.test_case "wrapper hardening is idempotent" `Quick
-        test_wrapper_hardening_is_idempotent;
-      Alcotest.test_case "wrapper hardening refuses an unknown shape" `Quick
-        test_wrapper_hardening_refuses_unknown_shape;
+      Alcotest.test_case "EverParse's output unchanged (needs 3d.exe)" `Quick
+        test_everparse_output_unchanged;
       Alcotest.test_case "e2e: compile + run across naming conventions" `Slow
         test_e2e_compile_run;
       Alcotest.test_case "e2e: byte-span subtraction guard" `Slow

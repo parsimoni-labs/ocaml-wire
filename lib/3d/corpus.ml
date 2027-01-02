@@ -13,7 +13,7 @@ let hex_of_bytes b =
 
 (* The verdict the validator must reproduce and, on a rejection, the codec's
    error, from which the input is repaired. The record must span the whole
-   buffer, since the checked wrapper rejects trailing bytes: [`Resize n] means
+   buffer, since the check function rejects trailing bytes: [`Resize n] means
    it occupies [n] bytes. *)
 let codec_verdict ?env c buf =
   match Wire.Codec.decode ?env c buf ~off:0 with

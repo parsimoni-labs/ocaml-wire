@@ -1,76 +1,109 @@
-(* The success tail of EverParse's wrapper ([print_c_entry] in
-   [src/3d/Target.fst]), which returns TRUE on any success, trailing bytes
-   included (https://github.com/project-everest/everparse/issues/312). It is
-   rewritten to also require that the whole buffer was consumed. *)
-let wrapper_success_tail = "\t\treturn FALSE;\n\t}\n\treturn TRUE;\n}"
+type param = Input of string | Output of string | Ctx
+type entry = { check : string; validator : string; params : param list }
 
-(* The local holding the validator's result, whose name differs between
-   EverParse releases ([result], [ep_status]), so it is read from the
-   wrapper. *)
-let wrapper_status_binding =
-  Re.compile
-    (Re.seq
-       [
-         Re.str "uint64_t";
-         Re.rep1 Re.space;
-         Re.group
-           (Re.seq
-              [
-                Re.alt [ Re.alpha; Re.char '_' ];
-                Re.rep (Re.alt [ Re.alnum; Re.char '_' ]);
-              ]);
-         Re.rep Re.space;
-         Re.char '=';
-         Re.rep (Re.compl [ Re.char '\n' ]);
-         Re.str "Validate";
-       ])
+let header_file base = base ^ "_Check.h"
+let source_file base = base ^ "_Check.c"
 
-let wrapper_status_var src =
-  Option.map
-    (fun g -> Re.Group.get g 1)
-    (Re.exec_opt wrapper_status_binding src)
+(* The validator's own parameters are numbered, so no name in the schema can
+   meet [base], [len] or a C keyword. *)
+let formals params =
+  List.mapi
+    (fun i -> function
+      | Input t -> Fmt.str "%s p%d" t i
+      | Output t -> Fmt.str "%s *p%d" t i
+      | Ctx -> "WIRECTX *ctx")
+    params
+  @ [ "uint8_t *base"; "uint32_t len" ]
 
-let wrapper_consumption_check var = var ^ " != (uint64_t) len"
+let actuals params =
+  List.mapi
+    (fun i -> function Input _ | Output _ -> Fmt.str "p%d" i | Ctx -> "ctx")
+    params
 
-let wrapper_hardened_tail var =
-  Fmt.str
-    "\t\treturn FALSE;\n\
-     \t}\n\
-     \tif (%s)\n\
-     \t{\n\
-     \t\treturn FALSE;\n\
-     \t}\n\
-     \treturn TRUE;\n\
-     }"
-    (wrapper_consumption_check var)
+let prototype e =
+  Fmt.str "BOOLEAN %s(%s)" e.check (String.concat ", " (formals e.params))
 
-let harden_wrapper_source src =
-  let var =
-    match wrapper_status_var src with
-    | Some v -> v
-    | None ->
-        failwith
-          "unrecognized EverParse wrapper shape: no validator status binding"
-  in
-  (* Tested first, since the hardened form still ends with the success
-     tail. *)
-  if Re.execp (Re.compile (Re.str (wrapper_consumption_check var))) src then src
-  else
-    let tail = Re.compile (Re.str wrapper_success_tail) in
-    if Re.execp tail src then
-      Re.replace_string tail ~by:(wrapper_hardened_tail var) src
-    else
-      failwith
-        "unrecognized EverParse wrapper shape; cannot insert the \
-         full-consumption check"
+let with_file path f =
+  Out_channel.with_open_bin path (fun oc ->
+      let ppf = Format.formatter_of_out_channel oc in
+      f ppf;
+      Format.pp_print_flush ppf ())
 
-let harden_wrapper ~outdir base =
-  let path = Filename.concat outdir (base ^ "Wrapper.c") in
-  if Sys.file_exists path then begin
-    let src = In_channel.with_open_text path In_channel.input_all in
-    match harden_wrapper_source src with
-    | hardened ->
-        Out_channel.with_open_text path (fun oc ->
-            Out_channel.output_string oc hardened)
-    | exception Failure msg -> Fmt.failwith "%s: %s" path msg
-  end
+let write_header ~outdir ~base entries =
+  let has_ctx = List.exists (fun e -> List.mem Ctx e.params) entries in
+  with_file
+    (Filename.concat outdir (header_file base))
+    (fun ppf ->
+      let pr fmt = Fmt.pf ppf (fmt ^^ "@\n") in
+      let guard = String.uppercase_ascii base ^ "_CHECK_H" in
+      pr "#ifndef %s" guard;
+      pr "#define %s" guard;
+      pr "";
+      pr "#include <stdint.h>";
+      pr "#include \"EverParseEndianness.h\"";
+      if has_ctx then pr "#include \"%s_ExternalTypedefs.h\"" base;
+      pr "";
+      pr "#ifdef __cplusplus";
+      pr "extern \"C\" {";
+      pr "#endif";
+      pr "";
+      pr
+        "/* Each check is TRUE iff the record spans all [len] bytes at [base]. \
+         */";
+      List.iter (fun e -> pr "%s;" (prototype e)) entries;
+      pr "";
+      pr "#ifdef __cplusplus";
+      pr "}";
+      pr "#endif";
+      pr "";
+      pr "#endif")
+
+let write_source ~outdir ~base entries =
+  with_file
+    (Filename.concat outdir (source_file base))
+    (fun ppf ->
+      let pr fmt = Fmt.pf ppf (fmt ^^ "@\n") in
+      pr "#include \"%s\"" (header_file base);
+      pr "#include \"EverParse.h\"";
+      pr "#include \"%s.h\"" base;
+      pr "";
+      pr "void %sEverParseError(const char *StructName, const char *FieldName,"
+        base;
+      pr "  const char *Reason);";
+      pr "";
+      pr
+        "static void ErrorHandler(const char *typename_s, const char \
+         *fieldname,";
+      pr "  const char *reason, uint64_t error_code, uint8_t *context,";
+      pr "  EVERPARSE_INPUT_BUFFER input, uint64_t start_pos)";
+      pr "{";
+      pr
+        "  EverParseDefaultErrorHandler(typename_s, fieldname, reason, \
+         error_code,";
+      pr "    (EVERPARSE_ERROR_FRAME *) context, input, start_pos);";
+      pr "}";
+      List.iter
+        (fun e ->
+          pr "";
+          pr "%s" (prototype e);
+          pr "{";
+          pr "  EVERPARSE_ERROR_FRAME frame;";
+          pr "  frame.filled = FALSE;";
+          pr "  uint64_t position = %s(%s);" e.validator
+            (String.concat ", "
+               (actuals e.params
+               @ [ "(uint8_t *) &frame"; "&ErrorHandler"; "base"; "len"; "0" ]));
+          pr "  if (EverParseIsError(position))";
+          pr "  {";
+          pr "    if (frame.filled)";
+          pr "      %sEverParseError(frame.typename_s, frame.fieldname," base;
+          pr "        frame.reason);";
+          pr "    return FALSE;";
+          pr "  }";
+          pr "  return position == (uint64_t) len;";
+          pr "}")
+        entries)
+
+let write ~outdir ~base entries =
+  write_header ~outdir ~base entries;
+  write_source ~outdir ~base entries

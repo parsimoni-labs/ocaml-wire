@@ -231,4 +231,13 @@ let raises_invalid f =
 
 let printable_byte b = Expr.(b >= int 0x20 && b <= int 0x7e)
 
+let seq_list =
+  Seq_map
+    {
+      empty = [];
+      add = (fun acc x -> x :: acc);
+      finish = List.rev;
+      iter = List.iter;
+    }
+
 module Bs = Bytesrw.Bytes.Slice

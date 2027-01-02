@@ -219,13 +219,11 @@ let bit inner =
     adversarial_value = None;
   }
 
-let array_seq n inner =
-  array_sized (Wire.array_seq Wire.Private.Types.seq_list) n inner
+let array_seq n inner = array_sized (Wire.array_seq seq_list) n inner
 
 let repeat_seq ?(name = "_rep_seq") ~bytes inner =
   repeat_sized name
-    (fun ~size typ ->
-      Wire.Field.repeat_seq "_items" ~seq:Wire.Private.Types.seq_list ~size typ)
+    (fun ~size typ -> Wire.Field.repeat_seq "_items" ~seq:seq_list ~size typ)
     ~bytes inner
 
 (* A [Param.input] in a [~where]. Each run binds a fresh env, so an

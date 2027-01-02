@@ -268,7 +268,7 @@ the DER codec decodes afterwards (Q11). evercddl has no bounded occurrence ([`sr
 `2*` cannot be stated: the array accepts one certificate, which RFC 9360 says
 is written as a bare `bstr` (`ocaml-cose/lib/header.mli:132-134` writes it so). Q4.
 
-`Everparse.project c` raises on a CBOR codec, as on a DER one. `Cbor.project
+`Everparse.project ~mode c` raises on a CBOR codec, as on a DER one. `Cbor.project
 m c` is the CDDL module of a CBOR codec, or of the CBOR types a binary or DER
 codec holds. `Cbor.contained c` is the 3D schemas of the binary codecs under
 the containings of those types. `wire` writes no C that joins the verdicts,

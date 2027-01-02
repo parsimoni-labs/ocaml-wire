@@ -367,7 +367,8 @@ let test_digest () =
 (* A signed field refined against a negative literal projects to 3D, so the
    generator specialises it. *)
 let test_signed () =
-  ignore (Wire.Everparse.project Schemas.signed : Wire.Everparse.t);
+  ignore
+    (Wire.Everparse.project ~mode:`Standalone Schemas.signed : Wire.Everparse.t);
   reads Schemas.signed
     ~decode:(encoded G_signed.fixed_size G_signed.encode G_signed.decode)
     ~check:G_signed.check;

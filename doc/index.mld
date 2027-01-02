@@ -24,7 +24,10 @@ and {{:https://www.rust-lang.org}Rust}, and a C validator verified by
 {- [Wire_rust]: the same module as dependency-free Rust, with no unsafe code,
    for [#![no_std]].}
 {- [Wire_fstar] ([wire.fstar]): the F* proof that a generated module is the
-   codec's 3D parser, which [make prove] checks.}
+   codec's 3D parser, which [make prove] checks.
+   [proofs/fstar-gen/README.md] states the theorem and
+   {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/proofs/fstar-gen/README.md#what-is-trusted}what
+   the proof trusts}.}
 {- [Wire_3d]: the EverParse 3D pipeline, from codecs to [.3d] files and
    verified C validators.}
 {- [Wire_stubs]: OCaml FFI stubs that call those C validators.}

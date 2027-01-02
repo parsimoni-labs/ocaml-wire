@@ -202,8 +202,14 @@ let () =
        c_stubs.c and the C of each benchmark link against. *)
     (* With the optimisation the C stubs get, not [cc]'s default [-O0]: these
        are the validators the benchmarks time. *)
-    Wire_stubs.build_codec_archive ~cflags:[ "-O2" ] ~schema_dir
-      ~archive:"libbenchcodecs.a" ();
+    (match
+       Wire_stubs.build_codec_archive ~cflags:[ "-O2" ] ~schema_dir
+         ~archive:"libbenchcodecs.a" ()
+     with
+    | Ok () -> ()
+    | Error msg ->
+        Fmt.epr "%s@." msg;
+        exit 1);
 
     Fmt.pr "Generated %d schemas in %s/@." (List.length schemas) schema_dir;
     Fmt.pr "Generated c_stubs.c and libbenchcodecs.a@."

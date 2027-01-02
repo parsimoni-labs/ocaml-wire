@@ -12,7 +12,7 @@
 
 (** {1:declaring Declaring} *)
 
-type 'r fold = 'r Parts.fold
+type 'r fold
 (** The type for the folds of the module of a codec of records ['r]. *)
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
@@ -31,7 +31,7 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     selected one: a constructor of its variant carrying the view of its body,
     which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
-type reduce = Parts.reduce
+type reduce
 (** The type for the reductions of a module. *)
 
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce

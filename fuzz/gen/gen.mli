@@ -179,3 +179,6 @@ val failf : ('a, Format.formatter, unit, 'b) format4 -> 'a
 
 val pp_hex : Format.formatter -> string -> unit
 (** [pp_hex ppf s] prints the bytes of [s] in hexadecimal. *)
+
+val seq_list : ('a, 'a list) Wire.seq_map
+(** [seq_list] builds the elements of a sequence into a list, in order. *)
