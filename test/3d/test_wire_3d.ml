@@ -158,28 +158,37 @@ let test_generate_c () =
          contents)
   end
 
-(* 3d.exe writes an [EverParseEndianness.h] that stops at [#error] on a
-   target that is neither Linux/glibc nor Apple, so the pipeline splices a
-   byte-order branch for a freestanding target into it. *)
-let test_endianness_freestanding () =
+(* The headers 3d.exe writes ship as EverParse released them. A target with
+   no OS compiles them taking byte order from its libc's <endian.h>. *)
+let test_everparse_headers_unpatched () =
   Gate.needs_3d_exe ();
   let tmpdir = Filename.temp_dir "wire_3d_endianness" "" in
   let s = Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi simple_struct in
   Wire_3d.Private.generate_3d ~outdir:tmpdir [ s ];
   Wire_3d.Private.generate_c ~outdir:tmpdir [ s ];
-  let header = read_file (Filename.concat tmpdir "EverParseEndianness.h") in
-  let has sub = Re.execp (Re.compile (Re.str sub)) header in
-  Alcotest.(check bool)
-    "byte order comes from the compiler" true (has "__BYTE_ORDER__");
-  Alcotest.(check bool)
-    "byte swapping uses compiler builtins" true (has "__builtin_bswap32");
-  (* A freestanding target is compiled by undefining the two OS macros the
-     header keys on; a host whose own headers need them skips the compile. *)
+  let everparse = Filename.(dirname (dirname (Option.get (Wire_3d.tool ())))) in
+  let release = Fmt.str "%s/lib/everparse/3d/EverParseEndianness.h" everparse in
+  let digest path = Digest.to_hex (Digest.file path) in
+  Alcotest.(check string)
+    "EverParseEndianness.h is EverParse's" (digest release)
+    (digest (Filename.concat tmpdir "EverParseEndianness.h"));
+  (* A target with no OS undefines the OS macros the header keys on; a host
+     whose own headers need them skips the compile. *)
   let write path contents =
     Out_channel.with_open_bin path (fun oc ->
         Out_channel.output_string oc contents)
   in
-  write (Filename.concat tmpdir "probe.c") "#include <stdint.h>\n";
+  let libc = Filename.concat tmpdir "libc" in
+  Sys.mkdir libc 0o755;
+  write
+    (Filename.concat libc "endian.h")
+    "#define be32toh(x) __builtin_bswap32(x)\n";
+  write
+    (Filename.concat tmpdir "probe.c")
+    "#include <string.h>\n\
+     #include <stdint.h>\n\
+     #include <stdio.h>\n\
+     #include <stdlib.h>\n";
   write
     (Filename.concat tmpdir "freestanding.c")
     "#include \"EverParseEndianness.h\"\n\
@@ -187,14 +196,15 @@ let test_endianness_freestanding () =
      uint32_t swap(uint32_t x) { return be32toh(x); }\n";
   let compile file =
     Fmt.kstr Sys.command
-      "cd %s && cc -std=c11 -U__APPLE__ -U__linux__ -I . -c %s -o %s > %s 2>&1"
+      "cd %s && cc -std=c11 -U__APPLE__ -U__linux__ -D__USE_SYSTEM_ENDIAN_H__ \
+       -isystem libc -I . -c %s -o %s > %s 2>&1"
       (Filename.quote tmpdir) file Filename.null Filename.null
   in
   let freestanding_host = compile "probe.c" = 0 in
   let status = if freestanding_host then compile "freestanding.c" else 0 in
   ignore (Fmt.kstr Sys.command "rm -rf %s" tmpdir);
   if freestanding_host then
-    Alcotest.(check int) "compiles for a target with no OS endian.h" 0 status
+    Alcotest.(check int) "compiles for a target with no OS" 0 status
 
 (* The [.3d] file name and the C identifier are many-to-one mangles of the
    codec name, so two codecs that collide are refused before one overwrites
@@ -457,7 +467,17 @@ let test_generate_dune_standalone_context_policy () =
   Alcotest.(check bool) "dune.inc has stanzas" true (stanzas <> []);
   (* One archive build rule per [%{ocaml-config:system}] branch. *)
   let archive_rules = List.filter (has "%{ocaml-config:system}") stanzas in
-  Alcotest.(check int) "two archive build rules" 2 (List.length archive_rules);
+  Alcotest.(check int) "three archive build rules" 3 (List.length archive_rules);
+  (* EverParseEndianness.h knows no context without an OS: only there does
+     the archive take byte order from the target libc's <endian.h>. *)
+  let no_os =
+    List.filter (has "(= %{ocaml-config:system} none)") archive_rules
+  in
+  Alcotest.(check int) "one rule for a context with no OS" 1 (List.length no_os);
+  Alcotest.(check (list bool))
+    "only that rule uses the libc <endian.h>"
+    (List.map (fun r -> List.memq r no_os) archive_rules)
+    (List.map (has "-D__USE_SYSTEM_ENDIAN_H__") archive_rules);
   List.iter
     (fun rule ->
       Alcotest.(check bool)
@@ -1909,8 +1929,8 @@ let suite =
       Alcotest.test_case "schema_of_struct" `Quick test_schema_of_struct;
       Alcotest.test_case "ensure_dir" `Quick test_ensure_dir;
       Alcotest.test_case "generate_c (needs 3d.exe)" `Quick test_generate_c;
-      Alcotest.test_case "freestanding endianness header (needs 3d.exe)" `Quick
-        test_endianness_freestanding;
+      Alcotest.test_case "EverParse headers unpatched (needs 3d.exe)" `Quick
+        test_everparse_headers_unpatched;
       Alcotest.test_case "generated-name collision" `Quick test_name_collision;
       Alcotest.test_case "output-name validation" `Quick
         test_output_name_validation;

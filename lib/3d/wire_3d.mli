@@ -112,8 +112,7 @@ val parse_3d : ?batch:bool -> outdir:string -> string -> (unit, string) result
     otherwise. With [batch] (defaults to [false]) it runs the full [--batch]
     verification, F* and C extraction, and discards the C; without, it stops
     after the 3D type checker, which misses the kind errors only F* finds, such
-    as a list over a possibly-empty element. Unlike {!run} it copies no
-    endianness header, so it works on a bare output directory. *)
+    as a list over a possibly-empty element. *)
 
 val tool : unit -> string option
 (** [tool ()] is the path of EverParse's 3D compiler, [everparse-3d.exe], that
@@ -321,11 +320,15 @@ module Private : sig
       The [c/] archive builds and installs in every dune context through that
       context's own toolchain ([%{ocaml-config:c_compiler}], the [ocaml-config]
       partial linker, and the binutils that compiler resolves), so a cross build
-      produces and installs a target-native archive rather than the host's. Only
-      the host-side steps are gated on [(= %{context_name} default)]:
-      regenerating the committed [.3d]/C from [everparse-3d.exe], and the
-      [agree] differential test, which runs a built validator on the build
-      machine. *)
+      produces and installs a target-native archive rather than the host's. In a
+      context with no OS ([%{ocaml-config:system}] is [none], as for
+      ocaml-solo5), which [EverParseEndianness.h] does not know, the C is
+      compiled with [-D__USE_SYSTEM_ENDIAN_H__] so it takes byte order from the
+      libc's [<endian.h>]; a program including the installed headers there
+      passes the same define. Only the host-side steps are gated on
+      [(= %{context_name} default)]: regenerating the committed [.3d]/C from
+      [everparse-3d.exe], and the [agree] differential test, which runs a built
+      validator on the build machine. *)
 
   val wrapper_symbols : string -> packed list -> string list
   (** [wrapper_symbols base codecs] is the C symbol of the check function
