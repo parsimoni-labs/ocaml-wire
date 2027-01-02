@@ -78,6 +78,10 @@ val pos_term : w -> pos -> Ir.t
 (** [pos_term w p] is the offset of [p] in the window of the walk [w]: where a
     record the walk accepts ends. *)
 
+val offset : w -> pos -> (Ir.t * int) option
+(** [offset w p] is [Some (e, n)] where {!pos_term} [w p] is one term [e] plus a
+    constant [n > 0]. *)
+
 val output_value : w -> Plan.output -> Ir.t
 (** [output_value w o] is the term of the output [o] in [w]. *)
 

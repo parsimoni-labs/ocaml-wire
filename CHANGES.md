@@ -301,6 +301,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   where its walks called it as a closure through `caml_applyN`: 24.1
   instructions per frame on the frame-loss reduction, from 45.9 (#697, @samoht)
 
+- On OxCaml, the generated fold of records back to back adds the constant part
+  of a record's size before it loads the length: 11.2 cycles per packet on the
+  routing fold, from 12.4 (#700, @samoht)
+
 ### Fixed
 
 - `Wire_ocaml` and `Wire_rust` write the module of a `casetype` whose case

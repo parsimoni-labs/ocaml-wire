@@ -852,11 +852,23 @@ let seq_boxed (t : Target.t) c =
                        ] ) ) ) ))
 
 (* The record at [cursor] walked into [acc], [cursor] moved past it, past
-   [length] where it is refused. *)
+   [length] where it is refused. Where a record ends at one term plus a
+   constant, [fixed] is [base] plus the constant, so that the next cursor is
+   one addition after the load of the term. [stop] is measured from [fixed] as
+   well: a second use keeps the compiler from adding the constant last. *)
 let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor ~known =
   let base = var "base" (Rep t.pos) and stop = var "stop" (Rep t.pos) in
   let cur = var "init" (Poly "a") and r = var "r" Window in
   let a = var "a" (Poly "a") and next = var "next" (Rep t.pos) in
+  let fixed = var "fixed" (Rep t.pos) and constant = ref None in
+  let ends w p =
+    match (W.offset w p, !constant) with
+    | Some (e, n), None ->
+        constant := Some n;
+        pop t Add (Var fixed) e
+    | Some (e, n), Some m when n = m -> pop t Add (Var fixed) e
+    | _ -> pop t Add (Var base) (W.pos_term w p)
+  in
   let walk, _ =
     record
       ~origin:(buf, to_int t (Var base))
@@ -864,30 +876,33 @@ let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor ~known =
       ~fail:
         (Tuple
            [ Var cur; pop t Add (Var length) (pop t Add (Var base) (pint t 1)) ])
-      ~accept:(fun w p ->
-        Tuple
-          [
-            apply c ~f ~init:(Var cur) w; pop t Add (Var base) (W.pos_term w p);
-          ])
+      ~accept:(fun w p -> Tuple [ apply c ~f ~init:(Var cur) w; ends w p ])
   in
   let advance =
     if checks_len c.plan then Ir.Var next
     else If (pcmp t Gt (Var next) (Var base), Var next, Var length)
   in
+  let bindings =
+    match !constant with
+    | None -> [ (stop, pop t Sub (Var length) (Var cursor)) ]
+    | Some n ->
+        [
+          (fixed, pop t Add (Var cursor) (pint t n));
+          (stop, pop t Add (pop t Sub (Var length) (Var fixed)) (pint t n));
+        ]
+  in
   Ir.Let
     ( base,
       Var cursor,
-      Let
-        ( stop,
-          pop t Sub (Var length) (Var cursor),
-          Let
-            ( cur,
-              Var acc,
-              Let_tuple
-                ( [ a; next ],
-                  Within
-                    { win = r; of_ = Var buf; at = Var base; known; in_ = walk },
-                  Seq [ Set (acc, Var a); Set (cursor, advance) ] ) ) ) )
+      lets bindings
+        (Let
+           ( cur,
+             Var acc,
+             Let_tuple
+               ( [ a; next ],
+                 Within
+                   { win = r; of_ = Var buf; at = Var base; known; in_ = walk },
+                 Seq [ Set (acc, Var a); Set (cursor, advance) ] ) )) )
 
 (* Where the walk starts with the bound check of a prefix of [n] bytes, the
    loop runs while [n] bytes are left, which is that check: a record walks
